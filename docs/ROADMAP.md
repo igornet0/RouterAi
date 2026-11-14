@@ -180,3 +180,40 @@ Not everywhere at once:
   models, strict budget.
 
 RouterAi is ready for the remaining projects once it has passed all three.
+
+## Extension platform backlog (plugins / skills)
+
+The audit and current implementation are in
+[docs/EXTENSIONS_AUDIT.md](EXTENSIONS_AUDIT.md). This is not a second roadmap;
+it is the extension-specific slice of the same gates.
+
+### P0 — done
+- Finish the `UnifiedError` migration; workspace builds and tests.
+- Extract shared `routerai-security`; add `routerai-plugin` and `routerai-skill`.
+- Implement plugin lifecycle/permissions/sandboxed tools and skill
+  discovery/selection/activation.
+- Wire both into `RouterRuntime`, `ToolExecutor`, agent runs and read-only API.
+- Cover with integration tests.
+
+### P1 — before relying on extensions in production
+- Fail on tool-id collisions between static and plugin registries.
+- Reduce plugin lock scope so `max_concurrent` is real and lifecycle is not
+  blocked by slow calls.
+- Unify the `ToolExecutor` deny list with `SecurityPolicy`.
+- Add server auth (or a hard local-only guard) for control endpoints.
+- Decide multi-skill composition semantics; document the single-skill limit.
+
+### P2 — architecture cleanup
+- Integrate `rtools` as a tool pack or drop it from the default build; remove
+  duplicated permission/tool contracts.
+- Box `UnifiedError` payload (`result_large_err`).
+- One mechanical `cargo fmt` + clippy cleanup commit; enforce in CI.
+- Persist plugin settings if plugins must survive a restart.
+- Add audited mutation endpoints for skill enable/disable and plugin start/stop.
+
+### P3 — platform maturity
+- WASM/out-of-process plugin runtime with real isolation.
+- Signing, install/uninstall, remote registry/provenance.
+- Plugin HTTP routes, handlers and schedules.
+- Semantic skill search, authoring UI, usage analytics.
+- Server authn/authz, rate limiting, operator audit trail.

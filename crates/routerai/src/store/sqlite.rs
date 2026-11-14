@@ -7,7 +7,7 @@ use sqlx::Row;
 use crate::adapter::SinkTarget;
 use crate::agent::Agent;
 use crate::audit::AuditEntry;
-use routerai_errors::Result
+use routerai_errors::Result;
 use crate::eval::{Dataset, TestCase};
 use crate::event::Event;
 use crate::handler::Handler;

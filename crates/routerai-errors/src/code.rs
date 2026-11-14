@@ -6,6 +6,10 @@ pub enum ErrorCode {
     // Runtime
     RuntimeExecutionFailed,
     RuntimeTimeout,
+    RuntimeCancelled,
+
+    // Generic lookup
+    NotFound,
 
     // Tools
     ToolNotFound,
@@ -47,6 +51,19 @@ pub enum ErrorCode {
     // Security
     SecurityViolation,
     AccessDenied,
+
+    // Extensions
+    PluginNotFound,
+    PluginInvalidManifest,
+    PluginLoadFailed,
+    PluginDependencyFailed,
+    PluginPermissionDenied,
+    PluginConflict,
+    SkillNotFound,
+    SkillInvalidManifest,
+    SkillLoadFailed,
+    SkillDependencyFailed,
+    SkillPermissionDenied,
 
     // Configuration
     ConfigurationInvalid,

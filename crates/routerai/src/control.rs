@@ -90,9 +90,8 @@ impl<'a> ControlPlane<'a> {
                     serde_json::json!({ "validation": report }),
                 )
                 .await;
-            return Err(UnifiedError::Policy(
-                "publish blocked by test/regression checks — set override_tests=true to force"
-                    .into(),
+            return Err(UnifiedError::policy_violation(
+                "publish blocked by test/regression checks — set override_tests=true to force",
             ));
         }
 
@@ -221,7 +220,7 @@ impl<'a> ControlPlane<'a> {
             .into_iter()
             .find(|v| v.version == to_version)
             .ok_or_else(|| {
-                UnifiedError::NotFound(format!("version {to_version} not found in lineage"))
+                UnifiedError::not_found(format!("version {to_version} not found in lineage"))
             })?;
         // Pause current published heads in lineage
         for v in self.runtime.agents().versions(&current.lineage_id).await {
@@ -267,6 +266,6 @@ impl<'a> ControlPlane<'a> {
             .agents()
             .get(id)
             .await
-            .ok_or_else(|| UnifiedError::NotFound(format!("agent {id}")))
+            .ok_or_else(|| UnifiedError::not_found(format!("agent {id}")))
     }
 }

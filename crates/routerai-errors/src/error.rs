@@ -115,7 +115,7 @@ impl UnifiedError {
     
     pub fn not_found(message: impl Into<String>) -> Self {
         Self::new(
-            ErrorCode::InternalError,
+            ErrorCode::NotFound,
             ErrorCategory::Runtime,
             ErrorSeverity::Warning,
             message,
@@ -151,7 +151,7 @@ impl UnifiedError {
     
     pub fn cancelled() -> Self {
         Self::new(
-            ErrorCode::RuntimeExecutionFailed,
+            ErrorCode::RuntimeCancelled,
             ErrorCategory::Runtime,
             ErrorSeverity::Info,
             "Operation cancelled",
@@ -264,6 +264,21 @@ impl UnifiedError {
     pub fn is_retryable(&self) -> bool {
         self.retry.retryable()
     }
+
+    /// True for cooperative cancellation (`ErrorCode::RuntimeCancelled`).
+    pub fn is_cancelled(&self) -> bool {
+        self.code == ErrorCode::RuntimeCancelled
+    }
+
+    /// True for any timeout-class failure.
+    pub fn is_timeout(&self) -> bool {
+        matches!(
+            self.code,
+            ErrorCode::RuntimeTimeout
+                | ErrorCode::NetworkTimeout
+                | ErrorCode::CommandTimeout
+        )
+    }
 }
 
 impl ErrorCode {
@@ -273,6 +288,9 @@ impl ErrorCode {
         match self {
             RuntimeExecutionFailed => "RUNTIME_EXECUTION_FAILED",
             RuntimeTimeout => "RUNTIME_TIMEOUT",
+            RuntimeCancelled => "RUNTIME_CANCELLED",
+
+            NotFound => "NOT_FOUND",
 
             ToolNotFound => "TOOL_NOT_FOUND",
             ToolExecutionFailed => "TOOL_EXECUTION_FAILED",
@@ -306,6 +324,19 @@ impl ErrorCode {
 
             SecurityViolation => "SECURITY_VIOLATION",
             AccessDenied => "ACCESS_DENIED",
+
+            PluginNotFound => "PLUGIN_NOT_FOUND",
+            PluginInvalidManifest => "PLUGIN_INVALID_MANIFEST",
+            PluginLoadFailed => "PLUGIN_LOAD_FAILED",
+            PluginDependencyFailed => "PLUGIN_DEPENDENCY_FAILED",
+            PluginPermissionDenied => "PLUGIN_PERMISSION_DENIED",
+            PluginConflict => "PLUGIN_CONFLICT",
+
+            SkillNotFound => "SKILL_NOT_FOUND",
+            SkillInvalidManifest => "SKILL_INVALID_MANIFEST",
+            SkillLoadFailed => "SKILL_LOAD_FAILED",
+            SkillDependencyFailed => "SKILL_DEPENDENCY_FAILED",
+            SkillPermissionDenied => "SKILL_PERMISSION_DENIED",
 
             ConfigurationInvalid => "CONFIGURATION_INVALID",
 

@@ -172,7 +172,7 @@ impl TestCaseStore {
     /// Delete case.
     pub async fn remove_case(&self, id: &str) -> Result<()> {
         if self.cases.write().await.remove(id).is_none() {
-            return Err(UnifiedError::NotFound(format!("test case {id}")));
+            return Err(UnifiedError::not_found(format!("test case {id}")));
         }
         Ok(())
     }

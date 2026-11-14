@@ -7,7 +7,7 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
-use routerai_errors::Result
+use routerai_errors::Result;
 use crate::ids::AgentId;
 
 /// One memory item.

@@ -9,8 +9,6 @@ mod tests;
 
 use std::path::Path;
 
-use serde::{Deserialize, Serialize};
-
 pub use scanner::{TreeNode, TreeOptions, TreeReport};
 pub use statistics::ProjectStatistics;
 pub use tokenizer::TokenizerKind;

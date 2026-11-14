@@ -274,5 +274,5 @@ pub use sqlite::SqliteStore;
 
 /// Map storage errors.
 pub fn storage_err(e: impl std::fmt::Display) -> UnifiedError {
-    UnifiedError::Storage(e.to_string())
+    UnifiedError::storage(e.to_string())
 }

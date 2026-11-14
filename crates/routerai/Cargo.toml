@@ -13,6 +13,9 @@ sqlite = ["dep:sqlx"]
 
 [dependencies]
 routerai-errors = { path = "../routerai-errors" }
+routerai-security = { path = "../routerai-security" }
+routerai-plugin = { path = "../routerai-plugin" }
+routerai-skill = { path = "../routerai-skill" }
 async-trait = { workspace = true }
 chrono = { workspace = true }
 cron = { workspace = true }

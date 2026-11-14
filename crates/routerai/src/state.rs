@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
-use routerai_errors::Result
+use routerai_errors::Result;
 use crate::ids::AgentId;
 
 /// Current state of a long-lived subject under an agent.

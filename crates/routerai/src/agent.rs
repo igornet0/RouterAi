@@ -118,6 +118,14 @@ pub struct Agent {
     /// Tool / capability permissions.
     #[serde(default)]
     pub permissions: Permissions,
+    /// Skill ids this agent may use (empty = no skills).
+    #[serde(default)]
+    pub skills: Vec<String>,
+    /// Select the best matching skill from `skills` (or all registered skills
+    /// when `skills` is empty) for every run. When false, the first declared
+    /// skill is used if any.
+    #[serde(default)]
+    pub auto_select_skill: bool,
     /// Limits.
     #[serde(default)]
     pub limits: AgentLimits,
@@ -156,6 +164,8 @@ impl Agent {
             model: AgentModelPolicy::default(),
             tools: Vec::new(),
             permissions: Permissions::ai_safe(),
+            skills: Vec::new(),
+            auto_select_skill: false,
             limits: AgentLimits::default(),
             budget: AgentBudget::default(),
             status: AgentStatus::Draft,
@@ -184,6 +194,8 @@ impl Agent {
             model: self.model.clone(),
             tools: self.tools.clone(),
             permissions: self.permissions.clone(),
+            skills: self.skills.clone(),
+            auto_select_skill: self.auto_select_skill,
             limits: self.limits.clone(),
             budget: self.budget.clone(),
             status: AgentStatus::Draft,
@@ -204,14 +216,14 @@ impl Agent {
         match mode {
             RunMode::Automated => match self.status {
                 AgentStatus::Published => Ok(()),
-                AgentStatus::Paused => Err(UnifiedError::Forbidden("agent is paused".into())),
-                AgentStatus::Archived => Err(UnifiedError::Forbidden("agent is archived".into())),
-                AgentStatus::Disabled => Err(UnifiedError::Forbidden("agent disabled".into())),
-                AgentStatus::Draft => Err(UnifiedError::Forbidden(
-                    "agent is draft — publish first".into(),
+                AgentStatus::Paused => Err(UnifiedError::forbidden("agent is paused")),
+                AgentStatus::Archived => Err(UnifiedError::forbidden("agent is archived")),
+                AgentStatus::Disabled => Err(UnifiedError::forbidden("agent disabled")),
+                AgentStatus::Draft => Err(UnifiedError::forbidden(
+                    "agent is draft — publish first",
                 )),
-                AgentStatus::Testing | AgentStatus::Ready => Err(UnifiedError::Forbidden(
-                    "agent not published — automated runs require Published".into(),
+                AgentStatus::Testing | AgentStatus::Ready => Err(UnifiedError::forbidden(
+                    "agent not published — automated runs require Published",
                 )),
             },
             RunMode::Interactive => match self.status {
@@ -219,9 +231,9 @@ impl Agent {
                 | AgentStatus::Testing
                 | AgentStatus::Ready
                 | AgentStatus::Published => Ok(()),
-                AgentStatus::Paused => Err(UnifiedError::Forbidden("agent is paused".into())),
-                AgentStatus::Archived => Err(UnifiedError::Forbidden("agent is archived".into())),
-                AgentStatus::Disabled => Err(UnifiedError::Forbidden("agent disabled".into())),
+                AgentStatus::Paused => Err(UnifiedError::forbidden("agent is paused")),
+                AgentStatus::Archived => Err(UnifiedError::forbidden("agent is archived")),
+                AgentStatus::Disabled => Err(UnifiedError::forbidden("agent disabled")),
             },
         }
     }
@@ -291,7 +303,7 @@ impl AgentStore {
     /// Delete one version.
     pub async fn remove(&self, id: &AgentId) -> Result<()> {
         if self.agents.write().await.remove(id.as_str()).is_none() {
-            return Err(UnifiedError::NotFound(format!("agent {id}")));
+            return Err(UnifiedError::not_found(format!("agent {id}")));
         }
         Ok(())
     }

@@ -67,14 +67,14 @@ async fn register_tools(rt: &RouterRuntime) -> Tools {
         add: TestTool::new(|v| {
             let a = v["a"]
                 .as_i64()
-                .ok_or(UnifiedError::Tool("a required".into()))?;
+                .ok_or(UnifiedError::tool_failed("a required"))?;
             let b = v["b"]
                 .as_i64()
-                .ok_or(UnifiedError::Tool("b required".into()))?;
+                .ok_or(UnifiedError::tool_failed("b required"))?;
             Ok(json!(a + b))
         }),
         lookup: TestTool::new(|v| Ok(json!({ "key": v["key"], "value": "42 EUR" }))),
-        fails: TestTool::new(|_| Err(UnifiedError::Tool("boom: upstream unavailable".into()))),
+        fails: TestTool::new(|_| Err(UnifiedError::tool_failed("boom: upstream unavailable"))),
         spy: TestTool::new(|_| Ok(json!("spy executed"))),
     };
     let reg = rt.tools().registry();

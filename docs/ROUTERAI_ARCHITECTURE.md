@@ -26,26 +26,46 @@ Event → Event Router → Handler → Agent / Workflow / Tool → Result → Ev
 ```
 UI (Agents / Events / Tools / Runs / Costs)
         │ REST / WebSocket
-API (Agent / Event / Run / Tool)
+API (Agent / Event / Run / Tool / Plugin / Skill)
         │
 Agent Runtime (Trigger → Context → Loop → Actions → Memory/Tools/State)
         │
 Event Runtime (Bus / Scheduler / Handlers / Queues / Retry / DLQ)
         │
+Extension platform
+  Plugins (tools, host boundary)   Skills (instructions/resources/policy)
+        │
 universal-ai (Providers / Pricing / Budget / Router / Health)
 ```
 
-## Workspace (v1)
+Plugins and skills are separate extension points:
 
-Consolidated crates first (split later when boundaries harden):
+- **Plugin** — executable capability contributed by compiled-in code, with a
+  manifest, permissions, lifecycle and sandboxed tool calls.
+- **Skill** — declarative instructions/resources for a task class, selected per
+  agent/run, with tool and permission constraints.
+
+See [PLUGIN_SYSTEM](PLUGIN_SYSTEM.md) and [SKILL_SYSTEM](SKILL_SYSTEM.md).
+
+## Workspace (v2)
 
 | Crate | Role |
 |-------|------|
-| `universal-ai` | Existing model layer |
-| `routerai` | Core + runtime + events + agents + tools + eval + storage |
-| `routerai-adapters` | Channel adapters (webhook P13; telegram P14) |
-| `routerai-server` | REST + WebSocket API |
-| `routerai-cli` | `routerai` binary |
+| `universal-ai` | Model runtime: providers, accounts, keys, pricing, budget, routing |
+| `universal-ai-cli` | `ai` CLI for the model layer |
+| `routerai` | Core + runtime: events, handlers, agents, runs, tools, eval, storage |
+| `routerai-adapters` | Channel adapters (webhook P13; Telegram P14) |
+| `routerai-server` | REST + SSE API, optional embedded Web Console |
+| `routerai-cli` | `routerai` CLI |
+| `routerai-errors` | Unified error taxonomy, reporting and transport envelopes |
+| `routerai-security` | Permissions, operator policy, cooperative sandbox |
+| `routerai-plugin` | Plugin manifests, host boundary, lifecycle registry, tool contributions |
+| `routerai-skill` | Skill manifests, discovery, selection, activation, prompt rendering |
+| `rtools` | Standalone coding toolbox (not wired into the runtime; see audit) |
+| `web/` | RouterAi Web Console (Vite/React) |
+
+Dependency direction: `extensions → security → errors`; `routerai → extensions`;
+`adapters/server → routerai`; `universal-ai` never depends on `routerai`.
 
 ## MVP phases
 

@@ -1923,6 +1923,9 @@ dependencies = [
  "cron",
  "futures",
  "routerai-errors",
+ "routerai-plugin",
+ "routerai-security",
+ "routerai-skill",
  "rust_decimal",
  "secrecy",
  "serde",
@@ -1944,6 +1947,7 @@ dependencies = [
  "chrono",
  "reqwest",
  "routerai",
+ "routerai-errors",
  "serde",
  "serde_json",
  "tokio",
@@ -1980,6 +1984,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "routerai-plugin"
+version = "0.1.1"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "routerai-errors",
+ "routerai-security",
+ "semver",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "toml",
+ "tracing",
+]
+
+[[package]]
+name = "routerai-security"
+version = "0.1.1"
+dependencies = [
+ "routerai-errors",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "routerai-server"
 version = "0.1.1"
 dependencies = [
@@ -1990,6 +2024,7 @@ dependencies = [
  "mime_guess",
  "routerai",
  "routerai-adapters",
+ "routerai-errors",
  "rust-embed",
  "rust_decimal",
  "secrecy",
@@ -2002,6 +2037,22 @@ dependencies = [
  "tracing-subscriber",
  "universal-ai",
  "uuid",
+]
+
+[[package]]
+name = "routerai-skill"
+version = "0.1.1"
+dependencies = [
+ "async-trait",
+ "routerai-errors",
+ "routerai-security",
+ "semver",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "toml",
+ "tracing",
 ]
 
 [[package]]
@@ -2205,6 +2256,12 @@ dependencies = [
  "serde",
  "zeroize",
 ]
+
+[[package]]
+name = "semver"
+version = "1.0.28"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
 name = "serde"

@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use tokio::sync::{broadcast, RwLock};
 
-use routerai_errors::Result
+use routerai_errors::Result;
 use crate::ids::EventId;
 
 /// Arbitrary metadata bag.

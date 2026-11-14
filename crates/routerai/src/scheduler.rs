@@ -114,11 +114,11 @@ impl Scheduler {
         // Validate cron early.
         if let ScheduleKind::Cron { expr } = &schedule.kind {
             CronSchedule::from_str(expr)
-                .map_err(|e| UnifiedError::Invalid(format!("invalid cron `{expr}`: {e}")))?;
+                .map_err(|e| UnifiedError::invalid(format!("invalid cron `{expr}`: {e}")))?;
         }
         if let ScheduleKind::Interval { every_secs } = schedule.kind {
             if every_secs == 0 {
-                return Err(UnifiedError::Invalid("every_secs must be > 0".into()));
+                return Err(UnifiedError::invalid("every_secs must be > 0"));
             }
         }
         self.items

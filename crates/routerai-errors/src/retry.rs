@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "strategy", rename_all = "snake_case")]
 pub enum RetryPolicy {
+    #[default]
     Never,
 
     Immediate {
@@ -18,12 +19,6 @@ pub enum RetryPolicy {
     Conditional {
         reason: String,
     },
-}
-
-impl Default for RetryPolicy {
-    fn default() -> Self {
-        Self::Never
-    }
 }
 
 impl RetryPolicy {

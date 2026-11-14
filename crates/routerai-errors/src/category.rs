@@ -14,5 +14,7 @@ pub enum ErrorCategory {
     Security,
     Budget,
     Configuration,
+    Plugin,
+    Skill,
     Internal,
 }

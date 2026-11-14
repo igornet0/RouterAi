@@ -9,8 +9,42 @@ use tokio::sync::RwLock;
 
 use crate::agent::Agent;
 use routerai_errors::{Result, UnifiedError};
+use routerai_plugin::{PluginRegistry, PluginToolContribution};
 use crate::ids::ToolId;
 
+
+pub use routerai_security::{Permission, Permissions};
+
+/// Tool metadata.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolDefinition {
+    /// Id (`web.search`).
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Description for agents.
+    pub description: String,
+    /// JSON Schema input.
+    pub input_schema: Value,
+    /// Optional output schema.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_schema: Option<Value>,
+    /// Required permissions.
+    #[serde(default)]
+    pub permissions: Permissions,
+}
+
+impl ToolDefinition {
+    /// Function-calling schema offered to the model under `function_name`.
+    pub fn to_model_tool(&self, function_name: impl Into<String>) -> universal_ai::Tool {
+        let parameters = if self.input_schema.is_object() {
+            self.input_schema.clone()
+        } else {
+            json!({ "type": "object" })
+        };
+        universal_ai::Tool::function(function_name, self.description.clone(), parameters)
+    }
+}
 
 /// Runtime tool handler.
 #[async_trait]
@@ -61,6 +95,8 @@ pub struct ToolExecutor {
     registry: ToolRegistry,
     /// Global deny list (kill / policy).
     global_deny: Arc<RwLock<HashSet<Permission>>>,
+    /// Optional started-plugin tools, resolved dynamically at call time.
+    plugins: Option<Arc<PluginRegistry>>,
 }
 
 impl ToolExecutor {
@@ -73,7 +109,42 @@ impl ToolExecutor {
         Self {
             registry,
             global_deny: Arc::new(RwLock::new(deny)),
+            plugins: None,
         }
+    }
+
+    /// Attach a plugin registry. Tools from started plugins are visible without
+    /// copying them into the static registry, so lifecycle changes take effect
+    /// immediately.
+    pub fn with_plugins(mut self, plugins: Arc<PluginRegistry>) -> Self {
+        self.plugins = Some(plugins);
+        self
+    }
+
+    /// Attached plugin registry, if any.
+    pub fn plugins(&self) -> Option<&Arc<PluginRegistry>> {
+        self.plugins.as_ref()
+    }
+
+    async fn definition(&self, tool_id: &str) -> Option<ToolDefinition> {
+        if let Some(def) = self.registry.get(tool_id).await {
+            return Some(def);
+        }
+        let plugins = self.plugins.as_ref()?;
+        let (_, contribution) = plugins.find_tool(tool_id).await?;
+        Some(definition_from_plugin(contribution))
+    }
+
+    /// Definitions visible to this executor (static + started plugins).
+    pub async fn list(&self) -> Vec<ToolDefinition> {
+        let mut defs = self.registry.list().await;
+        if let Some(plugins) = &self.plugins {
+            for (_, tool) in plugins.tools().await {
+                defs.push(definition_from_plugin(tool));
+            }
+        }
+        defs.sort_by(|a, b| a.id.cmp(&b.id));
+        defs
     }
 
     /// Borrow registry.
@@ -97,15 +168,14 @@ impl ToolExecutor {
         agent_allowed_tools: &[String],
     ) -> Result<Value> {
         if !agent_allowed_tools.is_empty() && !agent_allowed_tools.iter().any(|t| t == tool_id) {
-            return Err(UnifiedError::PermissionDenied(format!(
+            return Err(UnifiedError::permission_denied(format!(
                 "tool {tool_id} not in agent allow-list"
             )));
         }
         let def = self
-            .registry
-            .get(tool_id)
+            .definition(tool_id)
             .await
-            .ok_or_else(|| UnifiedError::NotFound(format!("tool {tool_id}")))?;
+            .ok_or_else(|| UnifiedError::not_found(format!("tool {tool_id}")))?;
         self.check_global_deny(&def).await?;
         self.call_handler(tool_id, input).await
     }
@@ -119,15 +189,14 @@ impl ToolExecutor {
         agent: &Agent,
     ) -> Result<ToolDefinition> {
         if !agent.tools.iter().any(|t| t == tool_id) {
-            return Err(UnifiedError::PermissionDenied(format!(
+            return Err(UnifiedError::permission_denied(format!(
                 "tool {tool_id} not in agent allow-list"
             )));
         }
         let def = self
-            .registry
-            .get(tool_id)
+            .definition(tool_id)
             .await
-            .ok_or_else(|| UnifiedError::NotFound(format!("tool {tool_id}")))?;
+            .ok_or_else(|| UnifiedError::not_found(format!("tool {tool_id}")))?;
         self.check_global_deny(&def).await?;
         if let Some(missing) = def
             .permissions
@@ -135,7 +204,7 @@ impl ToolExecutor {
             .iter()
             .find(|p| !agent.permissions.allows(**p))
         {
-            return Err(UnifiedError::PermissionDenied(format!(
+            return Err(UnifiedError::permission_denied(format!(
                 "tool {tool_id} requires permission {missing:?} not granted to agent"
             )));
         }
@@ -156,7 +225,7 @@ impl ToolExecutor {
     async fn check_global_deny(&self, def: &ToolDefinition) -> Result<()> {
         let deny = self.global_deny.read().await;
         if let Some(p) = def.permissions.allow.iter().find(|p| deny.contains(p)) {
-            return Err(UnifiedError::PermissionDenied(format!(
+            return Err(UnifiedError::permission_denied(format!(
                 "permission {p:?} denied by runtime policy"
             )));
         }
@@ -164,17 +233,33 @@ impl ToolExecutor {
     }
 
     async fn call_handler(&self, tool_id: &str, input: Value) -> Result<Value> {
-        let handler = self
-            .registry
-            .handlers
-            .read()
-            .await
-            .get(tool_id)
-            .cloned()
-            .ok_or_else(|| UnifiedError::NotFound(format!("tool handler {tool_id}")))?;
+        let handler = self.registry.handlers.read().await.get(tool_id).cloned();
+        if let Some(handler) = handler {
+            tracing::info!(tool_id, "executing static tool");
+            return handler.call(input).await;
+        }
 
-        tracing::info!(tool_id, "executing tool");
-        handler.call(input).await
+        let plugins = self
+            .plugins
+            .as_ref()
+            .ok_or_else(|| UnifiedError::not_found(format!("tool handler {tool_id}")))?;
+        let (plugin_id, _) = plugins
+            .find_tool(tool_id)
+            .await
+            .ok_or_else(|| UnifiedError::not_found(format!("tool handler {tool_id}")))?;
+        tracing::info!(tool_id, plugin_id, "executing plugin tool");
+        plugins.invoke_tool(&plugin_id, tool_id, input).await
+    }
+}
+
+fn definition_from_plugin(tool: PluginToolContribution) -> ToolDefinition {
+    ToolDefinition {
+        id: tool.id,
+        name: tool.name,
+        description: tool.description,
+        input_schema: tool.input_schema,
+        output_schema: tool.output_schema,
+        permissions: tool.permissions,
     }
 }
 
@@ -290,7 +375,7 @@ mod tests {
             .execute("json.echo", json!({"a": 1}), &["web.search".into()])
             .await
             .unwrap_err();
-        assert!(matches!(err, UnifiedError::PermissionDenied(_)));
+        assert_eq!(err.code, routerai_errors::ErrorCode::ToolPermissionDenied);
     }
 
     #[tokio::test]
@@ -305,7 +390,7 @@ mod tests {
             .execute_for_agent("json.echo", json!({}), &agent)
             .await
             .unwrap_err();
-        assert!(matches!(err, UnifiedError::PermissionDenied(_)));
+        assert_eq!(err.code, routerai_errors::ErrorCode::ToolPermissionDenied);
 
         // Listed, but agent lacks the Network permission web.search needs.
         let mut agent = Agent::new("a", "b");
@@ -314,7 +399,7 @@ mod tests {
             .execute_for_agent("web.search", json!({"query": "x"}), &agent)
             .await
             .unwrap_err();
-        assert!(matches!(err, UnifiedError::PermissionDenied(_)));
+        assert_eq!(err.code, routerai_errors::ErrorCode::ToolPermissionDenied);
 
         agent.permissions.allow.insert(Permission::Network);
         let out = exec

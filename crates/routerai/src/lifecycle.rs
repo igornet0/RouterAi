@@ -281,7 +281,7 @@ pub fn transition(agent: &Agent, target: AgentStatus) -> Result<Agent> {
         _ => false,
     };
     if !allowed {
-        return Err(UnifiedError::Policy(format!(
+        return Err(UnifiedError::policy_violation(format!(
             "cannot transition {:?} → {:?}",
             agent.status, target
         )));

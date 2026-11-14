@@ -45,7 +45,7 @@ impl HttpWebhookSink {
             .timeout(config.timeout)
             .user_agent(config.user_agent)
             .build()
-            .map_err(|e| UnifiedError::Internal(e.to_string()))?;
+            .map_err(|e| UnifiedError::internal(e.to_string()))?;
         Ok(Self {
             client,
             registry,
@@ -94,11 +94,11 @@ impl HttpWebhookSink {
         let res = req
             .send()
             .await
-            .map_err(|e| UnifiedError::Internal(format!("webhook sink: {e}")))?;
+            .map_err(|e| UnifiedError::internal(format!("webhook sink: {e}")))?;
         let status = res.status();
         if !status.is_success() {
             let text = res.text().await.unwrap_or_default();
-            return Err(UnifiedError::Internal(format!(
+            return Err(UnifiedError::internal(format!(
                 "webhook sink HTTP {status}: {}",
                 text.chars().take(200).collect::<String>()
             )));

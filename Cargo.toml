@@ -7,6 +7,9 @@ members = [
     "crates/routerai-adapters",
     "crates/routerai-server",
     "crates/routerai-errors",
+    "crates/routerai-security",
+    "crates/routerai-plugin",
+    "crates/routerai-skill",
     "crates/routerai-cli",
     "crates/rtools",
 ]
@@ -15,6 +18,9 @@ default-members = [
     "crates/universal-ai-cli",
     "crates/routerai",
     "crates/routerai-errors",
+    "crates/routerai-security",
+    "crates/routerai-plugin",
+    "crates/routerai-skill",
     "crates/routerai-adapters",
     "crates/routerai-server",
     "crates/routerai-cli",
@@ -40,6 +46,10 @@ futures = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 routerai = { path = "crates/routerai" }
 routerai-adapters = { path = "crates/routerai-adapters" }
+routerai-errors = { path = "crates/routerai-errors" }
+routerai-security = { path = "crates/routerai-security" }
+routerai-plugin = { path = "crates/routerai-plugin" }
+routerai-skill = { path = "crates/routerai-skill" }
 rust_decimal = { version = "1", features = ["serde-with-str"] }
 secrecy = { version = "0.10", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }

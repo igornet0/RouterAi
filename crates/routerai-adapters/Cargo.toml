@@ -7,6 +7,7 @@ rust-version.workspace = true
 description = "RouterAi channel adapters (webhook, http; telegram later)"
 
 [dependencies]
+routerai-errors = { path = "../routerai-errors" }
 async-trait = { workspace = true }
 chrono = { workspace = true }
 reqwest = { workspace = true }

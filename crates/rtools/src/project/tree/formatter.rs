@@ -15,7 +15,7 @@ pub fn format_tree(report: &TreeReport) -> String {
         &mut output,
     );
 
-    output.push_str("\n");
+    output.push('\n');
     output.push_str("────────────────────────────────────────────────────\n");
     output.push_str("PROJECT STATISTICS\n\n");
 
@@ -79,14 +79,8 @@ fn format_node(
 
         let line = if child.is_directory {
             format!(
-                "{}{}{}",
-                child.name,
-                suffix,
-                format!(
-                    " [LOC: {} | TOK: {}]",
-                    child.lines,
-                    child.tokens
-                )
+                "{}{} [LOC: {} | TOK: {}]",
+                child.name, suffix, child.lines, child.tokens
             )
         } else {
             format!(

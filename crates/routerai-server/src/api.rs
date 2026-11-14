@@ -101,6 +101,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/runs/{id}/cancel", post(cancel_run))
         .route("/api/v1/runs/{id}/retry", post(retry_run))
         .route("/api/v1/tools", get(list_tools))
+        .route("/api/v1/plugins", get(list_plugins))
+        .route("/api/v1/skills", get(list_skills))
+        .route("/api/v1/skills/search", get(search_skills))
         .route(
             "/api/v1/schedules",
             post(upsert_schedule).get(list_schedules),
@@ -1025,6 +1028,91 @@ async fn list_tools(State(state): State<AppState>) -> Json<Value> {
     }))
 }
 
+async fn list_plugins(State(state): State<AppState>) -> Json<Value> {
+    let plugins = state
+        .runtime
+        .plugins()
+        .list()
+        .await
+        .into_iter()
+        .map(|plugin| {
+            serde_json::json!({
+                "manifest": plugin.manifest,
+                "state": plugin.state,
+                "granted": plugin.granted,
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(serde_json::json!({ "plugins": plugins }))
+}
+
+async fn list_skills(State(state): State<AppState>) -> Json<Value> {
+    let skills = state
+        .runtime
+        .skills()
+        .list()
+        .await
+        .into_iter()
+        .map(|entry| {
+            serde_json::json!({
+                "manifest": entry.manifest,
+                "dir": entry.dir,
+                "enabled": entry.enabled,
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(serde_json::json!({ "skills": skills }))
+}
+
+#[derive(Debug, Deserialize)]
+struct SkillSearchParams {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    include_disabled: Option<bool>,
+    /// Comma-separated tool ids used for compatibility scoring.
+    #[serde(default)]
+    available_tools: Option<String>,
+}
+
+async fn search_skills(
+    State(state): State<AppState>,
+    Query(params): Query<SkillSearchParams>,
+) -> Json<Value> {
+    let mut query = routerai::SkillQuery::new(params.q);
+    if let Some(limit) = params.limit {
+        query.limit = limit;
+    }
+    query.include_disabled = params.include_disabled.unwrap_or(false);
+    if let Some(tools) = params.available_tools {
+        query.available_tools = tools
+            .split(',')
+            .map(str::trim)
+            .filter(|tool| !tool.is_empty())
+            .map(ToOwned::to_owned)
+            .collect();
+    }
+    let results = state
+        .runtime
+        .skills()
+        .search(&query)
+        .await
+        .into_iter()
+        .map(|selection| {
+            serde_json::json!({
+                "skill": selection.skill.manifest,
+                "dir": selection.skill.dir,
+                "enabled": selection.skill.enabled,
+                "score": selection.score,
+                "reasons": selection.reasons,
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(serde_json::json!({ "results": results }))
+}
+
 async fn upsert_schedule(
     State(state): State<AppState>,
     Json(schedule): Json<Schedule>,
@@ -1138,14 +1226,28 @@ async fn sse_events(
 
 fn map_err(err: routerai::UnifiedError) -> (axum::http::StatusCode, String) {
     use axum::http::StatusCode;
-    use routerai_errors::UnifiedError;
-    let status = match &err {
-        UnifiedError::NotFound(_) => StatusCode::NOT_FOUND,
-        UnifiedError::Forbidden(_) | UnifiedError::PermissionDenied(_) => StatusCode::FORBIDDEN,
-        UnifiedError::Invalid(_) | UnifiedError::Policy(_) => StatusCode::BAD_REQUEST,
-        UnifiedError::BudgetExceeded(_) => StatusCode::PAYMENT_REQUIRED,
-        UnifiedError::Cancelled => StatusCode::CONFLICT,
-        UnifiedError::Timeout => StatusCode::GATEWAY_TIMEOUT,
+    use routerai_errors::ErrorCode;
+    let status = match err.code {
+        ErrorCode::NotFound | ErrorCode::FsNotFound | ErrorCode::ToolNotFound => {
+            StatusCode::NOT_FOUND
+        }
+        ErrorCode::PluginNotFound | ErrorCode::SkillNotFound => StatusCode::NOT_FOUND,
+        ErrorCode::AccessDenied
+        | ErrorCode::FsPermissionDenied
+        | ErrorCode::ToolPermissionDenied
+        | ErrorCode::PluginPermissionDenied
+        | ErrorCode::SkillPermissionDenied
+        | ErrorCode::SecurityViolation => StatusCode::FORBIDDEN,
+        ErrorCode::ConfigurationInvalid
+        | ErrorCode::PluginInvalidManifest
+        | ErrorCode::SkillInvalidManifest
+        | ErrorCode::ToolInvalidInput
+        | ErrorCode::ToolOutputInvalid => StatusCode::BAD_REQUEST,
+        ErrorCode::BudgetExceeded => StatusCode::PAYMENT_REQUIRED,
+        ErrorCode::RuntimeCancelled => StatusCode::CONFLICT,
+        ErrorCode::RuntimeTimeout | ErrorCode::NetworkTimeout | ErrorCode::CommandTimeout => {
+            StatusCode::GATEWAY_TIMEOUT
+        }
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
     (status, err.to_string())
