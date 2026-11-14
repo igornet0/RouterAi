@@ -123,10 +123,11 @@ See [docs/P11_WEB_CONSOLE.md](docs/P11_WEB_CONSOLE.md), [docs/P12_PRODUCTION_LIF
 
 ```rust
 use routerai::*;
+use routerai_errors::Result
 use serde_json::json;
 
 #[tokio::main]
-async fn main() -> RouterResult<()> {
+async fn main() -> Result<()> {
     let rt = RouterRuntime::builder().build().await?;
 
     let agent = published_agent("sales", "You are a sales agent.");
@@ -166,6 +167,7 @@ tools and malformed arguments go back to the model as error tool results.
 use std::sync::Arc;
 
 use routerai::*;
+use routerai_errors::Result
 use serde_json::{json, Value};
 use universal_ai::{AiClient, OpenAI};
 
@@ -173,7 +175,7 @@ struct PriceLookup;
 
 #[async_trait::async_trait]
 impl ToolHandler for PriceLookup {
-    async fn call(&self, input: Value) -> RouterResult<Value> {
+    async fn call(&self, input: Value) -> Result<Value> {
         let sku = input["sku"].as_str().unwrap_or_default();
         Ok(json!({ "sku": sku, "price_usd": 42 }))
     }

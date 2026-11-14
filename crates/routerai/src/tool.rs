@@ -8,100 +8,15 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use crate::agent::Agent;
-use crate::error::{RouterError, RouterResult};
+use routerai_errors::{Result, UnifiedError};
 use crate::ids::ToolId;
 
-/// Permission flags for tools.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Permission {
-    /// Network egress.
-    Network,
-    /// Read filesystem.
-    FsRead,
-    /// Write filesystem.
-    FsWrite,
-    /// Shell execution.
-    Shell,
-    /// Emit events.
-    EventEmit,
-    /// Call models.
-    Ai,
-    /// Messaging send.
-    Messaging,
-}
-
-/// Set of permissions.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct Permissions {
-    /// Allowed.
-    #[serde(default)]
-    pub allow: HashSet<Permission>,
-}
-
-impl Permissions {
-    /// Empty (deny all sensitive).
-    pub fn none() -> Self {
-        Self::default()
-    }
-
-    /// AI + event emit.
-    pub fn ai_safe() -> Self {
-        let mut allow = HashSet::new();
-        allow.insert(Permission::Ai);
-        allow.insert(Permission::EventEmit);
-        Self { allow }
-    }
-
-    /// Network read tools.
-    pub fn network() -> Self {
-        let mut allow = HashSet::new();
-        allow.insert(Permission::Network);
-        Self { allow }
-    }
-
-    /// Check.
-    pub fn allows(&self, p: Permission) -> bool {
-        self.allow.contains(&p)
-    }
-}
-
-/// Tool metadata.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ToolDefinition {
-    /// Id (`web.search`).
-    pub id: String,
-    /// Display name.
-    pub name: String,
-    /// Description for agents.
-    pub description: String,
-    /// JSON Schema input.
-    pub input_schema: Value,
-    /// Optional output schema.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_schema: Option<Value>,
-    /// Required permissions.
-    #[serde(default)]
-    pub permissions: Permissions,
-}
-
-impl ToolDefinition {
-    /// Function-calling schema offered to the model under `function_name`.
-    pub fn to_model_tool(&self, function_name: impl Into<String>) -> universal_ai::Tool {
-        let parameters = if self.input_schema.is_object() {
-            self.input_schema.clone()
-        } else {
-            json!({ "type": "object" })
-        };
-        universal_ai::Tool::function(function_name, self.description.clone(), parameters)
-    }
-}
 
 /// Runtime tool handler.
 #[async_trait]
 pub trait ToolHandler: Send + Sync {
     /// Execute.
-    async fn call(&self, input: Value) -> RouterResult<Value>;
+    async fn call(&self, input: Value) -> Result<Value>;
 }
 
 /// Registry of definitions + handlers.
@@ -122,7 +37,7 @@ impl ToolRegistry {
         &self,
         def: ToolDefinition,
         handler: Arc<dyn ToolHandler>,
-    ) -> RouterResult<()> {
+    ) -> Result<()> {
         let id = def.id.clone();
         self.defs.write().await.insert(id.clone(), def);
         self.handlers.write().await.insert(id, handler);
@@ -180,9 +95,9 @@ impl ToolExecutor {
         tool_id: &str,
         input: Value,
         agent_allowed_tools: &[String],
-    ) -> RouterResult<Value> {
+    ) -> Result<Value> {
         if !agent_allowed_tools.is_empty() && !agent_allowed_tools.iter().any(|t| t == tool_id) {
-            return Err(RouterError::PermissionDenied(format!(
+            return Err(UnifiedError::PermissionDenied(format!(
                 "tool {tool_id} not in agent allow-list"
             )));
         }
@@ -190,7 +105,7 @@ impl ToolExecutor {
             .registry
             .get(tool_id)
             .await
-            .ok_or_else(|| RouterError::NotFound(format!("tool {tool_id}")))?;
+            .ok_or_else(|| UnifiedError::NotFound(format!("tool {tool_id}")))?;
         self.check_global_deny(&def).await?;
         self.call_handler(tool_id, input).await
     }
@@ -202,9 +117,9 @@ impl ToolExecutor {
         &self,
         tool_id: &str,
         agent: &Agent,
-    ) -> RouterResult<ToolDefinition> {
+    ) -> Result<ToolDefinition> {
         if !agent.tools.iter().any(|t| t == tool_id) {
-            return Err(RouterError::PermissionDenied(format!(
+            return Err(UnifiedError::PermissionDenied(format!(
                 "tool {tool_id} not in agent allow-list"
             )));
         }
@@ -212,7 +127,7 @@ impl ToolExecutor {
             .registry
             .get(tool_id)
             .await
-            .ok_or_else(|| RouterError::NotFound(format!("tool {tool_id}")))?;
+            .ok_or_else(|| UnifiedError::NotFound(format!("tool {tool_id}")))?;
         self.check_global_deny(&def).await?;
         if let Some(missing) = def
             .permissions
@@ -220,7 +135,7 @@ impl ToolExecutor {
             .iter()
             .find(|p| !agent.permissions.allows(**p))
         {
-            return Err(RouterError::PermissionDenied(format!(
+            return Err(UnifiedError::PermissionDenied(format!(
                 "tool {tool_id} requires permission {missing:?} not granted to agent"
             )));
         }
@@ -233,22 +148,22 @@ impl ToolExecutor {
         tool_id: &str,
         input: Value,
         agent: &Agent,
-    ) -> RouterResult<Value> {
+    ) -> Result<Value> {
         self.authorize_for_agent(tool_id, agent).await?;
         self.call_handler(tool_id, input).await
     }
 
-    async fn check_global_deny(&self, def: &ToolDefinition) -> RouterResult<()> {
+    async fn check_global_deny(&self, def: &ToolDefinition) -> Result<()> {
         let deny = self.global_deny.read().await;
         if let Some(p) = def.permissions.allow.iter().find(|p| deny.contains(p)) {
-            return Err(RouterError::PermissionDenied(format!(
+            return Err(UnifiedError::PermissionDenied(format!(
                 "permission {p:?} denied by runtime policy"
             )));
         }
         Ok(())
     }
 
-    async fn call_handler(&self, tool_id: &str, input: Value) -> RouterResult<Value> {
+    async fn call_handler(&self, tool_id: &str, input: Value) -> Result<Value> {
         let handler = self
             .registry
             .handlers
@@ -256,7 +171,7 @@ impl ToolExecutor {
             .await
             .get(tool_id)
             .cloned()
-            .ok_or_else(|| RouterError::NotFound(format!("tool handler {tool_id}")))?;
+            .ok_or_else(|| UnifiedError::NotFound(format!("tool handler {tool_id}")))?;
 
         tracing::info!(tool_id, "executing tool");
         handler.call(input).await
@@ -268,7 +183,7 @@ pub struct BuiltinTools;
 
 impl BuiltinTools {
     /// Register safe builtins into a registry.
-    pub async fn register_all(registry: &ToolRegistry) -> RouterResult<()> {
+    pub async fn register_all(registry: &ToolRegistry) -> Result<()> {
         registry
             .register(
                 ToolDefinition {
@@ -330,7 +245,7 @@ impl BuiltinTools {
 struct EchoTool;
 #[async_trait]
 impl ToolHandler for EchoTool {
-    async fn call(&self, input: Value) -> RouterResult<Value> {
+    async fn call(&self, input: Value) -> Result<Value> {
         Ok(input)
     }
 }
@@ -338,7 +253,7 @@ impl ToolHandler for EchoTool {
 struct EventEmitTool;
 #[async_trait]
 impl ToolHandler for EventEmitTool {
-    async fn call(&self, input: Value) -> RouterResult<Value> {
+    async fn call(&self, input: Value) -> Result<Value> {
         // Actual emit is done by runtime; this returns a plan.
         Ok(json!({ "planned": input, "status": "planned" }))
     }
@@ -347,7 +262,7 @@ impl ToolHandler for EventEmitTool {
 struct WebSearchStub;
 #[async_trait]
 impl ToolHandler for WebSearchStub {
-    async fn call(&self, input: Value) -> RouterResult<Value> {
+    async fn call(&self, input: Value) -> Result<Value> {
         let q = input
             .get("query")
             .and_then(|v| v.as_str())
@@ -375,7 +290,7 @@ mod tests {
             .execute("json.echo", json!({"a": 1}), &["web.search".into()])
             .await
             .unwrap_err();
-        assert!(matches!(err, RouterError::PermissionDenied(_)));
+        assert!(matches!(err, UnifiedError::PermissionDenied(_)));
     }
 
     #[tokio::test]
@@ -390,7 +305,7 @@ mod tests {
             .execute_for_agent("json.echo", json!({}), &agent)
             .await
             .unwrap_err();
-        assert!(matches!(err, RouterError::PermissionDenied(_)));
+        assert!(matches!(err, UnifiedError::PermissionDenied(_)));
 
         // Listed, but agent lacks the Network permission web.search needs.
         let mut agent = Agent::new("a", "b");
@@ -399,7 +314,7 @@ mod tests {
             .execute_for_agent("web.search", json!({"query": "x"}), &agent)
             .await
             .unwrap_err();
-        assert!(matches!(err, RouterError::PermissionDenied(_)));
+        assert!(matches!(err, UnifiedError::PermissionDenied(_)));
 
         agent.permissions.allow.insert(Permission::Network);
         let out = exec

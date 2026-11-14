@@ -84,7 +84,7 @@ async fn webhook_payload_cannot_invoke_tools() {
         async fn call(
             &self,
             _input: serde_json::Value,
-        ) -> routerai::RouterResult<serde_json::Value> {
+        ) -> routerai::Result<serde_json::Value> {
             self.0.fetch_add(1, Ordering::SeqCst);
             Ok(json!("executed"))
         }

@@ -6,15 +6,19 @@ members = [
     "crates/routerai",
     "crates/routerai-adapters",
     "crates/routerai-server",
+    "crates/routerai-errors",
     "crates/routerai-cli",
+    "crates/rtools",
 ]
 default-members = [
     "crates/universal-ai",
     "crates/universal-ai-cli",
     "crates/routerai",
+    "crates/routerai-errors",
     "crates/routerai-adapters",
     "crates/routerai-server",
     "crates/routerai-cli",
+    "crates/rtools",
 ]
 
 [workspace.package]

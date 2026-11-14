@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{Agent, AgentStatus};
-use crate::error::{RouterError, RouterResult};
+use routerai_errors::{Result, UnifiedError};
 use crate::tool::ToolRegistry;
 
 /// Single validation check result.
@@ -73,7 +73,7 @@ pub struct PublishContext<'a> {
 pub async fn validate_publish(
     agent: &Agent,
     ctx: PublishContext<'_>,
-) -> RouterResult<PublishValidationReport> {
+) -> Result<PublishValidationReport> {
     let mut checks = Vec::new();
 
     let name_ok = !agent.name.trim().is_empty();
@@ -260,7 +260,7 @@ pub async fn validate_publish(
 }
 
 /// Transition helpers.
-pub fn transition(agent: &Agent, target: AgentStatus) -> RouterResult<Agent> {
+pub fn transition(agent: &Agent, target: AgentStatus) -> Result<Agent> {
     let allowed = match (agent.status, target) {
         (a, b) if a == b => true,
         (AgentStatus::Archived, _) => false,
@@ -281,7 +281,7 @@ pub fn transition(agent: &Agent, target: AgentStatus) -> RouterResult<Agent> {
         _ => false,
     };
     if !allowed {
-        return Err(RouterError::Policy(format!(
+        return Err(UnifiedError::Policy(format!(
             "cannot transition {:?} → {:?}",
             agent.status, target
         )));

@@ -9,9 +9,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use routerai::{
-    Agent, Event, Handler, Permission, Permissions, RouterError, RouterResult, RouterRuntime,
+    Agent, Event, Handler, Permission, Permissions, RouterRuntime,
     RunStatus, RunStepKind, ToolDefinition,
 };
+use routerai_errors::{Result, UnifiedError};
 use secrecy::SecretString;
 use serde_json::{json, Value};
 use universal_ai::http::HttpClient;
@@ -21,7 +22,7 @@ use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 // ---------- test tools ----------
 
-type ToolFn = Arc<dyn Fn(&Value) -> RouterResult<Value> + Send + Sync>;
+type ToolFn = Arc<dyn Fn(&Value) -> Result<Value> + Send + Sync>;
 
 /// Tool handler backed by a closure; counts invocations and records inputs.
 #[derive(Clone)]
@@ -32,7 +33,7 @@ struct TestTool {
 }
 
 impl TestTool {
-    fn new(run: impl Fn(&Value) -> RouterResult<Value> + Send + Sync + 'static) -> Self {
+    fn new(run: impl Fn(&Value) -> Result<Value> + Send + Sync + 'static) -> Self {
         Self {
             calls: Arc::new(AtomicUsize::new(0)),
             inputs: Arc::new(Mutex::new(Vec::new())),
@@ -47,7 +48,7 @@ impl TestTool {
 
 #[async_trait]
 impl routerai::tool::ToolHandler for TestTool {
-    async fn call(&self, input: Value) -> RouterResult<Value> {
+    async fn call(&self, input: Value) -> Result<Value> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.inputs.lock().unwrap().push(input.clone());
         (self.run)(&input)
@@ -66,14 +67,14 @@ async fn register_tools(rt: &RouterRuntime) -> Tools {
         add: TestTool::new(|v| {
             let a = v["a"]
                 .as_i64()
-                .ok_or(RouterError::Tool("a required".into()))?;
+                .ok_or(UnifiedError::Tool("a required".into()))?;
             let b = v["b"]
                 .as_i64()
-                .ok_or(RouterError::Tool("b required".into()))?;
+                .ok_or(UnifiedError::Tool("b required".into()))?;
             Ok(json!(a + b))
         }),
         lookup: TestTool::new(|v| Ok(json!({ "key": v["key"], "value": "42 EUR" }))),
-        fails: TestTool::new(|_| Err(RouterError::Tool("boom: upstream unavailable".into()))),
+        fails: TestTool::new(|_| Err(UnifiedError::Tool("boom: upstream unavailable".into()))),
         spy: TestTool::new(|_| Ok(json!("spy executed"))),
     };
     let reg = rt.tools().registry();

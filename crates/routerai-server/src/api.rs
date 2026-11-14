@@ -1136,16 +1136,16 @@ async fn sse_events(
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
-fn map_err(err: routerai::RouterError) -> (axum::http::StatusCode, String) {
+fn map_err(err: routerai::UnifiedError) -> (axum::http::StatusCode, String) {
     use axum::http::StatusCode;
-    use routerai::RouterError;
+    use routerai_errors::UnifiedError;
     let status = match &err {
-        RouterError::NotFound(_) => StatusCode::NOT_FOUND,
-        RouterError::Forbidden(_) | RouterError::PermissionDenied(_) => StatusCode::FORBIDDEN,
-        RouterError::Invalid(_) | RouterError::Policy(_) => StatusCode::BAD_REQUEST,
-        RouterError::BudgetExceeded(_) => StatusCode::PAYMENT_REQUIRED,
-        RouterError::Cancelled => StatusCode::CONFLICT,
-        RouterError::Timeout => StatusCode::GATEWAY_TIMEOUT,
+        UnifiedError::NotFound(_) => StatusCode::NOT_FOUND,
+        UnifiedError::Forbidden(_) | UnifiedError::PermissionDenied(_) => StatusCode::FORBIDDEN,
+        UnifiedError::Invalid(_) | UnifiedError::Policy(_) => StatusCode::BAD_REQUEST,
+        UnifiedError::BudgetExceeded(_) => StatusCode::PAYMENT_REQUIRED,
+        UnifiedError::Cancelled => StatusCode::CONFLICT,
+        UnifiedError::Timeout => StatusCode::GATEWAY_TIMEOUT,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
     (status, err.to_string())

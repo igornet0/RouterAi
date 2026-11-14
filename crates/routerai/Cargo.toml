@@ -12,6 +12,7 @@ default = ["sqlite"]
 sqlite = ["dep:sqlx"]
 
 [dependencies]
+routerai-errors = { path = "../routerai-errors" }
 async-trait = { workspace = true }
 chrono = { workspace = true }
 cron = { workspace = true }

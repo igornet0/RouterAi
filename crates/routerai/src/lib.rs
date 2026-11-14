@@ -31,7 +31,7 @@ pub use agent::{
 pub use audit::{AuditEntry, AuditLog};
 pub use config::RuntimeConfig;
 pub use control::{ControlPlane, PublishOptions, PublishResult};
-pub use error::{RouterError, RouterResult};
+
 pub use eval::{
     text_case, Assertion, Dataset, EvaluationReport, RegressionReport, TestCase, TestCaseStore,
     TestLab,
