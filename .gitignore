@@ -8,3 +8,4 @@
 .vscode
 web/node_modules
 web/dist
+.project-log

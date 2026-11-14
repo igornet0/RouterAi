@@ -52,6 +52,13 @@ impl Permissions {
     pub fn allows(&self, permission: Permission) -> bool {
         self.allow.contains(&permission)
     }
+
+    pub fn read() -> Self { /* FsRead */ }
+    pub fn write() -> Self { /* FsRead, FsWrite */ }
+    pub fn shell() -> Self { /* FsRead, Shell */ }
+    pub fn all() -> Self { /* всё, что есть в enum */ }
+    pub fn extend(&mut self, other: &Permissions);
+    pub fn is_superset_of(&self, other: &Permissions) -> bool;
 }
 
 /// Tool category.
@@ -86,16 +93,12 @@ pub enum ToolError {
 #[async_trait]
 pub trait AgentTool: Send + Sync {
     fn name(&self) -> &'static str;
-
     fn description(&self) -> &'static str;
-
     fn schema(&self) -> Value;
-
-    async fn execute(
-        &self,
-        input: Value,
-        context: &ToolContext,
-    ) -> ToolResult<Value>;
+    async fn execute(&self, input: Value, context: &ToolContext) -> ToolResult<Value>;
+    fn category(&self) -> ToolCategory { ToolCategory::Custom }
+    fn version(&self) -> &'static str { "1.0.0" }
+    fn required_permissions(&self) -> Permissions { Permissions::none() }
 }
 
 /// Registry of available tools.
@@ -134,6 +137,15 @@ impl ToolRegistry {
         let tool = self
             .get(name)
             .ok_or_else(|| ToolError::NotFound(name.to_string()))?;
+
+        if let Some(p) = context.permissions() {
+            let required = tool.required_permissions();
+            if !p.is_superset_of(&required) {
+                return Err(ToolError::PermissionDenied(format!(
+                    "tool {:?} requires {:?}", tool.name(), required
+                )));
+            }
+        }
 
         tool.execute(input, context).await
     }

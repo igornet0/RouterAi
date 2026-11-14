@@ -1,26 +1,184 @@
-# Стандартный вывод
+# `rtools tree`
+
+Scan a directory tree and print per-file statistics: lines (total / non-empty / code / comment / blank), token counts, file sizes, and skip reasons. Available as a CLI (`rtools tree`) and as the `project.tree` agent tool.
+
+**Full specification:** [`Tree-TZ.md`](./Tree-TZ.md).
+
+## Usage
+
+```
+rtools tree [OPTIONS] [PATH]
+```
+
+`PATH` defaults to `.`. It must exist and be a directory.
+
+### Options
+
+| Flag | Description |
+|---|---|
+| `-I, --exclude <REGEX>` | Exclude regex (repeatable). Matched against the full relative path **and** each path component. **`.` is a regex metacharacter** — use `\.git` to exclude `.git`. |
+| `--include <GLOBS>` | Include glob (repeatable, comma-split at the top level; commas inside `{...}` do not split). Only files are filtered; directories are always traversed. |
+| `--depth <N>` | Directory depth (`0` = root only; omitted = unlimited). |
+| `--tokenizer <NAME>` | `approx` \| `cl100k_base` \| `o200k_base` (aliases `approximate`, `cl100k`, `o200k`; case-insensitive). |
+| `--format <FMT>` | `text` (default) \| `json` \| `csv` \| `ndjson`. |
+| `--summary` | Only statistics — no tree lines. Cannot be combined with `--depth`. |
+| `--hidden` | Include hidden files and directories. |
+| `--no-ignore` | Do not respect `.gitignore` / `.ignore` / global gitignore. |
+| `--follow-links` | Follow symlinks (cycle-safe, confined to the scan root). |
+| `--max-file-size <SIZE>` | Bytes; supports `K`/`M`/`G` (×1024); `0` = unlimited. Default `2M`. |
+| `--max-nodes <N>` | Maximum node count; `0` = unlimited. Default `100000`. |
+| `--no-default-excludes` | Drop the built-in excludes (`.git`, `target`, `node_modules`). |
+| `--pretty` | Pretty-print JSON. Only valid with `--format json`. |
+| `--quiet` | Suppress warnings on stderr. |
+
+Default excludes: `^(?:\.git|target|node_modules)$`.
+
+## Examples
+
+```bash
 rtools tree .
-
-# Исключения
-rtools tree . -I 'node_modules|target|.git'
-
-# Только исходный код
+rtools tree . -I 'node_modules|target|\.git'
 rtools tree . --include '*.rs,*.py,*.ts'
-
-# Выбор токенизатора
-rtools tree . --tokenizer o200k_base
-
-# Приблизительный подсчёт
-rtools tree . --tokenizer approx
-
-# Только статистика
-rtools tree . --summary
-
-# Максимальная глубина
 rtools tree . --depth 3
-
-# JSON для AI-агента
+rtools tree . --tokenizer o200k_base
+rtools tree . --tokenizer approx
+rtools tree . --summary
 rtools tree . --format json
-
-# CSV
+rtools tree . --format json --pretty
 rtools tree . --format csv
+rtools tree . --format ndjson
+rtools tree . --hidden --no-ignore
+```
+
+## Formats
+
+### `text` (default)
+
+```
+<root name>
+├── src/            [LOC: … | TOK: …]
+│   ├── main.rs     [LOC: … | TOK: … | SIZE: … B]
+│   └── lib.rs      [LOC: … | TOK: … | SIZE: … B]
+└── .env            [skipped: symlink]
+
+────────────────────────────────────────────────────
+PROJECT STATISTICS
+…
+────────────────────────────────────────────────────
+```
+
+- `[skipped: binary|invalid_utf8|too_large|symlink|permission_denied|other]` marks entries the scanner could not include.
+- `[truncated]` on a directory means the tree at that depth was not fully expanded (`--depth`, `--max-nodes`, or permission denied).
+- With `--summary`, only the header and statistics block are printed.
+- Warnings are printed to `stderr` (up to 20 + `… and N more`); `--quiet` suppresses them.
+
+### `json`
+
+Schema = `TreeReport` (§4.4 of Tree-TZ). Compact by default (agent-oriented); `--pretty` for humans. `root_node.path` is always `"."`. No `NaN`/`Infinity`; all numeric fields are `u64` for platform independence.
+
+### `csv`
+
+Header (always exactly these 11 columns):
+
+```csv
+path,depth,type,size_bytes,lines,non_empty_lines,code_lines,comment_lines,blank_lines,tokens,skipped_reason
+```
+
+- One row per node in pre-order; `depth` of the root is `0`.
+- `type` ∈ `directory|file|symlink|summary`. When `is_symlink` is true, `type` is `symlink` regardless of whether the target is a directory (flat formats lose the “target is a directory” bit; use `json` if you need it).
+- `skipped_reason` is empty for normal entries, otherwise `binary`, `invalid_utf8`, `too_large`, `symlink`, `permission_denied`, or `other`.
+- With `--summary`, a single row is emitted with `type=summary` and per-project aggregates; `skipped_reason` is empty.
+- Names containing `,`, `"`, or `\n` are escaped per RFC 4180.
+
+### `ndjson`
+
+Three record kinds, one valid JSON object per line:
+
+```json
+{"type":"meta","schema_version":1,"root":"/abs","tokenizer":{...},"options":{...}}
+{"type":"node","depth":0,"path":".","name":"project","type_kind":"directory","is_symlink":false,"size_bytes":4096,"lines":120,"non_empty_lines":90,"code_lines":70,"comment_lines":20,"blank_lines":30,"tokens":812,"skipped":null,"truncated":false}
+{"type":"summary","statistics":{...},"warnings":{...},"skipped":{...},"truncated":false,"omitted_nodes":0}
+```
+
+- Order: `meta`, then every `node` in pre-order, then `summary`.
+- `type_kind` ∈ `directory|file|symlink`; when `is_symlink` is true, `type_kind` is `symlink` regardless of `is_directory`.
+- With `--summary`: only `meta` + `summary`.
+
+## Skip reasons
+
+| Reason | Meaning |
+|---|---|
+| `binary` | File contains a NUL byte. |
+| `invalid_utf8` | File is not valid UTF-8. UTF-16 BOM files are currently classified here (see Limitations). |
+| `too_large` | `metadata.len() > --max-file-size`. Content was not read. |
+| `symlink` | Symlink not followed, target outside the scan root, or a symlink cycle. |
+| `permission_denied` | `fs::read` returned `PermissionDenied`. |
+| `other` | Any other error (FIFO, socket, stat failure, …). |
+
+`skipped.total_files` equals the sum of all reason counters; `skipped.unreadable_directories` counts directories whose `read_dir` failed (the directory stays in the tree with `truncated = true` and a warning is emitted).
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Success (even with warnings or skipped files). |
+| `1` | Fatal runtime error (missing path, not a directory, unreadable root, output error). |
+| `2` | Usage error (invalid regex/glob, unknown tokenizer/format, invalid flags). |
+
+`--help` and `--version` exit `0`.
+
+## Agent tool
+
+`project.tree` (permissions: `FsRead`) accepts the same options as a JSON object:
+
+```json
+{
+  "path": ".",
+  "exclude": ["node_modules|target|\\.git"],
+  "include": ["*.rs", "*.py"],
+  "depth": null,
+  "tokenizer": "cl100k_base",
+  "follow_symlinks": false,
+  "include_hidden": false,
+  "respect_gitignore": true,
+  "max_file_size": 2097152,
+  "max_nodes": 100000,
+  "summary": false
+}
+```
+
+All fields are optional (`additionalProperties: false`). The resolved `path` is confined to `ToolContext::workspace()`; anything outside is rejected with `PermissionDenied`. The response is the full `TreeReport` JSON object (same shape as `--format json`). Scans run on a blocking thread so the async runtime is not blocked.
+
+## Tokenizers
+
+- `cl100k_base` (default) — GPT-4 family.
+- `o200k_base` — GPT-4o family.
+- `approx` — `ceil(chars / 4)`. **Heuristic only**; the report sets `tokenizer.approximate = true` and the text output prefixes the tokenizer name with `approx`. No accuracy claim is made.
+
+## Statistics semantics
+
+- `total_lines = non_empty_lines + blank_lines`.
+- `non_empty_lines = code_lines + comment_lines`.
+- `blank_lines` — lines whose `trim()` is empty.
+- `comment_lines` — lines that consist only of comment markers and whitespace (best-effort; see Limitations).
+- `total_bytes` ≥ `text_bytes`: `total_bytes` counts every file that passed the filters (including skipped ones), `text_bytes` counts only successfully read text.
+- `files + skipped_files` equals the number of file-level nodes (when not truncated).
+- With `--summary`, the tree is not materialized: `root_node.children` is empty, `omitted_nodes` equals the number of descendants that would have been emitted, and `truncated` is `true` — this is a signal that the tree is not included, not that the project is empty.
+
+## Limitations
+
+- Only **line-prefix** comments are counted (`//`, `#`, `--`, `<!--`, `%`, and `/*` for `/* */` at the start of a line). Block comments (`/* … */`) and inline trailing comments (`code // note`) are classified as code.
+- Comment scanning is best-effort: string literals are not parsed, so a line like `let s = "// not a comment";` is counted as code (correct), but `let s = "/* */";` is also counted as code (also acceptable).
+- UTF-16 BOM files are currently classified as `invalid_utf8`, not decoded.
+- Only `.gitignore` is read; `.ignore`, the global gitignore, and `.git/info/exclude` are not.
+- `FilterMatchedNothing` is emitted by the CLI only for `--include` (zero matching files). The equivalent check for `--exclude` (zero excluded entries) is not yet implemented.
+- `--max-nodes` uses an approximate node counter (files + skipped files + directories); the exact `omitted_nodes` count may be slightly off on very large trees. The `truncated` flag and the fact of truncation are always correct.
+- Deeply nested trees may exceed the serializer’s stack; use `--summary` or `--depth` for very large repositories.
+- Piping machine-readable output into `head` can surface an `EPIPE` error on `stderr` (`error: csv: csv error: Broken pipe`). The exit code is `1`. Wrap with `|| true`, redirect `2>/dev/null`, or read the full output if you need a clean exit.
+- `--summary` and `--depth` are mutually exclusive by design (the summary has no tree lines).
+- `--pretty` is only meaningful with `--format json`.
+
+## See also
+
+- `Tree-TZ.md` — full specification, test plan, and acceptance criteria.
+- `rtools --help` — generated CLI help (matches the Options table above).

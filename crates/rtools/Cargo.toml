@@ -6,14 +6,20 @@ license.workspace = true
 rust-version.workspace = true
 description = "CodeReview tools"
 
+[[bin]]
+name = "rtools"
+path = "src/main.rs"
+
 [dev-dependencies]
 secrecy = { workspace = true }
+tempfile = "3"
 
 [dependencies]
 routerai-errors = { path = "../routerai-errors" }
 anyhow = "1.0.104"
 async-trait.workspace = true
 clap = { workspace = true, features = ["derive"] }
+csv = "1"
 git2 = "0.21.0"
 globset = "0.4.21"
 hex = "0.4.3"
@@ -28,4 +34,5 @@ tiktoken-rs = "0.12.1"
 tokio = { workspace = true, features = ["full"] }
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
+unicode-width = "0.2"
 walkdir = "2.5.0"
