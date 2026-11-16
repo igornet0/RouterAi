@@ -1,4 +1,4 @@
-//! `AgentTool` implementation for `project.tree` (Tree-TZ §6).
+//! `AgentTool` implementation for `filesystem.tree`.
 
 use std::path::PathBuf;
 
@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 
 use crate::context::ToolContext;
-use crate::registry::{AgentTool, ToolError, ToolResult};
+use crate::registry::{AgentTool, Permissions, ToolCategory, ToolError, ToolResult};
 
 use super::report::{TreeError, TreeOptions};
 use super::{scan, TokenizerKind};
@@ -16,7 +16,7 @@ pub struct TreeTool;
 #[async_trait]
 impl AgentTool for TreeTool {
     fn name(&self) -> &'static str {
-        "project.tree"
+        "filesystem.tree"
     }
 
     fn description(&self) -> &'static str {
@@ -67,6 +67,18 @@ impl AgentTool for TreeTool {
 
         serde_json::to_value(&report)
             .map_err(|e| ToolError::Execution(format!("serialize report: {e}")))
+    }
+
+    fn category(&self) -> ToolCategory {
+        ToolCategory::Project
+    }
+
+    fn version(&self) -> &'static str {
+        "1.0.0"
+    }
+
+    fn required_permissions(&self) -> Permissions {
+        Permissions::read()
     }
 }
 

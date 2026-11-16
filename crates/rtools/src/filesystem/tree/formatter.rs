@@ -1,4 +1,4 @@
-//! Text rendering (Tree-TZ §7.1).
+//! Text rendering.
 
 use unicode_width::UnicodeWidthStr;
 

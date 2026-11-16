@@ -8,4 +8,6 @@
 .vscode
 web/node_modules
 web/dist
+
 .project-log
+.project-patch-manager

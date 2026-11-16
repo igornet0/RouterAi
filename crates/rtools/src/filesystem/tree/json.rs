@@ -1,4 +1,4 @@
-//! JSON rendering (Tree-TZ §7.2).
+//! JSON rendering.
 
 use std::io::Write;
 

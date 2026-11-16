@@ -1,6 +1,4 @@
-//! Public contract for `project.tree`.
-//!
-//! Implements `docs/Tools/Tree-TZ.md` §4.1–§4.7.
+//! Public contract for `filesystem.tree`.
 
 use std::io;
 
@@ -15,7 +13,7 @@ use super::tokenizer::TokenizerKind;
 pub const TREE_SCHEMA_VERSION: u32 = 1;
 
 /// Non-serialized counters used by the CLI to emit
-/// `WarningKind::FilterMatchedNothing` (Tree-TZ §4.6).
+/// `WarningKind::FilterMatchedNothing`.
 ///
 /// The scanner increments these independently of the tree so that the
 /// CLI can tell whether a *user-supplied* `--exclude` / `--include`
@@ -31,8 +29,6 @@ pub struct FilterMatchCounts {
 }
 
 /// Scanner options.
-///
-/// `Default` is defined by Tree-TZ §4.1.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, default)]
 pub struct TreeOptions {
@@ -131,8 +127,6 @@ impl TreeNode {
 }
 
 /// Full scan report.
-///
-/// See Tree-TZ §4.4.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TreeReport {
     pub schema_version: u32,

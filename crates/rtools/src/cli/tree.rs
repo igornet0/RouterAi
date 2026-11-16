@@ -1,4 +1,4 @@
-//! `rtools tree` CLI (Tree-TZ §5).
+//! `rtools tree` CLI.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -6,8 +6,8 @@ use std::process::ExitCode;
 
 use clap::Args;
 
-use crate::project::tree::filters::split_includes;
-use crate::project::tree::{
+use crate::filesystem::tree::filters::split_includes;
+use crate::filesystem::tree::{
     format_text, scan, write_csv, write_json, write_ndjson, ScanWarnings, TokenizerKind, TreeError,
     TreeOptions, TreeReport, WarningKind,
 };
@@ -232,7 +232,7 @@ fn emit_warnings(report: &TreeReport, err: &mut dyn Write) {
     }
 }
 
-/// Tree-TZ §4.6: `FilterMatchedNothing` is CLI-only. Emitted when a
+/// `FilterMatchedNothing` is CLI-only. Emitted when a
 /// user-supplied `--include` glob or `--exclude` regex matched nothing.
 /// Default excludes are never treated as user filters.
 fn emit_filter_matched_nothing(report: &TreeReport, args: &TreeArgs, err: &mut dyn Write) {

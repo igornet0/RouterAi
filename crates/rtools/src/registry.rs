@@ -49,16 +49,51 @@ impl Permissions {
         Self { allow }
     }
 
+    pub fn read() -> Self {
+        let mut allow = HashSet::new();
+        allow.insert(Permission::FsRead);
+        Self { allow }
+    }
+
+    pub fn write() -> Self {
+        let mut allow = HashSet::new();
+        allow.insert(Permission::FsRead);
+        allow.insert(Permission::FsWrite);
+        Self { allow }
+    }
+
+    pub fn shell() -> Self {
+        let mut allow = HashSet::new();
+        allow.insert(Permission::FsRead);
+        allow.insert(Permission::Shell);
+        Self { allow }
+    }
+
+    pub fn all() -> Self {
+        let mut allow = HashSet::new();
+        allow.insert(Permission::Network);
+        allow.insert(Permission::FsRead);
+        allow.insert(Permission::FsWrite);
+        allow.insert(Permission::Shell);
+        allow.insert(Permission::EventEmit);
+        allow.insert(Permission::Ai);
+        allow.insert(Permission::Messaging);
+        Self { allow }
+    }
+
     pub fn allows(&self, permission: Permission) -> bool {
         self.allow.contains(&permission)
     }
 
-    pub fn read() -> Self { /* FsRead */ }
-    pub fn write() -> Self { /* FsRead, FsWrite */ }
-    pub fn shell() -> Self { /* FsRead, Shell */ }
-    pub fn all() -> Self { /* всё, что есть в enum */ }
-    pub fn extend(&mut self, other: &Permissions);
-    pub fn is_superset_of(&self, other: &Permissions) -> bool;
+    pub fn extend(&mut self, other: &Permissions) {
+        for p in &other.allow {
+            self.allow.insert(*p);
+        }
+    }
+
+    pub fn is_superset_of(&self, other: &Permissions) -> bool {
+        self.allow.is_superset(&other.allow)
+    }
 }
 
 /// Tool category.
@@ -70,6 +105,7 @@ pub enum ToolCategory {
     Git,
     Project,
     Search,
+    CodeAnalysis,
     Custom,
 }
 

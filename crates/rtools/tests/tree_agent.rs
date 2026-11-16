@@ -1,10 +1,10 @@
-//! `project.tree` AgentTool tests. See Tree-TZ §6, §12.
+//! `filesystem.tree` AgentTool tests.
 
 use rtools::registry::ToolRegistry;
 use rtools::{register_default_tools, ToolContext};
 
 #[tokio::test]
-async fn project_tree_rejects_unknown_fields() {
+async fn filesystem_tree_rejects_unknown_fields() {
     let dir = tempfile::tempdir().expect("tmpdir");
     let ctx = ToolContext::new(dir.path()).expect("ctx");
     let mut reg = ToolRegistry::new();
@@ -12,7 +12,7 @@ async fn project_tree_rejects_unknown_fields() {
 
     let err = reg
         .execute(
-            "project.tree",
+            "filesystem.tree",
             serde_json::json!({ "toknizer": "approx" }),
             &ctx,
         )
@@ -23,10 +23,16 @@ async fn project_tree_rejects_unknown_fields() {
 }
 
 #[test]
-fn register_default_tools_registers_project_tree() {
+fn register_default_tools_registers_filesystem_tree() {
     let mut reg = ToolRegistry::new();
     register_default_tools(&mut reg);
-    assert_eq!(reg.list(), vec!["project.tree".to_string()]);
+    let names = reg.list();
+    assert!(names.contains(&"filesystem.tree".to_string()));
+    // P1: registry also contains fs.read, fs.list, search.text, search.files.
+    assert!(names.contains(&"fs.read".to_string()));
+    assert!(names.contains(&"fs.list".to_string()));
+    assert!(names.contains(&"search.text".to_string()));
+    assert!(names.contains(&"search.files".to_string()));
 }
 
 #[test]
@@ -37,7 +43,7 @@ fn tool_context_rejects_file_workspace() {
 }
 
 #[tokio::test]
-async fn project_tree_executes_on_workspace() {
+async fn filesystem_tree_executes_on_workspace() {
     let dir = tempfile::tempdir().expect("tmpdir");
     std::fs::write(dir.path().join("hello.txt"), "fn main() {}\n").expect("write");
     let ctx = ToolContext::new(dir.path()).expect("ctx");
@@ -47,7 +53,7 @@ async fn project_tree_executes_on_workspace() {
 
     let out = reg
         .execute(
-            "project.tree",
+            "filesystem.tree",
             serde_json::json!({ "tokenizer": "approx" }),
             &ctx,
         )
@@ -59,7 +65,7 @@ async fn project_tree_executes_on_workspace() {
 }
 
 #[tokio::test]
-async fn project_tree_rejects_escape() {
+async fn filesystem_tree_rejects_escape() {
     let dir = tempfile::tempdir().expect("tmpdir");
     let ctx = ToolContext::new(dir.path()).expect("ctx");
 
@@ -67,7 +73,7 @@ async fn project_tree_rejects_escape() {
     register_default_tools(&mut reg);
 
     let err = reg
-        .execute("project.tree", serde_json::json!({ "path": "../.." }), &ctx)
+        .execute("filesystem.tree", serde_json::json!({ "path": "../.." }), &ctx)
         .await
         .expect_err("must reject");
 

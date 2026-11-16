@@ -1,4 +1,4 @@
-//! CSV rendering (Tree-TZ §7.3).
+//! CSV rendering.
 
 use std::io::Write;
 

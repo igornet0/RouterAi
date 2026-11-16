@@ -1,7 +1,7 @@
 //! Path filters for the tree scanner.
 //!
 //! - Excludes: fully anchored regex matched against the full relative path
-//!   **or** any single path component (Tree-TZ §5.2).
+//!   **or** any single path component.
 //! - Includes: glob matched against file paths only.
 
 use std::path::{Component, Path};

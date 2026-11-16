@@ -1,4 +1,4 @@
-//! CLI integration tests. See Tree-TZ §5.4, §11 P0, §12.
+//! CLI integration tests.
 
 use std::process::Command;
 

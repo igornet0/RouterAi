@@ -1,10 +1,10 @@
-//! Filesystem edge cases. See Tree-TZ §11 P1 (S-01…S-20).
+//! Filesystem edge cases.
 
 #![cfg(unix)]
 
 use std::os::unix::fs::symlink;
 
-use rtools::project::tree::{scan, TokenizerKind, TreeOptions};
+use rtools::filesystem::tree::{scan, TokenizerKind, TreeOptions};
 
 fn opts() -> TreeOptions {
     TreeOptions {

@@ -1,4 +1,4 @@
-//! NDJSON rendering (Tree-TZ §7.4).
+//! NDJSON rendering.
 
 use std::io::Write;
 

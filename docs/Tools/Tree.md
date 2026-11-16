@@ -1,8 +1,6 @@
 # `rtools tree`
 
-Scan a directory tree and print per-file statistics: lines (total / non-empty / code / comment / blank), token counts, file sizes, and skip reasons. Available as a CLI (`rtools tree`) and as the `project.tree` agent tool.
-
-**Full specification:** [`Tree-TZ.md`](./Tree-TZ.md).
+Scan a directory tree and print per-file statistics: lines (total / non-empty / code / comment / blank), token counts, file sizes, and skip reasons. Available as a CLI (`rtools tree`) and as the `fs.tree` agent tool.
 
 ## Usage
 
@@ -74,7 +72,7 @@ PROJECT STATISTICS
 
 ### `json`
 
-Schema = `TreeReport` (§4.4 of Tree-TZ). Compact by default (agent-oriented); `--pretty` for humans. `root_node.path` is always `"."`. No `NaN`/`Infinity`; all numeric fields are `u64` for platform independence.
+Schema = `TreeReport`. Compact by default (agent-oriented); `--pretty` for humans. `root_node.path` is always `"."`. No `NaN`/`Infinity`; all numeric fields are `u64` for platform independence.
 
 ### `csv`
 
@@ -129,7 +127,7 @@ Three record kinds, one valid JSON object per line:
 
 ## Agent tool
 
-`project.tree` (permissions: `FsRead`) accepts the same options as a JSON object:
+`fs.tree` (permissions: `FsRead`) accepts the same options as a JSON object:
 
 ```json
 {
@@ -180,5 +178,4 @@ All fields are optional (`additionalProperties: false`). The resolved `path` is 
 
 ## See also
 
-- `Tree-TZ.md` — full specification, test plan, and acceptance criteria.
 - `rtools --help` — generated CLI help (matches the Options table above).

@@ -1,0 +1,532 @@
+//! `rtools fs` subcommands. P1 implements `read` and `list`; `write`,
+//! `patch`, `delete` remain stubs until P2.
+
+use std::process::ExitCode;
+
+use clap::{Args, Subcommand};
+
+use crate::cli::{not_implemented, parse_size, validate_format, CommonArgs, StubArgs};
+use crate::common::format::ReportFormat;
+use crate::context::ToolContext;
+use crate::filesystem::delete::{delete_path, FsDeleteOptions};
+use crate::filesystem::list::{list_files, FsListOptions};
+use crate::filesystem::patch::{patch_file, FsPatchOptions, InsertPosition, PatchMode};
+use crate::filesystem::read::{read_file, Encoding, FsReadOptions};
+use crate::filesystem::tree::filters::split_includes;
+use crate::filesystem::tree::report::TreeOptions;
+use crate::filesystem::write::{write_file, FsWriteOptions, WriteMode};
+
+#[derive(Debug, Subcommand)]
+pub enum FsCmd {
+    /// Read a file (whole / by line range / by byte range).
+    Read(FsReadArgs),
+    /// List files and directories.
+    List(FsListArgs),
+    /// Write a file (atomic create/overwrite/append).
+    Write(FsWriteArgs),
+    /// Patch a file (replace / line_range / insert / delete).
+    Patch(FsPatchArgs),
+    /// Delete a file or directory.
+    Delete(FsDeleteArgs),
+    /// Deprecated: use `rtools search text` instead.
+    Search(StubArgs),
+}
+
+pub fn run(cmd: FsCmd) -> ExitCode {
+    match cmd {
+        FsCmd::Read(a) => read_cmd(a),
+        FsCmd::List(a) => list_cmd(a),
+        FsCmd::Write(a) => write_cmd(a),
+        FsCmd::Patch(a) => patch_cmd(a),
+        FsCmd::Delete(a) => delete_cmd(a),
+        FsCmd::Search(_) => not_implemented("fs", "search (use `rtools search text`)"),
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct FsReadArgs {
+    /// File to read (relative to workspace).
+    pub path: String,
+    #[arg(long)]
+    pub start_line: Option<u64>,
+    #[arg(long)]
+    pub end_line: Option<u64>,
+    #[arg(long, default_value_t = 0)]
+    pub offset: u64,
+    #[arg(long, default_value_t = 0)]
+    pub limit: u64,
+    #[arg(long, value_enum, default_value = "utf-8")]
+    pub encoding: Encoding,
+    #[arg(long, default_value = "2M", value_name = "SIZE")]
+    pub max_bytes: String,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+fn read_cmd(args: FsReadArgs) -> ExitCode {
+    let fmt = match validate_format(&args.common.format, args.common.pretty) {
+        Ok(f) => f,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(2);
+        }
+    };
+    let max_bytes = match parse_size(&args.max_bytes) {
+        Ok(n) => n,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: --max-bytes: {e}");
+            }
+            return ExitCode::from(2);
+        }
+    };
+    let ctx = match ToolContext::new(&args.common.workspace) {
+        Ok(c) => c,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    let opts = FsReadOptions {
+        path: args.path,
+        start_line: args.start_line,
+        end_line: args.end_line,
+        offset: args.offset,
+        limit: args.limit,
+        encoding: args.encoding,
+        max_bytes,
+    };
+    let report = match read_file(&ctx, opts) {
+        Ok(r) => r,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    match fmt {
+        ReportFormat::Text => {
+            print!("{}", report.content);
+            if !report.content.ends_with('\n') {
+                println!();
+            }
+            ExitCode::SUCCESS
+        }
+        ReportFormat::Json => {
+            let s = if args.common.pretty {
+                serde_json::to_string_pretty(&report)
+            } else {
+                serde_json::to_string(&report)
+            };
+            match s {
+                Ok(s) => {
+                    println!("{s}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    if !args.common.quiet {
+                        eprintln!("error: serialize: {e}");
+                    }
+                    ExitCode::from(1)
+                }
+            }
+        }
+        ReportFormat::Csv => {
+            if !args.common.quiet {
+                eprintln!("error: --format csv is not supported for `fs read`");
+            }
+            ExitCode::from(2)
+        }
+        ReportFormat::Ndjson => {
+            if !args.common.quiet {
+                eprintln!("error: --format ndjson is not supported for `fs read`");
+            }
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct FsListArgs {
+    #[arg(default_value = ".")]
+    pub path: String,
+    #[arg(long)]
+    pub recursive: bool,
+    #[arg(long)]
+    pub max_depth: Option<u64>,
+    #[arg(long, value_name = "GLOBS")]
+    pub include: Vec<String>,
+    #[arg(short = 'I', long = "exclude", value_name = "REGEX")]
+    pub exclude: Vec<String>,
+    #[arg(long, default_value_t = 10_000)]
+    pub max_entries: u64,
+    #[arg(long)]
+    pub hidden: bool,
+    #[arg(long)]
+    pub no_ignore: bool,
+    #[arg(long)]
+    pub no_default_excludes: bool,
+    #[arg(long)]
+    pub with_metadata: bool,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+fn list_cmd(args: FsListArgs) -> ExitCode {
+    let fmt = match validate_format(&args.common.format, args.common.pretty) {
+        Ok(f) => f,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(2);
+        }
+    };
+    let ctx = match ToolContext::new(&args.common.workspace) {
+        Ok(c) => c,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+
+    let mut includes: Vec<String> = Vec::new();
+    for raw in &args.include {
+        includes.extend(split_includes(raw));
+    }
+    let mut excludes: Vec<String> = if args.no_default_excludes {
+        Vec::new()
+    } else {
+        TreeOptions::default().excludes
+    };
+    excludes.extend(args.exclude.iter().cloned());
+
+    let opts = FsListOptions {
+        path: args.path,
+        recursive: args.recursive,
+        max_depth: args.max_depth,
+        include: includes,
+        exclude: excludes,
+        max_entries: args.max_entries,
+        include_hidden: args.hidden,
+        respect_gitignore: !args.no_ignore,
+        with_metadata: args.with_metadata,
+    };
+    let report = match list_files(&ctx, opts) {
+        Ok(r) => r,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    match fmt {
+        ReportFormat::Text => {
+            for e in &report.entries {
+                let suffix = if e.kind == crate::filesystem::list::EntryKind::Dir {
+                    "/"
+                } else {
+                    ""
+                };
+                println!("{}{}", e.path, suffix);
+            }
+            ExitCode::SUCCESS
+        }
+        ReportFormat::Json => {
+            let s = if args.common.pretty {
+                serde_json::to_string_pretty(&report)
+            } else {
+                serde_json::to_string(&report)
+            };
+            match s {
+                Ok(s) => {
+                    println!("{s}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    if !args.common.quiet {
+                        eprintln!("error: serialize: {e}");
+                    }
+                    ExitCode::from(1)
+                }
+            }
+        }
+        ReportFormat::Csv => {
+            if !args.common.quiet {
+                eprintln!("error: --format csv is not supported for `fs list` yet");
+            }
+            ExitCode::from(2)
+        }
+        ReportFormat::Ndjson => {
+            if !args.common.quiet {
+                eprintln!("error: --format ndjson is not supported for `fs list`");
+            }
+            ExitCode::from(2)
+        }
+    }
+}
+
+
+#[derive(Debug, Args)]
+pub struct FsWriteArgs {
+    pub path: String,
+    #[arg(long)]
+    pub content: String,
+    #[arg(long, value_enum, default_value = "create")]
+    pub mode: WriteMode,
+    #[arg(long)]
+    pub create_dirs: bool,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+fn write_cmd(args: FsWriteArgs) -> ExitCode {
+    let fmt = match validate_format(&args.common.format, args.common.pretty) {
+        Ok(f) => f,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(2);
+        }
+    };
+    let ctx = match ToolContext::new(&args.common.workspace) {
+        Ok(c) => c,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    let opts = FsWriteOptions {
+        path: args.path,
+        content: args.content,
+        mode: args.mode,
+        create_dirs: args.create_dirs,
+    };
+    let report = match write_file(&ctx, opts) {
+        Ok(r) => r,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    emit_fs_simple(fmt, &args.common, &report, || {
+        format!(
+            "wrote {} bytes to {} ({}{})",
+            report.bytes_written,
+            report.path,
+            match report.mode {
+                WriteMode::Create => "created",
+                WriteMode::Overwrite => "overwrote",
+                WriteMode::Append => "appended",
+            },
+            if report.created { "" } else { "" }
+        )
+    })
+}
+
+#[derive(Debug, Args)]
+pub struct FsPatchArgs {
+    pub path: String,
+    #[arg(long, value_enum, default_value = "replace")]
+    pub mode: PatchMode,
+    #[arg(long)]
+    pub old_string: Option<String>,
+    #[arg(long)]
+    pub new_string: Option<String>,
+    #[arg(long)]
+    pub replace_all: bool,
+    #[arg(long)]
+    pub start_line: Option<u64>,
+    #[arg(long)]
+    pub end_line: Option<u64>,
+    #[arg(long)]
+    pub new_content: Option<String>,
+    #[arg(long)]
+    pub anchor: Option<String>,
+    #[arg(long)]
+    pub line: Option<u64>,
+    #[arg(long, value_enum, default_value = "before")]
+    pub position: InsertPosition,
+    #[arg(long)]
+    pub expected_content: Option<String>,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+fn patch_cmd(args: FsPatchArgs) -> ExitCode {
+    let fmt = match validate_format(&args.common.format, args.common.pretty) {
+        Ok(f) => f,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(2);
+        }
+    };
+    let ctx = match ToolContext::new(&args.common.workspace) {
+        Ok(c) => c,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    let opts = FsPatchOptions {
+        path: args.path,
+        mode: args.mode,
+        old_string: args.old_string,
+        new_string: args.new_string,
+        replace_all: args.replace_all,
+        start_line: args.start_line,
+        end_line: args.end_line,
+        new_content: args.new_content,
+        anchor: args.anchor,
+        line: args.line,
+        position: args.position,
+        expected_content: args.expected_content,
+    };
+    let report = match patch_file(&ctx, opts) {
+        Ok(r) => r,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    emit_fs_simple(fmt, &args.common, &report, || {
+        format!(
+            "patched {} ({} mode, {} -> {} bytes)",
+            report.path,
+            match report.mode {
+                PatchMode::Replace => "replace",
+                PatchMode::LineRange => "line_range",
+                PatchMode::Insert => "insert",
+                PatchMode::Delete => "delete",
+            },
+            report.bytes_before,
+            report.bytes_after
+        )
+    })
+}
+
+#[derive(Debug, Args)]
+pub struct FsDeleteArgs {
+    pub path: String,
+    #[arg(long)]
+    pub recursive: bool,
+    #[arg(long)]
+    pub missing_ok: bool,
+    #[arg(long)]
+    pub preview: bool,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+fn delete_cmd(args: FsDeleteArgs) -> ExitCode {
+    let fmt = match validate_format(&args.common.format, args.common.pretty) {
+        Ok(f) => f,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(2);
+        }
+    };
+    let ctx = match ToolContext::new(&args.common.workspace) {
+        Ok(c) => c,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    let opts = FsDeleteOptions {
+        path: args.path,
+        recursive: args.recursive,
+        missing_ok: args.missing_ok,
+        preview: args.preview,
+    };
+    let report = match delete_path(&ctx, opts) {
+        Ok(r) => r,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    emit_fs_simple(fmt, &args.common, &report, || {
+        if report.deleted {
+            format!("deleted {}", report.path)
+        } else if let Some(p) = &report.preview {
+            format!(
+                "would delete {} ({} entries, {} bytes)",
+                report.path, p.total_entries, p.total_bytes
+            )
+        } else {
+            format!("no-op: {}", report.path)
+        }
+    })
+}
+
+/// Common tail for `fs.write`/`fs.patch`/`fs.delete` output.
+fn emit_fs_simple<T: serde::Serialize>(
+    fmt: ReportFormat,
+    common: &CommonArgs,
+    report: &T,
+    text: impl FnOnce() -> String,
+) -> ExitCode {
+    match fmt {
+        ReportFormat::Text => {
+            println!("{}", text());
+            ExitCode::SUCCESS
+        }
+        ReportFormat::Json => {
+            let s = if common.pretty {
+                serde_json::to_string_pretty(report)
+            } else {
+                serde_json::to_string(report)
+            };
+            match s {
+                Ok(s) => {
+                    println!("{s}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    if !common.quiet {
+                        eprintln!("error: serialize: {e}");
+                    }
+                    ExitCode::from(1)
+                }
+            }
+        }
+        ReportFormat::Csv => {
+            if !common.quiet {
+                eprintln!("error: --format csv is not supported here yet");
+            }
+            ExitCode::from(2)
+        }
+        ReportFormat::Ndjson => {
+            if !common.quiet {
+                eprintln!("error: --format ndjson is not supported here yet");
+            }
+            ExitCode::from(2)
+        }
+    }
+}

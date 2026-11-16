@@ -1,8 +1,8 @@
-//! Library-level format tests. See Tree-TZ §7, §12 (J/C/N).
+//! Library-level format tests.
 
 use std::path::PathBuf;
 
-use rtools::project::tree::{
+use rtools::filesystem::tree::{
     format_csv, format_json, format_ndjson, scan, TokenizerKind, TreeOptions,
 };
 
@@ -10,7 +10,7 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-fn approx_report() -> rtools::project::tree::TreeReport {
+fn approx_report() -> rtools::filesystem::tree::TreeReport {
     let opts = TreeOptions {
         tokenizer: TokenizerKind::Approx,
         ..TreeOptions::default()

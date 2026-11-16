@@ -1,7 +1,5 @@
 //! Aggregated project statistics.
 //!
-//! See Tree-TZ §4.5. Invariants (asserted in tests, not in release):
-//!
 //! - `total_lines == non_empty_lines + blank_lines`
 //! - `non_empty_lines == code_lines + comment_lines`
 //! - `total_bytes >= text_bytes`

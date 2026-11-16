@@ -22,7 +22,7 @@ pub use report::{
 pub use statistics::ProjectStatistics;
 pub use tokenizer::TokenizerKind;
 
-/// Scan a project tree (Tree-TZ §4.8).
+/// Scan a project tree
 pub fn scan(root: impl AsRef<Path>, options: TreeOptions) -> Result<TreeReport, TreeError> {
     scanner::scan(root.as_ref(), options)
 }
@@ -32,22 +32,22 @@ pub fn format(report: &TreeReport) -> String {
     formatter::format_text(report)
 }
 
-/// Text rendering (Tree-TZ §7.1).
+/// Text rendering
 pub fn format_text(report: &TreeReport) -> String {
     formatter::format_text(report)
 }
 
-/// JSON rendering (Tree-TZ §7.2). Compact by default; `pretty` only for humans.
+/// JSON rendering. Compact by default; `pretty` only for humans.
 pub fn format_json(report: &TreeReport, pretty: bool) -> Result<String, TreeError> {
     json::format(report, pretty)
 }
 
-/// CSV rendering (Tree-TZ §7.3).
+/// CSV rendering.
 pub fn format_csv(report: &TreeReport) -> Result<String, TreeError> {
     csv::format(report)
 }
 
-/// NDJSON rendering (Tree-TZ §7.4).
+/// NDJSON rendering.
 pub fn format_ndjson(report: &TreeReport) -> Result<String, TreeError> {
     ndjson::format(report)
 }

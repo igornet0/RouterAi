@@ -1,6 +1,6 @@
 //! Deterministic tree scanner.
 //!
-//! Implements Tree-TZ §8. Fatal errors only for missing/unreadable root,
+//! Fatal errors only for missing/unreadable root,
 //! invalid filters/tokenizer, output errors. Per-entry failures go to
 //! `warnings`/`skipped`/`truncated`.
 
@@ -249,7 +249,7 @@ fn scan_directory(ctx: &mut ScanContext, dir: &Path, depth: usize) -> TreeNode {
 }
 
 fn push_child(ctx: &mut ScanContext, parent: &mut TreeNode, child: TreeNode) {
-    // Tree-TZ §8.10: continue for statistics even past the limit; only
+    // continue for statistics even past the limit; only
     // stop storing nodes. `statistics` was already updated by the caller.
     if ctx.nodes_emitted >= ctx.max_nodes {
         *ctx.omitted_nodes += 1;
