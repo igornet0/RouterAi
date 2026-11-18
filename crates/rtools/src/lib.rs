@@ -1,26 +1,21 @@
-pub mod registry;
 pub mod context;
+pub mod registry;
 pub mod security;
 
-pub mod common;
-pub mod code;
 pub mod cli;
+pub mod code;
+pub mod common;
+pub mod diagnostics;
+pub mod execution;
 pub mod filesystem;
+pub mod git;
 pub mod project;
 pub mod search;
-pub mod execution;
-pub mod git;
 
 pub use context::ToolContext;
 
 pub use registry::{
-    AgentTool,
-    Permission,
-    Permissions,
-    ToolCategory,
-    ToolDefinition,
-    ToolError,
-    ToolRegistry,
+    AgentTool, Permission, Permissions, ToolCategory, ToolDefinition, ToolError, ToolRegistry,
     ToolResult,
 };
 
@@ -28,6 +23,14 @@ pub use registry::{
 ///
 /// P0: `filesystem.tree`. P1: `fs.read`, `fs.list`, `search.text`, `search.files`.
 /// P2: `fs.write`, `fs.patch`, `fs.delete`, `code.diff`.
+/// P3: `project.scan`, `project.stats`, `project.anomalies`, `project.detect`,
+///     `project.structure`, `project.dependencies`.
+/// P4: `search.symbols`, `search.references` (regex MVP).
+/// P5: `git.status`, `git.diff`, `git.log`, `git.blame`, `git.branch` (read-only).
+/// P6: `git.commit` (mutating, GitWrite).
+/// P7: `exec.command`, `exec.build`, `exec.test`, `exec.check`.
+/// P8: `code.analyze`, `code.lint`, `code.format`, `diagnostics.errors`,
+///     `diagnostics.explain`, `diagnostics.health`.
 pub fn register_default_tools(registry: &mut ToolRegistry) {
     // P0
     registry.register(crate::filesystem::tree::agent::TreeTool);
@@ -43,4 +46,40 @@ pub fn register_default_tools(registry: &mut ToolRegistry) {
     registry.register(crate::filesystem::agent::PatchTool);
     registry.register(crate::filesystem::agent::DeleteTool);
     registry.register(crate::code::agent::DiffTool);
+
+    // P3
+    registry.register(crate::project::agent::ScanTool);
+    registry.register(crate::project::agent::StatsTool);
+    registry.register(crate::project::agent::AnomaliesTool);
+    registry.register(crate::project::agent::DetectTool);
+    registry.register(crate::project::agent::StructureTool);
+    registry.register(crate::project::agent::DependenciesTool);
+
+    // P4
+    registry.register(crate::search::agent::SymbolsTool);
+    registry.register(crate::search::agent::ReferencesTool);
+
+    // P5
+    registry.register(crate::git::agent::StatusTool);
+    registry.register(crate::git::agent::DiffTool);
+    registry.register(crate::git::agent::LogTool);
+    registry.register(crate::git::agent::BlameTool);
+    registry.register(crate::git::agent::BranchTool);
+
+    // P6
+    registry.register(crate::git::agent::CommitTool);
+
+    // P7
+    registry.register(crate::execution::agent::CommandTool);
+    registry.register(crate::execution::agent::BuildTool);
+    registry.register(crate::execution::agent::TestTool);
+    registry.register(crate::execution::agent::CheckTool);
+
+    // P8
+    registry.register(crate::code::agent::AnalyzeTool);
+    registry.register(crate::code::agent::LintTool);
+    registry.register(crate::code::agent::FormatTool);
+    registry.register(crate::diagnostics::agent::ErrorsTool);
+    registry.register(crate::diagnostics::agent::ExplainTool);
+    registry.register(crate::diagnostics::agent::HealthTool);
 }

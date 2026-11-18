@@ -178,4 +178,5 @@ All fields are optional (`additionalProperties: false`). The resolved `path` is 
 
 ## See also
 
+- [`README.md`](./README.md) — index of all `rtools` tools.
 - `rtools --help` — generated CLI help (matches the Options table above).

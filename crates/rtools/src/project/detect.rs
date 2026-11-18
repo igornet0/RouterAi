@@ -139,6 +139,55 @@ pub fn detect(
     Ok(report)
 }
 
+pub fn format_text(report: &ProjectDetectReport) -> String {
+    let mut out = String::new();
+    out.push_str("Project kinds:\n");
+    if report.kinds.is_empty() {
+        out.push_str("  (none)\n");
+    } else {
+        for k in &report.kinds {
+            out.push_str(&format!(
+                "  {}: {} (root: {}, confidence: {})\n",
+                k.kind, k.manifest, k.root, k.confidence
+            ));
+        }
+    }
+    if !report.frameworks.is_empty() {
+        out.push_str("Frameworks:\n");
+        for f in &report.frameworks {
+            out.push_str(&format!(
+                "  {} (from {}, {})\n",
+                f.name, f.from, f.confidence
+            ));
+        }
+    }
+    if !report.build_systems.is_empty() {
+        out.push_str(&format!(
+            "Build systems: {}\n",
+            report.build_systems.join(", ")
+        ));
+    }
+    if !report.entry_points.is_empty() {
+        out.push_str(&format!(
+            "Entry points: {}\n",
+            report.entry_points.join(", ")
+        ));
+    }
+    if !report.test_infra.is_empty() {
+        out.push_str(&format!("Test infra: {}\n", report.test_infra.join(", ")));
+    }
+    if !report.lint_tools.is_empty() {
+        out.push_str(&format!("Lint tools: {}\n", report.lint_tools.join(", ")));
+    }
+    if !report.format_tools.is_empty() {
+        out.push_str(&format!(
+            "Format tools: {}\n",
+            report.format_tools.join(", ")
+        ));
+    }
+    out
+}
+
 fn detect_rust_frameworks(
     ctx: &ToolContext,
     manifests: &[(String, String)],

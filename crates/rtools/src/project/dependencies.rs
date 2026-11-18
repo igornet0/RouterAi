@@ -117,13 +117,46 @@ pub fn dependencies(
         manifest,
         dependencies: deps,
         graph: if options.with_graph { graph } else { None },
-        cycles: if options.with_cycles { cycles } else { Vec::new() },
+        cycles: if options.with_cycles {
+            cycles
+        } else {
+            Vec::new()
+        },
     })
 }
 
-fn parse_rust(
-    root: &std::path::Path,
-) -> Result<(String, String, Vec<Dependency>), ProjectError> {
+pub fn format_text(report: &ProjectDependenciesReport) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("Kind: {}\n", report.kind));
+    out.push_str(&format!("Manifest: {}\n", report.manifest));
+    out.push_str("Dependencies:\n");
+    if report.dependencies.is_empty() {
+        out.push_str("  (none)\n");
+    } else {
+        for d in &report.dependencies {
+            match &d.version {
+                Some(v) => out.push_str(&format!("  {} = {} ({})\n", d.name, v, d.kind)),
+                None => out.push_str(&format!("  {} ({})\n", d.name, d.kind)),
+            }
+        }
+    }
+    if let Some(g) = &report.graph {
+        out.push_str(&format!(
+            "Graph: {} nodes, {} edges\n",
+            g.nodes.len(),
+            g.edges.len()
+        ));
+    }
+    if !report.cycles.is_empty() {
+        out.push_str("Cycles:\n");
+        for c in &report.cycles {
+            out.push_str(&format!("  {}\n", c.join(" -> ")));
+        }
+    }
+    out
+}
+
+fn parse_rust(root: &std::path::Path) -> Result<(String, String, Vec<Dependency>), ProjectError> {
     let manifest = "Cargo.toml".to_string();
     let content = std::fs::read_to_string(root.join("Cargo.toml"))?;
     let mut deps: Vec<Dependency> = Vec::new();
@@ -149,11 +182,17 @@ fn parse_rust(
         let Some(cap) = dep_line_re.captures(line) else {
             continue;
         };
-        let name = cap.get(1).map(|m| m.as_str().to_string()).unwrap_or_default();
+        let name = cap
+            .get(1)
+            .map(|m| m.as_str().to_string())
+            .unwrap_or_default();
         if name.is_empty() {
             continue;
         }
-        let value = cap.get(2).map(|m| m.as_str().trim().to_string()).unwrap_or_default();
+        let value = cap
+            .get(2)
+            .map(|m| m.as_str().trim().to_string())
+            .unwrap_or_default();
         let version = extract_rust_version(&value);
         let kind = match section {
             "dependencies" | "workspace.dependencies" => "normal",
@@ -172,9 +211,9 @@ fn parse_rust(
 }
 
 fn extract_rust_version(value: &str) -> Option<String> {
-    if value.starts_with('"') {
-        if let Some(end) = value[1..].find('"') {
-            return Some(value[1..1 + end].to_string());
+    if let Some(stripped) = value.strip_prefix('"') {
+        if let Some(end) = stripped.find('"') {
+            return Some(stripped[..end].to_string());
         }
     }
     if value.starts_with('{') {
@@ -182,9 +221,9 @@ fn extract_rust_version(value: &str) -> Option<String> {
             let rest = &value[pos + "version".len()..];
             if let Some(eq) = rest.find('=') {
                 let after = rest[eq + 1..].trim_start();
-                if after.starts_with('"') {
-                    if let Some(end) = after[1..].find('"') {
-                        return Some(after[1..1 + end].to_string());
+                if let Some(stripped) = after.strip_prefix('"') {
+                    if let Some(end) = stripped.find('"') {
+                        return Some(stripped[..end].to_string());
                     }
                 }
             }
@@ -193,9 +232,7 @@ fn extract_rust_version(value: &str) -> Option<String> {
     None
 }
 
-fn parse_node(
-    root: &std::path::Path,
-) -> Result<(String, String, Vec<Dependency>), ProjectError> {
+fn parse_node(root: &std::path::Path) -> Result<(String, String, Vec<Dependency>), ProjectError> {
     let manifest = "package.json".to_string();
     let content = std::fs::read_to_string(root.join("package.json"))?;
     let v: serde_json::Value = serde_json::from_str(&content)?;
@@ -220,9 +257,7 @@ fn parse_node(
     Ok(("node".to_string(), manifest, deps))
 }
 
-fn parse_python(
-    root: &std::path::Path,
-) -> Result<(String, String, Vec<Dependency>), ProjectError> {
+fn parse_python(root: &std::path::Path) -> Result<(String, String, Vec<Dependency>), ProjectError> {
     if root.join("pyproject.toml").is_file() {
         let content = std::fs::read_to_string(root.join("pyproject.toml"))?;
         let dep_re = Regex::new(r#"^\s*"([^"=<>!~ ]+)\s*(?:[=<>!~][^\"]*)?"\s*,?\s*$"#)?;
@@ -240,7 +275,10 @@ fn parse_python(
                     continue;
                 }
                 if let Some(cap) = dep_re.captures(line) {
-                    let name = cap.get(1).map(|m| m.as_str().to_string()).unwrap_or_default();
+                    let name = cap
+                        .get(1)
+                        .map(|m| m.as_str().to_string())
+                        .unwrap_or_default();
                     if !name.is_empty() {
                         deps.push(Dependency {
                             name,
@@ -319,7 +357,10 @@ fn build_graph(
     let mut graph: DiGraph<String, ()> = DiGraph::new();
 
     for m in &members {
-        let Some(name) = name_by_member.iter().find(|(_, v)| *v == m).map(|(k, _)| k.clone())
+        let Some(name) = name_by_member
+            .iter()
+            .find(|(_, v)| *v == m)
+            .map(|(k, _)| k.clone())
         else {
             continue;
         };
@@ -363,10 +404,7 @@ fn build_graph(
 
     nodes.sort();
     edges.sort_by(|a, b| a.from.cmp(&b.from).then_with(|| a.to.cmp(&b.to)));
-    Ok((
-        Some(DepGraph { nodes, edges }),
-        cycles,
-    ))
+    Ok((Some(DepGraph { nodes, edges }), cycles))
 }
 
 fn parse_workspace_members(content: &str) -> Result<Vec<String>, ProjectError> {

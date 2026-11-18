@@ -31,9 +31,20 @@ fn all_covers_every_variant() {
         Permission::EventEmit,
         Permission::Ai,
         Permission::Messaging,
+        Permission::GitWrite,
     ] {
         assert!(all.allows(p), "missing {p:?}");
     }
+}
+
+#[test]
+fn git_write_helper_includes_fswrite_and_gitwrite() {
+    let gw = Permissions::git_write();
+    assert!(gw.allows(Permission::FsRead));
+    assert!(gw.allows(Permission::FsWrite));
+    assert!(gw.allows(Permission::GitWrite));
+    assert!(!gw.allows(Permission::Shell));
+    assert!(!gw.allows(Permission::Network));
 }
 
 #[test]
@@ -106,4 +117,44 @@ async fn execute_trusted_context_skips_policy() {
         .await
         .expect("trusted context must allow filesystem.tree");
     assert_eq!(out["schema_version"], 1);
+}
+
+#[tokio::test]
+async fn execute_git_commit_denied_without_gitwrite() {
+    let dir = tempfile::tempdir().unwrap();
+    let _ = git2::Repository::init(dir.path()).unwrap();
+    let ctx = ToolContext::new_with_permissions(dir.path(), Permissions::write()).unwrap();
+    let mut reg = ToolRegistry::new();
+    register_default_tools(&mut reg);
+
+    let err = reg
+        .execute("git.commit", serde_json::json!({"message": "x"}), &ctx)
+        .await
+        .expect_err("must reject without GitWrite");
+    assert!(matches!(err, ToolError::PermissionDenied(_)));
+}
+
+#[tokio::test]
+async fn execute_git_commit_allowed_with_gitwrite() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(dir.path()).unwrap();
+    {
+        let mut cfg = repo.config().unwrap();
+        cfg.set_str("user.name", "Test User").unwrap();
+        cfg.set_str("user.email", "test@example.com").unwrap();
+    }
+    let ctx = ToolContext::new_with_permissions(dir.path(), Permissions::git_write()).unwrap();
+    let mut reg = ToolRegistry::new();
+    register_default_tools(&mut reg);
+
+    let out = reg
+        .execute(
+            "git.commit",
+            serde_json::json!({"message": "x", "dry_run": true}),
+            &ctx,
+        )
+        .await
+        .expect("git.commit should pass permission gate with git_write()");
+    assert_eq!(out["dry_run"], true);
+    assert!(out["hash"].is_null());
 }

@@ -1,4 +1,8 @@
 pub mod agent;
-pub mod status;
+pub mod blame;
+pub mod branch;
+pub mod commit;
 pub mod diff;
-pub mod history;
+pub mod error;
+pub mod log;
+pub mod status;

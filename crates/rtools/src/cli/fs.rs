@@ -274,7 +274,6 @@ fn list_cmd(args: FsListArgs) -> ExitCode {
     }
 }
 
-
 #[derive(Debug, Args)]
 pub struct FsWriteArgs {
     pub path: String,
@@ -324,7 +323,7 @@ fn write_cmd(args: FsWriteArgs) -> ExitCode {
     };
     emit_fs_simple(fmt, &args.common, &report, || {
         format!(
-            "wrote {} bytes to {} ({}{})",
+            "wrote {} bytes to {} ({})",
             report.bytes_written,
             report.path,
             match report.mode {
@@ -332,7 +331,6 @@ fn write_cmd(args: FsWriteArgs) -> ExitCode {
                 WriteMode::Overwrite => "overwrote",
                 WriteMode::Append => "appended",
             },
-            if report.created { "" } else { "" }
         )
     })
 }

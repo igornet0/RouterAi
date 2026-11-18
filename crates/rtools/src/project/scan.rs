@@ -43,10 +43,7 @@ impl Default for ProjectScanOptions {
     }
 }
 
-pub fn scan(
-    ctx: &ToolContext,
-    options: ProjectScanOptions,
-) -> Result<TreeReport, ProjectError> {
+pub fn scan(ctx: &ToolContext, options: ProjectScanOptions) -> Result<TreeReport, ProjectError> {
     let root = WorkspaceSecurity::resolve_existing(ctx, &options.path)?;
 
     let mut tree_options = TreeOptions::default();

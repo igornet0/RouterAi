@@ -20,6 +20,8 @@ pub enum CodeError {
     Json(#[from] serde_json::Error),
     #[error("tool error: {0}")]
     Tool(#[from] ToolError),
+    #[error("exec error: {0}")]
+    Exec(#[from] crate::execution::error::ExecError),
 }
 
 impl From<CodeError> for ToolError {
@@ -33,6 +35,7 @@ impl From<CodeError> for ToolError {
             CodeError::Io(e) => ToolError::Execution(format!("io: {e}")),
             CodeError::Json(e) => ToolError::Execution(format!("json: {e}")),
             CodeError::Tool(e) => e,
+            CodeError::Exec(e) => e.into(),
         }
     }
 }

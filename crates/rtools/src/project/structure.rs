@@ -117,6 +117,30 @@ pub fn structure(
     Ok(report)
 }
 
+pub fn format_text(report: &ProjectStructureReport) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("Root: {}\n", report.root));
+    out.push_str(&format!("Source: {}\n", report.buckets.source.join(", ")));
+    out.push_str(&format!("Tests:  {}\n", report.buckets.tests.join(", ")));
+    out.push_str(&format!("Docs:   {}\n", report.buckets.docs.join(", ")));
+    out.push_str(&format!("Config: {}\n", report.buckets.config.join(", ")));
+    out.push_str(&format!("CI:     {}\n", report.buckets.ci.join(", ")));
+    if !report.rust_modules.is_empty() {
+        out.push_str("Rust modules:\n");
+        for m in &report.rust_modules {
+            out.push_str(&format!("  {}\n", m.path));
+            for d in &m.mods {
+                let vis = if d.is_pub { "pub " } else { "" };
+                match &d.path {
+                    Some(p) => out.push_str(&format!("    {}mod {} -> {}\n", vis, d.name, p)),
+                    None => out.push_str(&format!("    {}mod {}\n", vis, d.name)),
+                }
+            }
+        }
+    }
+    out
+}
+
 enum Bucket {
     Source,
     Tests,
@@ -192,11 +216,17 @@ fn collect_rust_modules(
         let mut mods: Vec<RustModDecl> = Vec::new();
         for cap in mod_re.captures_iter(&content) {
             let is_pub = cap.get(1).is_some();
-            let mod_name = cap.get(2).map(|m| m.as_str().to_string()).unwrap_or_default();
+            let mod_name = cap
+                .get(2)
+                .map(|m| m.as_str().to_string())
+                .unwrap_or_default();
             if mod_name.is_empty() {
                 continue;
             }
-            let parent = entry.path().parent().unwrap_or_else(|| std::path::Path::new("."));
+            let parent = entry
+                .path()
+                .parent()
+                .unwrap_or_else(|| std::path::Path::new("."));
             let mod_rel = parent
                 .join(format!("{mod_name}.rs"))
                 .strip_prefix(ctx.workspace())

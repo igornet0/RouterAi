@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::context::ToolContext;
-use crate::filesystem::tree::report::{TreeOptions, TreeNode};
+use crate::filesystem::tree::report::{TreeNode, TreeOptions};
 use crate::filesystem::tree::scan as tree_scan;
 use crate::filesystem::tree::TokenizerKind;
 use crate::security::WorkspaceSecurity;
@@ -71,11 +71,13 @@ pub fn anomalies(
 ) -> Result<ProjectAnomaliesReport, ProjectError> {
     let root = WorkspaceSecurity::resolve_existing(ctx, &options.path)?;
 
-    let mut tree_options = TreeOptions::default();
-    tree_options.max_depth = options.max_depth;
-    tree_options.include_hidden = options.include_hidden;
-    tree_options.tokenizer = TokenizerKind::default();
-    tree_options.summary = false;
+    let tree_options = TreeOptions {
+        max_depth: options.max_depth,
+        include_hidden: options.include_hidden,
+        tokenizer: TokenizerKind::default(),
+        summary: false,
+        ..TreeOptions::default()
+    };
 
     let report = tree_scan(&root, tree_options).map_err(ProjectError::Tree)?;
 
@@ -117,8 +119,14 @@ pub fn anomalies(
                 });
             }
             if let Some(cap) = todo_re.captures(line) {
-                let kind = cap.get(1).map(|m| m.as_str().to_string()).unwrap_or_default();
-                let content = cap.get(2).map(|m| m.as_str().trim().to_string()).unwrap_or_default();
+                let kind = cap
+                    .get(1)
+                    .map(|m| m.as_str().to_string())
+                    .unwrap_or_default();
+                let content = cap
+                    .get(2)
+                    .map(|m| m.as_str().trim().to_string())
+                    .unwrap_or_default();
                 report_out.todo_comments.push(TodoComment {
                     path: node.path.clone(),
                     line: idx as u64 + 1,
@@ -142,14 +150,7 @@ pub fn anomalies(
             };
             let mut hasher = Sha256::new();
             hasher.update(&bytes);
-            let hash = hasher.finalize();
-
-            let hex = hash.iter()
-                .fold(String::with_capacity(hash.len() * 2), |mut acc, byte| {
-                    use std::fmt::Write;
-                    write!(&mut acc, "{:02x}", byte).unwrap();
-                    acc
-                });
+            let hex = hex::encode(hasher.finalize().as_slice());
             by_hash.entry(hex).or_default().push(node.path.clone());
         }
         for (hash, paths) in by_hash.drain() {
@@ -158,7 +159,9 @@ pub fn anomalies(
             }
             let mut paths = paths;
             paths.sort();
-            report_out.duplicate_content.push(DuplicateGroup { hash, paths });
+            report_out
+                .duplicate_content
+                .push(DuplicateGroup { hash, paths });
         }
     }
 
@@ -167,18 +170,72 @@ pub fn anomalies(
     report_out
         .duplicate_content
         .sort_by(|a, b| a.paths.first().cmp(&b.paths.first()));
-    report_out.long_lines.sort_by(|a, b| {
-        a.path
-            .cmp(&b.path)
-            .then_with(|| a.line.cmp(&b.line))
-    });
-    report_out.todo_comments.sort_by(|a, b| {
-        a.path
-            .cmp(&b.path)
-            .then_with(|| a.line.cmp(&b.line))
-    });
+    report_out
+        .long_lines
+        .sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.line.cmp(&b.line)));
+    report_out
+        .todo_comments
+        .sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.line.cmp(&b.line)));
 
     Ok(report_out)
+}
+
+pub fn format_text(report: &ProjectAnomaliesReport) -> String {
+    let mut out = String::new();
+    out.push_str(&format!(
+        "Empty files:              {}\n",
+        report.empty_files.len()
+    ));
+    out.push_str(&format!(
+        "Duplicate content groups: {}\n",
+        report.duplicate_content.len()
+    ));
+    out.push_str(&format!(
+        "Long lines:               {}\n",
+        report.long_lines.len()
+    ));
+    out.push_str(&format!(
+        "TODO/FIXME comments:      {}\n",
+        report.todo_comments.len()
+    ));
+    out.push_str(&format!(
+        "Missing final newline:    {}\n",
+        report.no_final_newline.len()
+    ));
+    if !report.empty_files.is_empty() {
+        out.push_str("\nEmpty files:\n");
+        for p in &report.empty_files {
+            out.push_str(&format!("  {p}\n"));
+        }
+    }
+    if !report.duplicate_content.is_empty() {
+        out.push_str("\nDuplicate content:\n");
+        for g in &report.duplicate_content {
+            out.push_str(&format!("  {} : {}\n", g.hash, g.paths.join(", ")));
+        }
+    }
+    if !report.long_lines.is_empty() {
+        out.push_str("\nLong lines:\n");
+        for l in &report.long_lines {
+            out.push_str(&format!("  {}:{} ({} chars)\n", l.path, l.line, l.length));
+        }
+    }
+    if !report.todo_comments.is_empty() {
+        out.push_str("\nTODO comments:\n");
+        for t in &report.todo_comments {
+            out.push_str(&format!(
+                "  {}:{} [{}] {}\n",
+                t.path, t.line, t.kind, t.content
+            ));
+        }
+    }
+    if !report.no_final_newline.is_empty() {
+        out.push_str("\nMissing final newline:\n");
+        for p in &report.no_final_newline {
+            out.push_str(&format!("  {p}\n"));
+        }
+    }
+    out
 }
 
 fn walk_files(node: &TreeNode, f: &mut dyn FnMut(&TreeNode)) {

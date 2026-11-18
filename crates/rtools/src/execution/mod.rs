@@ -1,6 +1,7 @@
 pub mod agent;
-pub mod command;
-pub mod tests;
 pub mod build;
-pub mod diagnostics;
+pub mod check;
+pub mod command;
+pub mod error;
 pub mod policy;
+pub mod test;

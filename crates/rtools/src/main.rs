@@ -2,7 +2,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use rtools::cli::tree::{self as tree_cli, TreeArgs};
-use rtools::cli::{code, exec, fs, git, project, search};
+use rtools::cli::{code, diagnostics, exec, fs, git, project, search};
 
 #[derive(Parser)]
 #[command(
@@ -39,6 +39,9 @@ enum Command {
     /// Project tools (scan/stats/anomalies/detect/structure/dependencies).
     #[command(subcommand)]
     Project(project::ProjectCmd),
+    /// Diagnostics tools (errors/explain/health).
+    #[command(subcommand)]
+    Diagnostics(diagnostics::DiagnosticsCmd),
 }
 
 fn main() -> ExitCode {
@@ -51,5 +54,6 @@ fn main() -> ExitCode {
         Command::Exec(cmd) => exec::run(cmd),
         Command::Git(cmd) => git::run(cmd),
         Command::Project(cmd) => project::run(cmd),
+        Command::Diagnostics(cmd) => diagnostics::run(cmd),
     }
 }

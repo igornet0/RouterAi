@@ -15,24 +15,13 @@ pub enum DeleteKind {
     Symlink,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct FsDeleteOptions {
     pub path: String,
     pub recursive: bool,
     pub missing_ok: bool,
     pub preview: bool,
-}
-
-impl Default for FsDeleteOptions {
-    fn default() -> Self {
-        Self {
-            path: String::new(),
-            recursive: false,
-            missing_ok: false,
-            preview: false,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

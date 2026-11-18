@@ -1,25 +1,438 @@
-//! `rtools exec` subcommands. P0 stubs; real options arrive in P3.
+//! `rtools exec` subcommands — command/build/test/check.
 
+use std::collections::BTreeMap;
 use std::process::ExitCode;
+use std::time::Duration;
 
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 
-use crate::cli::{not_implemented, StubArgs};
+use crate::cli::{validate_format, CommonArgs};
+use crate::common::format::ReportFormat;
+use crate::context::ToolContext;
+use crate::execution::build::{exec_build, ExecBuildOptions};
+use crate::execution::check::{exec_check, ExecCheckOptions};
+use crate::execution::command::{
+    format_command_json, format_command_text, resolve_cwd, run_command, CommandResult,
+};
+use crate::execution::policy::ShellPolicy;
+use crate::execution::test::{exec_test, ExecTestOptions};
 
 #[derive(Debug, Subcommand)]
 pub enum ExecCmd {
-    /// Run a command (planned for P3).
-    Command(StubArgs),
-    /// Build the project (planned for P3).
-    Build(StubArgs),
-    /// Collect diagnostics (planned for P3).
-    Diagnostics(StubArgs),
+    /// Run a subprocess under ShellPolicy.
+    Command(ExecCommandArgs),
+    /// Build the project (cargo / npm / make).
+    Build(ExecBuildArgs),
+    /// Run tests (cargo / pytest / npm).
+    Test(ExecTestArgs),
+    /// Orchestrate build/test/deps (lint/format — P8).
+    Check(ExecCheckArgs),
 }
 
 pub fn run(cmd: ExecCmd) -> ExitCode {
     match cmd {
-        ExecCmd::Command(_) => not_implemented("exec", "command"),
-        ExecCmd::Build(_) => not_implemented("exec", "build"),
-        ExecCmd::Diagnostics(_) => not_implemented("exec", "diagnostics"),
+        ExecCmd::Command(a) => command_cmd(a),
+        ExecCmd::Build(a) => build_cmd(a),
+        ExecCmd::Test(a) => test_cmd(a),
+        ExecCmd::Check(a) => check_cmd(a),
     }
+}
+
+fn parse_env_pairs(pairs: &[String]) -> Result<BTreeMap<String, String>, String> {
+    let mut m = BTreeMap::new();
+    for p in pairs {
+        let (k, v) = p
+            .split_once('=')
+            .ok_or_else(|| format!("invalid --env {p:?}; expected KEY=VALUE"))?;
+        m.insert(k.to_string(), v.to_string());
+    }
+    Ok(m)
+}
+
+#[derive(Debug, Args)]
+pub struct ExecCommandArgs {
+    /// Allowed binaries (repeatable). If empty, uses RTOOLS_ALLOW_CMDS env.
+    #[arg(long = "allow-cmd", value_name = "BIN")]
+    pub allow_cmds: Vec<String>,
+    #[arg(long, default_value = ".")]
+    pub cwd: String,
+    #[arg(long, default_value_t = 60)]
+    pub timeout_seconds: u64,
+    /// Environment variable overrides (KEY=VALUE, repeatable).
+    #[arg(long = "env", value_name = "KEY=VALUE")]
+    pub env: Vec<String>,
+    /// argv (everything after `--`).
+    #[arg(trailing_var_arg = true, required = true)]
+    pub command: Vec<String>,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+fn command_cmd(args: ExecCommandArgs) -> ExitCode {
+    let fmt = match validate_format(&args.common.format, args.common.pretty) {
+        Ok(f) => f,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(2);
+        }
+    };
+    let ctx = match ToolContext::new(&args.common.workspace) {
+        Ok(c) => c,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    let policy = if args.allow_cmds.is_empty() {
+        ShellPolicy::from_env()
+    } else {
+        ShellPolicy::with_allowed(args.allow_cmds.iter().cloned())
+    };
+    let cwd_abs = match resolve_cwd(ctx.workspace(), &args.cwd) {
+        Ok(p) => p,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    let env = match parse_env_pairs(&args.env) {
+        Ok(m) => m,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(2);
+        }
+    };
+    let timeout = Duration::from_secs(args.timeout_seconds.max(1));
+    let result = match run_command(
+        &policy,
+        ctx.workspace(),
+        &cwd_abs,
+        &args.command,
+        timeout,
+        &env,
+        None,
+    ) {
+        Ok(r) => r,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    print_command(&result, fmt, args.common.pretty, args.common.quiet)
+}
+
+fn print_command(
+    result: &CommandResult,
+    fmt: ReportFormat,
+    pretty: bool,
+    quiet: bool,
+) -> ExitCode {
+    match fmt {
+        ReportFormat::Text => {
+            print!("{}", format_command_text(result));
+            ExitCode::SUCCESS
+        }
+        ReportFormat::Json => match format_command_json(result, pretty) {
+            Ok(s) => {
+                println!("{s}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                if !quiet {
+                    eprintln!("error: {e}");
+                }
+                ExitCode::from(1)
+            }
+        },
+        _ => {
+            if !quiet {
+                eprintln!("error: --format not supported for `exec command`");
+            }
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct ExecBuildArgs {
+    #[arg(long = "allow-cmd", value_name = "BIN")]
+    pub allow_cmds: Vec<String>,
+    #[arg(long, default_value = ".")]
+    pub path: String,
+    #[arg(long, default_value = "auto")]
+    pub kind: String,
+    #[arg(long)]
+    pub target: Option<String>,
+    #[arg(long)]
+    pub release: bool,
+    #[arg(long = "feature", value_name = "FEATURE")]
+    pub features: Vec<String>,
+    #[arg(long, default_value_t = 300)]
+    pub timeout_seconds: u64,
+    #[arg(long = "env", value_name = "KEY=VALUE")]
+    pub env: Vec<String>,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+fn build_cmd(args: ExecBuildArgs) -> ExitCode {
+    let fmt = match validate_format(&args.common.format, args.common.pretty) {
+        Ok(f) => f,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(2);
+        }
+    };
+    let ctx = match ToolContext::new(&args.common.workspace) {
+        Ok(c) => c,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    let policy = if args.allow_cmds.is_empty() {
+        ShellPolicy::from_env()
+    } else {
+        ShellPolicy::with_allowed(args.allow_cmds.iter().cloned())
+    };
+    let env = match parse_env_pairs(&args.env) {
+        Ok(m) => m,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(2);
+        }
+    };
+    let opts = ExecBuildOptions {
+        path: args.path,
+        kind: args.kind,
+        target: args.target,
+        release: args.release,
+        features: args.features,
+        timeout_seconds: args.timeout_seconds,
+        cwd: String::new(),
+        env,
+    };
+    let report = match exec_build(&ctx, opts, &policy) {
+        Ok(r) => r,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    match fmt {
+        ReportFormat::Text => {
+            print!("{}", crate::execution::build::format_text(&report));
+            ExitCode::SUCCESS
+        }
+        ReportFormat::Json => match crate::execution::build::format_json(&report, args.common.pretty) {
+            Ok(s) => {
+                println!("{s}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                if !args.common.quiet {
+                    eprintln!("error: {e}");
+                }
+                ExitCode::from(1)
+            }
+        },
+        _ => {
+            if !args.common.quiet {
+                eprintln!("error: --format not supported for `exec build`");
+            }
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct ExecTestArgs {
+    #[arg(long = "allow-cmd", value_name = "BIN")]
+    pub allow_cmds: Vec<String>,
+    #[arg(long, default_value = ".")]
+    pub path: String,
+    #[arg(long, default_value = "auto")]
+    pub kind: String,
+    #[arg(long)]
+    pub filter: Option<String>,
+    #[arg(long, default_value_t = 300)]
+    pub timeout_seconds: u64,
+    #[arg(long = "env", value_name = "KEY=VALUE")]
+    pub env: Vec<String>,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+fn test_cmd(args: ExecTestArgs) -> ExitCode {
+    let fmt = match validate_format(&args.common.format, args.common.pretty) {
+        Ok(f) => f,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(2);
+        }
+    };
+    let ctx = match ToolContext::new(&args.common.workspace) {
+        Ok(c) => c,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    let policy = if args.allow_cmds.is_empty() {
+        ShellPolicy::from_env()
+    } else {
+        ShellPolicy::with_allowed(args.allow_cmds.iter().cloned())
+    };
+    let env = match parse_env_pairs(&args.env) {
+        Ok(m) => m,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(2);
+        }
+    };
+    let opts = ExecTestOptions {
+        path: args.path,
+        kind: args.kind,
+        filter: args.filter,
+        timeout_seconds: args.timeout_seconds,
+        cwd: String::new(),
+        env,
+    };
+    let report = match exec_test(&ctx, opts, &policy) {
+        Ok(r) => r,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    match fmt {
+        ReportFormat::Text => {
+            print!("{}", crate::execution::test::format_text(&report));
+            ExitCode::SUCCESS
+        }
+        ReportFormat::Json => match crate::execution::test::format_json(&report, args.common.pretty) {
+            Ok(s) => {
+                println!("{s}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                if !args.common.quiet {
+                    eprintln!("error: {e}");
+                }
+                ExitCode::from(1)
+            }
+        },
+        _ => {
+            if !args.common.quiet {
+                eprintln!("error: --format not supported for `exec test`");
+            }
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct ExecCheckArgs {
+    #[arg(long = "allow-cmd", value_name = "BIN")]
+    pub allow_cmds: Vec<String>,
+    #[arg(default_value = ".")]
+    pub path: String,
+    #[arg(long = "check", value_name = "NAME")]
+    pub checks: Vec<String>,
+    #[arg(long, default_value_t = 600)]
+    pub timeout_seconds: u64,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+fn check_cmd(args: ExecCheckArgs) -> ExitCode {
+    let fmt = match validate_format(&args.common.format, args.common.pretty) {
+        Ok(f) => f,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(2);
+        }
+    };
+    let ctx = match ToolContext::new(&args.common.workspace) {
+        Ok(c) => c,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    let policy = if args.allow_cmds.is_empty() {
+        ShellPolicy::from_env()
+    } else {
+        ShellPolicy::with_allowed(args.allow_cmds.iter().cloned())
+    };
+    let opts = ExecCheckOptions {
+        path: args.path,
+        checks: args.checks,
+        timeout_seconds: args.timeout_seconds,
+    };
+    let report = match exec_check(&ctx, opts, &policy) {
+        Ok(r) => r,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    let ok = report.passed;
+    let code = match fmt {
+        ReportFormat::Text => {
+            print!("{}", crate::execution::check::format_text(&report));
+            if ok { ExitCode::SUCCESS } else { ExitCode::from(1) }
+        }
+        ReportFormat::Json => match crate::execution::check::format_json(&report, args.common.pretty) {
+            Ok(s) => {
+                println!("{s}");
+                if ok { ExitCode::SUCCESS } else { ExitCode::from(1) }
+            }
+            Err(e) => {
+                if !args.common.quiet {
+                    eprintln!("error: {e}");
+                }
+                ExitCode::from(1)
+            }
+        },
+        _ => {
+            if !args.common.quiet {
+                eprintln!("error: --format not supported for `exec check`");
+            }
+            ExitCode::from(2)
+        }
+    };
+    code
 }

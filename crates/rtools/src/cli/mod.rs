@@ -1,4 +1,5 @@
 pub mod code;
+pub mod diagnostics;
 pub mod exec;
 pub mod fs;
 pub mod git;

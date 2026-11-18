@@ -33,9 +33,7 @@ impl From<ProjectError> for ToolError {
     fn from(e: ProjectError) -> Self {
         match e {
             ProjectError::NotFound(s) => ToolError::InvalidArguments(format!("not found: {s}")),
-            ProjectError::NotAFile(s) => {
-                ToolError::InvalidArguments(format!("not a file: {s}"))
-            }
+            ProjectError::NotAFile(s) => ToolError::InvalidArguments(format!("not a file: {s}")),
             ProjectError::NotADirectory(s) => {
                 ToolError::InvalidArguments(format!("not a directory: {s}"))
             }

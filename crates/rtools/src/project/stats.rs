@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::context::ToolContext;
-use crate::filesystem::tree::report::{TreeOptions, TreeNode};
+use crate::filesystem::tree::report::{TreeNode, TreeOptions};
 use crate::filesystem::tree::scan as tree_scan;
 use crate::filesystem::tree::TokenizerKind;
 use crate::security::WorkspaceSecurity;
@@ -74,12 +74,14 @@ pub fn stats(
 ) -> Result<ProjectStatsReport, ProjectError> {
     let root = WorkspaceSecurity::resolve_existing(ctx, &options.path)?;
 
-    let mut tree_options = TreeOptions::default();
-    tree_options.max_depth = options.max_depth;
-    tree_options.include_hidden = options.include_hidden;
-    tree_options.respect_gitignore = options.respect_gitignore;
-    tree_options.tokenizer = TokenizerKind::default();
-    tree_options.summary = false;
+    let tree_options = TreeOptions {
+        max_depth: options.max_depth,
+        include_hidden: options.include_hidden,
+        respect_gitignore: options.respect_gitignore,
+        tokenizer: TokenizerKind::default(),
+        summary: false,
+        ..TreeOptions::default()
+    };
 
     let report = tree_scan(&root, tree_options).map_err(ProjectError::Tree)?;
 
@@ -110,13 +112,15 @@ pub fn stats(
             return;
         }
         let lang = ext_to_language(&ext);
-        let entry = languages.entry(lang.to_string()).or_insert_with(|| LanguageStat {
-            name: lang.to_string(),
-            files: 0,
-            loc: 0,
-            tokens: 0,
-            bytes: 0,
-        });
+        let entry = languages
+            .entry(lang.to_string())
+            .or_insert_with(|| LanguageStat {
+                name: lang.to_string(),
+                files: 0,
+                loc: 0,
+                tokens: 0,
+                bytes: 0,
+            });
         entry.files += 1;
         entry.loc += node.lines;
         entry.tokens += node.tokens;
@@ -147,6 +151,40 @@ pub fn stats(
         large_files,
         high_loc_files,
     })
+}
+
+pub fn format_text(report: &ProjectStatsReport) -> String {
+    let mut out = String::new();
+    out.push_str("Languages:\n");
+    if report.languages.is_empty() {
+        out.push_str("  (none)\n");
+    } else {
+        for l in &report.languages {
+            out.push_str(&format!(
+                "  {}: {} files, {} LOC, {} tokens, {} bytes\n",
+                l.name, l.files, l.loc, l.tokens, l.bytes
+            ));
+        }
+    }
+    if !report.empty_dirs.is_empty() {
+        out.push_str("Empty directories:\n");
+        for d in &report.empty_dirs {
+            out.push_str(&format!("  {d}\n"));
+        }
+    }
+    if !report.large_files.is_empty() {
+        out.push_str("Large files:\n");
+        for f in &report.large_files {
+            out.push_str(&format!("  {} ({} bytes)\n", f.path, f.size));
+        }
+    }
+    if !report.high_loc_files.is_empty() {
+        out.push_str("High-LOC files:\n");
+        for f in &report.high_loc_files {
+            out.push_str(&format!("  {} ({} lines)\n", f.path, f.lines));
+        }
+    }
+    out
 }
 
 fn walk(node: &TreeNode, f: &mut dyn FnMut(&TreeNode)) {

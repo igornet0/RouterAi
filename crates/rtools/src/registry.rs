@@ -22,6 +22,7 @@ pub enum Permission {
     EventEmit,
     Ai,
     Messaging,
+    GitWrite,
 }
 
 /// Set of permissions.
@@ -69,6 +70,14 @@ impl Permissions {
         Self { allow }
     }
 
+    pub fn git_write() -> Self {
+        let mut allow = HashSet::new();
+        allow.insert(Permission::FsRead);
+        allow.insert(Permission::FsWrite);
+        allow.insert(Permission::GitWrite);
+        Self { allow }
+    }
+
     pub fn all() -> Self {
         let mut allow = HashSet::new();
         allow.insert(Permission::Network);
@@ -78,6 +87,7 @@ impl Permissions {
         allow.insert(Permission::EventEmit);
         allow.insert(Permission::Ai);
         allow.insert(Permission::Messaging);
+        allow.insert(Permission::GitWrite);
         Self { allow }
     }
 
@@ -106,6 +116,7 @@ pub enum ToolCategory {
     Project,
     Search,
     CodeAnalysis,
+    Diagnostics,
     Custom,
 }
 
@@ -132,9 +143,15 @@ pub trait AgentTool: Send + Sync {
     fn description(&self) -> &'static str;
     fn schema(&self) -> Value;
     async fn execute(&self, input: Value, context: &ToolContext) -> ToolResult<Value>;
-    fn category(&self) -> ToolCategory { ToolCategory::Custom }
-    fn version(&self) -> &'static str { "1.0.0" }
-    fn required_permissions(&self) -> Permissions { Permissions::none() }
+    fn category(&self) -> ToolCategory {
+        ToolCategory::Custom
+    }
+    fn version(&self) -> &'static str {
+        "1.0.0"
+    }
+    fn required_permissions(&self) -> Permissions {
+        Permissions::none()
+    }
 }
 
 /// Registry of available tools.
@@ -150,8 +167,7 @@ impl ToolRegistry {
     }
 
     pub fn register<T: AgentTool + 'static>(&mut self, tool: T) {
-        self.tools
-            .insert(tool.name().to_string(), Arc::new(tool));
+        self.tools.insert(tool.name().to_string(), Arc::new(tool));
     }
 
     pub fn get(&self, name: &str) -> Option<Arc<dyn AgentTool>> {
@@ -178,7 +194,9 @@ impl ToolRegistry {
             let required = tool.required_permissions();
             if !p.is_superset_of(&required) {
                 return Err(ToolError::PermissionDenied(format!(
-                    "tool {:?} requires {:?}", tool.name(), required
+                    "tool {:?} requires {:?}",
+                    tool.name(),
+                    required
                 )));
             }
         }

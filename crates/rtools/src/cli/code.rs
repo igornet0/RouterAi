@@ -4,8 +4,11 @@ use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
 
-use crate::cli::{not_implemented, parse_size, validate_format, CommonArgs, StubArgs};
+use crate::cli::{parse_size, validate_format, CommonArgs};
+use crate::code::analyze::{code_analyze, CodeAnalyzeOptions};
 use crate::code::diff::{code_diff, CodeDiffOptions};
+use crate::code::format::{code_format, CodeFormatOptions};
+use crate::code::lint::{code_lint, CodeLintOptions};
 use crate::common::format::ReportFormat;
 use crate::context::ToolContext;
 
@@ -13,20 +16,256 @@ use crate::context::ToolContext;
 pub enum CodeCmd {
     /// Unified diff between two text files (P2; git-based is P5).
     Diff(CodeDiffArgs),
-    /// Analyze code structure (planned for P8).
-    Analyze(StubArgs),
-    /// Static analysis via clippy/ruff/eslint (planned for P8).
-    Lint(StubArgs),
-    /// Formatting check (planned for P8).
-    Format(StubArgs),
+    /// Regex MVP structural analysis.
+    Analyze(CodeAnalyzeArgs),
+    /// Static analysis via clippy/ruff/eslint.
+    Lint(CodeLintArgs),
+    /// Formatting check via rustfmt/ruff/prettier.
+    Format(CodeFormatArgs),
 }
 
 pub fn run(cmd: CodeCmd) -> ExitCode {
     match cmd {
         CodeCmd::Diff(a) => diff_cmd(a),
-        CodeCmd::Analyze(_) => not_implemented("code", "analyze"),
-        CodeCmd::Lint(_) => not_implemented("code", "lint"),
-        CodeCmd::Format(_) => not_implemented("code", "format"),
+        CodeCmd::Analyze(a) => analyze_cmd(a),
+        CodeCmd::Lint(a) => lint_cmd(a),
+        CodeCmd::Format(a) => format_cmd(a),
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct CodeAnalyzeArgs {
+    #[arg(default_value = ".")]
+    pub path: String,
+    #[arg(long = "include", value_name = "GLOB")]
+    pub include: Vec<String>,
+    #[arg(long, default_value_t = 1000)]
+    pub max_files: u64,
+    #[arg(long)]
+    pub no_complexity: bool,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+fn analyze_cmd(args: CodeAnalyzeArgs) -> ExitCode {
+    let fmt = match validate_format(&args.common.format, args.common.pretty) {
+        Ok(f) => f,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(2);
+        }
+    };
+    let ctx = match ToolContext::new(&args.common.workspace) {
+        Ok(c) => c,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    let opts = CodeAnalyzeOptions {
+        path: args.path,
+        include: if args.include.is_empty() {
+            CodeAnalyzeOptions::default().include
+        } else {
+            args.include
+        },
+        max_files: args.max_files,
+        with_complexity: !args.no_complexity,
+    };
+    let report = match code_analyze(&ctx, opts) {
+        Ok(r) => r,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    match fmt {
+        ReportFormat::Text => {
+            print!("{}", crate::code::analyze::format_text(&report));
+            ExitCode::SUCCESS
+        }
+        ReportFormat::Json => {
+            match crate::code::analyze::format_json(&report, args.common.pretty) {
+                Ok(s) => {
+                    println!("{s}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    if !args.common.quiet {
+                        eprintln!("error: {e}");
+                    }
+                    ExitCode::from(1)
+                }
+            }
+        }
+        _ => {
+            if !args.common.quiet {
+                eprintln!("error: --format not supported for `code analyze`");
+            }
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct CodeLintArgs {
+    #[arg(default_value = ".")]
+    pub path: String,
+    #[arg(long, default_value = "auto")]
+    pub kind: String,
+    #[arg(long, default_value_t = 120)]
+    pub timeout_seconds: u64,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+fn lint_cmd(args: CodeLintArgs) -> ExitCode {
+    let fmt = match validate_format(&args.common.format, args.common.pretty) {
+        Ok(f) => f,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(2);
+        }
+    };
+    let ctx = match ToolContext::new(&args.common.workspace) {
+        Ok(c) => c,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    let opts = CodeLintOptions {
+        path: args.path,
+        kind: args.kind,
+        timeout_seconds: args.timeout_seconds,
+    };
+    let report = match code_lint(&ctx, opts) {
+        Ok(r) => r,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    let exit = if report.summary.errors > 0 {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    };
+    match fmt {
+        ReportFormat::Text => {
+            print!("{}", crate::code::lint::format_text(&report));
+            exit
+        }
+        ReportFormat::Json => match crate::code::lint::format_json(&report, args.common.pretty) {
+            Ok(s) => {
+                println!("{s}");
+                exit
+            }
+            Err(e) => {
+                if !args.common.quiet {
+                    eprintln!("error: {e}");
+                }
+                ExitCode::from(1)
+            }
+        },
+        _ => {
+            if !args.common.quiet {
+                eprintln!("error: --format not supported for `code lint`");
+            }
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct CodeFormatArgs {
+    #[arg(value_name = "PATH")]
+    pub paths: Vec<String>,
+    #[arg(long, default_value = "auto")]
+    pub kind: String,
+    /// Apply formatting (default: --check only).
+    #[arg(long)]
+    pub write: bool,
+    #[arg(long, default_value_t = 60)]
+    pub timeout_seconds: u64,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+fn format_cmd(args: CodeFormatArgs) -> ExitCode {
+    let fmt = match validate_format(&args.common.format, args.common.pretty) {
+        Ok(f) => f,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(2);
+        }
+    };
+    let ctx = match ToolContext::new(&args.common.workspace) {
+        Ok(c) => c,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    let opts = CodeFormatOptions {
+        paths: args.paths,
+        kind: args.kind,
+        check: !args.write,
+        timeout_seconds: args.timeout_seconds,
+    };
+    let report = match code_format(&ctx, opts) {
+        Ok(r) => r,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    let exit = if report.formatted {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    };
+    match fmt {
+        ReportFormat::Text => {
+            print!("{}", crate::code::format::format_text(&report));
+            exit
+        }
+        ReportFormat::Json => match crate::code::format::format_json(&report, args.common.pretty) {
+            Ok(s) => {
+                println!("{s}");
+                exit
+            }
+            Err(e) => {
+                if !args.common.quiet {
+                    eprintln!("error: {e}");
+                }
+                ExitCode::from(1)
+            }
+        },
+        _ => {
+            if !args.common.quiet {
+                eprintln!("error: --format not supported for `code format`");
+            }
+            ExitCode::from(2)
+        }
     }
 }
 
@@ -95,20 +334,18 @@ fn diff_cmd(args: CodeDiffArgs) -> ExitCode {
             print!("{}", crate::code::diff::format_text(&report));
             ExitCode::SUCCESS
         }
-        ReportFormat::Json => {
-            match crate::code::diff::format_json(&report, args.common.pretty) {
-                Ok(s) => {
-                    println!("{s}");
-                    ExitCode::SUCCESS
-                }
-                Err(e) => {
-                    if !args.common.quiet {
-                        eprintln!("error: {e}");
-                    }
-                    ExitCode::from(1)
-                }
+        ReportFormat::Json => match crate::code::diff::format_json(&report, args.common.pretty) {
+            Ok(s) => {
+                println!("{s}");
+                ExitCode::SUCCESS
             }
-        }
+            Err(e) => {
+                if !args.common.quiet {
+                    eprintln!("error: {e}");
+                }
+                ExitCode::from(1)
+            }
+        },
         ReportFormat::Csv => {
             if !args.common.quiet {
                 eprintln!("error: --format csv is not supported for `code diff` yet");
