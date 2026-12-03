@@ -4,10 +4,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::{Agent, AgentStatus};
 use crate::audit::AuditLog;
-use routerai_errors::{Result, UnifiedError};
 use crate::ids::AgentId;
 use crate::lifecycle::{self, PublishValidationReport};
 use crate::runtime::RouterRuntime;
+use routerai_errors::{Result, UnifiedError};
 
 /// Publish request options.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]

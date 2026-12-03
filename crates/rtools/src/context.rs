@@ -13,8 +13,8 @@ pub struct ToolContext {
 impl ToolContext {
     /// Trusted context: no permission gate.
     pub fn new(path: impl AsRef<Path>) -> Result<Self, ToolError> {
-        let workspace = std::fs::canonicalize(path)
-            .map_err(|e| ToolError::Execution(e.to_string()))?;
+        let workspace =
+            std::fs::canonicalize(path).map_err(|e| ToolError::Execution(e.to_string()))?;
 
         if !workspace.is_dir() {
             return Err(ToolError::InvalidArguments(

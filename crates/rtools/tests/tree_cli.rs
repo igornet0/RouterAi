@@ -54,8 +54,7 @@ fn json_format_is_valid_json() {
         .output()
         .expect("spawn rtools");
     assert!(out.status.success());
-    let v: serde_json::Value =
-        serde_json::from_slice(&out.stdout).expect("stdout is valid JSON");
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("stdout is valid JSON");
     assert_eq!(v["schema_version"], 1);
     assert_eq!(v["root_node"]["path"], ".");
 }

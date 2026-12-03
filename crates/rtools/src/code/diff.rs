@@ -80,10 +80,8 @@ pub fn code_diff(ctx: &ToolContext, options: CodeDiffOptions) -> Result<CodeDiff
     let base_abs = WorkspaceSecurity::resolve_existing(ctx, &base_p)?;
     let head_abs = WorkspaceSecurity::resolve_existing(ctx, &head_p)?;
 
-    let base_content = std::fs::read_to_string(&base_abs)
-        .map_err(|e| map_read_err(&base_p, e))?;
-    let head_content = std::fs::read_to_string(&head_abs)
-        .map_err(|e| map_read_err(&head_p, e))?;
+    let base_content = std::fs::read_to_string(&base_abs).map_err(|e| map_read_err(&base_p, e))?;
+    let head_content = std::fs::read_to_string(&head_abs).map_err(|e| map_read_err(&head_p, e))?;
 
     if base_content == head_content {
         return Ok(CodeDiffReport {
@@ -117,8 +115,12 @@ pub fn code_diff(ctx: &ToolContext, options: CodeDiffOptions) -> Result<CodeDiff
         .context_radius(options.unified_context as usize)
         .to_string();
 
-    let (patch, truncated) = if options.max_bytes > 0 && full_patch.len() as u64 > options.max_bytes {
-        (truncate_at_boundary(&full_patch, options.max_bytes as usize), true)
+    let (patch, truncated) = if options.max_bytes > 0 && full_patch.len() as u64 > options.max_bytes
+    {
+        (
+            truncate_at_boundary(&full_patch, options.max_bytes as usize),
+            true,
+        )
     } else {
         (full_patch, false)
     };

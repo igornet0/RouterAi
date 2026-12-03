@@ -100,7 +100,9 @@ macro_rules! sha_suite {
 
             #[test]
             fn status_clean_then_modified() {
-                let Some(dir) = setup() else { return; };
+                let Some(dir) = setup() else {
+                    return;
+                };
                 write(dir.path(), "a.txt", "hello\n");
                 git_add_all(dir.path());
                 git_commit_msg(dir.path(), "initial");
@@ -120,7 +122,9 @@ macro_rules! sha_suite {
 
             #[test]
             fn diff_unstaged_and_staged() {
-                let Some(dir) = setup() else { return; };
+                let Some(dir) = setup() else {
+                    return;
+                };
                 write(dir.path(), "a.txt", "line1\nline2\n");
                 git_add_all(dir.path());
                 git_commit_msg(dir.path(), "initial");
@@ -150,7 +154,9 @@ macro_rules! sha_suite {
 
             #[test]
             fn changes_aggregate() {
-                let Some(dir) = setup() else { return; };
+                let Some(dir) = setup() else {
+                    return;
+                };
                 write(dir.path(), "a.txt", "hello\n");
                 git_add_all(dir.path());
                 git_commit_msg(dir.path(), "initial");
@@ -161,7 +167,10 @@ macro_rules! sha_suite {
                 let c = git_changes(&ctx, GitChangesOptions::default()).unwrap();
                 assert!(!c.clean);
                 assert!(c.files.iter().any(|f| f.path == "a.txt" && f.status == "M"));
-                assert!(c.files.iter().any(|f| f.path == "new.txt" && f.status == "A"));
+                assert!(c
+                    .files
+                    .iter()
+                    .any(|f| f.path == "new.txt" && f.status == "A"));
                 assert!(c.unstaged_patch.contains("+modified"));
                 assert_eq!(c.unstaged_paths, vec!["a.txt".to_string()]);
                 assert_eq!(c.untracked_paths, vec!["new.txt".to_string()]);
@@ -169,7 +178,9 @@ macro_rules! sha_suite {
 
             #[test]
             fn log_oid_len_and_history() {
-                let Some(dir) = setup() else { return; };
+                let Some(dir) = setup() else {
+                    return;
+                };
                 write(dir.path(), "a.txt", "one\n");
                 git_add_all(dir.path());
                 git_commit_msg(dir.path(), "first");
@@ -190,7 +201,9 @@ macro_rules! sha_suite {
 
             #[test]
             fn blame_full_file() {
-                let Some(dir) = setup() else { return; };
+                let Some(dir) = setup() else {
+                    return;
+                };
                 write(dir.path(), "a.txt", "alpha\nbeta\ngamma\n");
                 git_add_all(dir.path());
                 git_commit_msg(dir.path(), "initial");
@@ -213,7 +226,9 @@ macro_rules! sha_suite {
 
             #[test]
             fn branch_lists_and_marks_current() {
-                let Some(dir) = setup() else { return; };
+                let Some(dir) = setup() else {
+                    return;
+                };
                 write(dir.path(), "a.txt", "x\n");
                 git_add_all(dir.path());
                 git_commit_msg(dir.path(), "initial");
@@ -248,7 +263,9 @@ macro_rules! sha_suite {
 
             #[test]
             fn commit_creates_commit() {
-                let Some(dir) = setup() else { return; };
+                let Some(dir) = setup() else {
+                    return;
+                };
                 write(dir.path(), "a.txt", "hello\n");
                 git_add_all(dir.path());
                 git_commit_msg(dir.path(), "initial");

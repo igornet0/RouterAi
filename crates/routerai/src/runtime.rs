@@ -18,20 +18,20 @@ use crate::agent_tools::AgentToolset;
 use crate::audit::AuditLog;
 use crate::config::RuntimeConfig;
 use crate::control::ControlPlane;
-use routerai_errors::{Result, UnifiedError};
 use crate::eval::{Dataset, EvaluationReport, RegressionReport, TestCase, TestCaseStore, TestLab};
 use crate::event::{Event, EventBus};
 use crate::handler::{Action, ErrorPolicy, Handler, HandlerEngine};
 use crate::ids::{AgentId, HandlerId, RunId};
 use crate::lifecycle::{self, PublishContext, PublishValidationReport};
 use crate::memory::AgentMemoryStore;
+use crate::plugin_host::RuntimePluginHost;
 use crate::run::{AgentRun, RunStatus, RunStepKind};
 use crate::scheduler::{Schedule, Scheduler};
 use crate::state::StateStore;
-use crate::plugin_host::RuntimePluginHost;
 use crate::store::{MemoryStore, Store, SETTING_KILL_SWITCH};
 use crate::tool::{BuiltinTools, ToolExecutor, ToolRegistry};
 use crate::usage_bridge::{RunCost, RunUsage};
+use routerai_errors::{Result, UnifiedError};
 use routerai_plugin::{PluginFactory, PluginManifest, PluginRegistry};
 use routerai_security::SecurityPolicy;
 use routerai_skill::{
@@ -157,10 +157,9 @@ impl RuntimeBuilder {
             skills.register(manifest, dir).await?;
         }
         if !self.skill_roots.is_empty() {
-            let discovered = routerai_skill::discover(&routerai_skill::DiscoveryConfig::new(
-                self.skill_roots,
-            ))
-            .await?;
+            let discovered =
+                routerai_skill::discover(&routerai_skill::DiscoveryConfig::new(self.skill_roots))
+                    .await?;
             skills.register_discovered(discovered).await?;
         }
 
@@ -347,17 +346,11 @@ impl RouterRuntime {
             }
             match self.skills.activate(&id, context, &limits).await {
                 Ok(activation) => {
-                    notes.push(format!(
-                        "skill `{id}` selected (score {})",
-                        candidate.score
-                    ));
+                    notes.push(format!("skill `{id}` selected (score {})", candidate.score));
                     return Ok((Some(activation), notes));
                 }
                 Err(err) => {
-                    notes.push(format!(
-                        "skill `{id}` skipped: {}",
-                        err.message
-                    ));
+                    notes.push(format!("skill `{id}` skipped: {}", err.message));
                 }
             }
         }
@@ -602,11 +595,7 @@ impl RouterRuntime {
         Ok(event)
     }
 
-    async fn dispatch_handler(
-        &self,
-        handler: &Handler,
-        event: &Event,
-    ) -> Result<Vec<AgentRun>> {
+    async fn dispatch_handler(&self, handler: &Handler, event: &Event) -> Result<Vec<AgentRun>> {
         let mut runs = Vec::new();
         for action in &handler.actions {
             match action {
@@ -819,10 +808,7 @@ impl RouterRuntime {
             );
         }
 
-        let mut messages = vec![
-            Message::system(system_prompt),
-            Message::user(message),
-        ];
+        let mut messages = vec![Message::system(system_prompt), Message::user(message)];
         let mut tool_calls_total = 0usize;
 
         // Agent spend also counts toward its own scope (daily limit per agent lineage).

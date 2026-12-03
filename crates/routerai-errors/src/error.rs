@@ -5,12 +5,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    category::ErrorCategory,
-    code::ErrorCode,
-    context::ErrorContext,
-    retry::RetryPolicy,
-    severity::ErrorSeverity,
-    source::BoxError,
+    category::ErrorCategory, code::ErrorCode, context::ErrorContext, retry::RetryPolicy,
+    severity::ErrorSeverity, source::BoxError,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -43,9 +39,9 @@ pub struct UnifiedError {
 
     pub message: String,
 
-    pub context: ErrorContext,
+    pub context: Box<ErrorContext>,
 
-    pub retry: RetryPolicy,
+    pub retry: Box<RetryPolicy>,
 
     pub timestamp: DateTime<Utc>,
 
@@ -97,8 +93,8 @@ impl UnifiedError {
             category,
             severity,
             message: message.into(),
-            context: ErrorContext::default(),
-            retry: RetryPolicy::Never,
+            context: Box::default(),
+            retry: Box::default(),
             timestamp: Utc::now(),
             source: None,
         }
@@ -112,7 +108,7 @@ impl UnifiedError {
             message,
         )
     }
-    
+
     pub fn not_found(message: impl Into<String>) -> Self {
         Self::new(
             ErrorCode::NotFound,
@@ -121,7 +117,7 @@ impl UnifiedError {
             message,
         )
     }
-    
+
     pub fn forbidden(message: impl Into<String>) -> Self {
         Self::new(
             ErrorCode::AccessDenied,
@@ -130,7 +126,7 @@ impl UnifiedError {
             message,
         )
     }
-    
+
     pub fn policy_violation(message: impl Into<String>) -> Self {
         Self::new(
             ErrorCode::SecurityViolation,
@@ -139,7 +135,7 @@ impl UnifiedError {
             message,
         )
     }
-    
+
     pub fn budget_exceeded(message: impl Into<String>) -> Self {
         Self::new(
             ErrorCode::BudgetExceeded,
@@ -148,7 +144,7 @@ impl UnifiedError {
             message,
         )
     }
-    
+
     pub fn cancelled() -> Self {
         Self::new(
             ErrorCode::RuntimeCancelled,
@@ -157,7 +153,7 @@ impl UnifiedError {
             "Operation cancelled",
         )
     }
-    
+
     pub fn timeout(message: impl Into<String>) -> Self {
         Self::new(
             ErrorCode::RuntimeTimeout,
@@ -166,7 +162,7 @@ impl UnifiedError {
             message,
         )
     }
-    
+
     pub fn storage(message: impl Into<String>) -> Self {
         Self::new(
             ErrorCode::StorageOperationFailed,
@@ -175,7 +171,7 @@ impl UnifiedError {
             message,
         )
     }
-    
+
     pub fn tool_failed(message: impl Into<String>) -> Self {
         Self::new(
             ErrorCode::ToolExecutionFailed,
@@ -184,7 +180,7 @@ impl UnifiedError {
             message,
         )
     }
-    
+
     pub fn model_failed(message: impl Into<String>) -> Self {
         Self::new(
             ErrorCode::ProviderUnavailable,
@@ -193,7 +189,7 @@ impl UnifiedError {
             message,
         )
     }
-    
+
     pub fn serialization(message: impl Into<String>) -> Self {
         Self::new(
             ErrorCode::InternalError,
@@ -204,12 +200,12 @@ impl UnifiedError {
     }
 
     pub fn with_context(mut self, context: ErrorContext) -> Self {
-        self.context = context;
+        *self.context = context;
         self
     }
 
     pub fn with_retry(mut self, retry: RetryPolicy) -> Self {
-        self.retry = retry;
+        *self.retry = retry;
         self
     }
 
@@ -274,9 +270,7 @@ impl UnifiedError {
     pub fn is_timeout(&self) -> bool {
         matches!(
             self.code,
-            ErrorCode::RuntimeTimeout
-                | ErrorCode::NetworkTimeout
-                | ErrorCode::CommandTimeout
+            ErrorCode::RuntimeTimeout | ErrorCode::NetworkTimeout | ErrorCode::CommandTimeout
         )
     }
 }

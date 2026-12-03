@@ -81,10 +81,7 @@ async fn webhook_payload_cannot_invoke_tools() {
     struct Spy(Arc<AtomicUsize>);
     #[async_trait::async_trait]
     impl routerai::ToolHandler for Spy {
-        async fn call(
-            &self,
-            _input: serde_json::Value,
-        ) -> routerai::Result<serde_json::Value> {
+        async fn call(&self, _input: serde_json::Value) -> routerai::Result<serde_json::Value> {
             self.0.fetch_add(1, Ordering::SeqCst);
             Ok(json!("executed"))
         }

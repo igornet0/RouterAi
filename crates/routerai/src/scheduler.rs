@@ -9,9 +9,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
 
-use routerai_errors::{Result, UnifiedError};
 use crate::handler::Action;
 use crate::ids::ScheduleId;
+use routerai_errors::{Result, UnifiedError};
 
 /// How the schedule fires.
 #[derive(Debug, Clone, Serialize, Deserialize)]

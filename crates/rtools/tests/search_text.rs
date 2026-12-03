@@ -8,7 +8,10 @@ fn bin() -> &'static str {
 
 fn run(dir: &std::path::Path, extra: &[&str]) -> std::process::Output {
     let mut cmd = Command::new(bin());
-    cmd.args(["search", "text"]).args(extra).arg("--workspace").arg(dir);
+    cmd.args(["search", "text"])
+        .args(extra)
+        .arg("--workspace")
+        .arg(dir);
     cmd.output().expect("spawn rtools")
 }
 
@@ -17,23 +20,25 @@ fn finds_pattern() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.rs"), "fn main() {}\nfn helper() {}\n").unwrap();
     let out = run(dir.path(), &["fn\\s+\\w+", "--format", "json"]);
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["count"], 2);
-    assert!(v["matches"].as_array().unwrap().iter().any(|m| m["content"]
-        .as_str()
+    assert!(v["matches"]
+        .as_array()
         .unwrap()
-        .contains("main")));
+        .iter()
+        .any(|m| m["content"].as_str().unwrap().contains("main")));
 }
 
 #[test]
 fn case_insensitive_matches() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "Hello\nHELLO\n").unwrap();
-    let out = run(
-        dir.path(),
-        &["hello", "-i", "--format", "json"],
-    );
+    let out = run(dir.path(), &["hello", "-i", "--format", "json"]);
     assert!(out.status.success());
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["count"], 2);
@@ -45,7 +50,15 @@ fn context_lines_included() {
     std::fs::write(dir.path().join("a.txt"), "before\nMATCH\nafter\n").unwrap();
     let out = run(
         dir.path(),
-        &["MATCH", "--context-before", "1", "--context-after", "1", "--format", "json"],
+        &[
+            "MATCH",
+            "--context-before",
+            "1",
+            "--context-after",
+            "1",
+            "--format",
+            "json",
+        ],
     );
     assert!(out.status.success());
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -60,10 +73,7 @@ fn context_lines_included() {
 fn max_results_truncates() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "x\nx\nx\nx\nx\n").unwrap();
-    let out = run(
-        dir.path(),
-        &["x", "--max-results", "3", "--format", "json"],
-    );
+    let out = run(dir.path(), &["x", "--max-results", "3", "--format", "json"]);
     assert!(out.status.success());
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["count"], 3);

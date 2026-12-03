@@ -89,9 +89,13 @@ interface Bar {}
 #[test]
 fn symbols_kind_filter() {
     let dir = TempDir::new().unwrap();
-    fs::write(dir.path().join("lib.rs"), r"fn f() {}
+    fs::write(
+        dir.path().join("lib.rs"),
+        r"fn f() {}
 struct S;
-").unwrap();
+",
+    )
+    .unwrap();
     let ctx = ctx_for(&dir);
     let opts = SearchSymbolsOptions {
         kind: Some("struct".to_string()),
@@ -105,9 +109,13 @@ struct S;
 #[test]
 fn symbols_name_pattern_filter() {
     let dir = TempDir::new().unwrap();
-    fs::write(dir.path().join("lib.rs"), r"fn foo() {}
+    fs::write(
+        dir.path().join("lib.rs"),
+        r"fn foo() {}
 fn bar() {}
-").unwrap();
+",
+    )
+    .unwrap();
     let ctx = ctx_for(&dir);
     let opts = SearchSymbolsOptions {
         name_pattern: Some("^f".to_string()),
@@ -241,7 +249,10 @@ fn symbols_modifiers_async_unsafe_const() {
     let report = search_symbols(&ctx, SearchSymbolsOptions::default()).unwrap();
     for name in ["async_fn", "unsafe_fn", "const_fn"] {
         assert!(
-            report.symbols.iter().any(|s| s.name == name && s.kind == "fn"),
+            report
+                .symbols
+                .iter()
+                .any(|s| s.name == name && s.kind == "fn"),
             "missing {name}"
         );
     }

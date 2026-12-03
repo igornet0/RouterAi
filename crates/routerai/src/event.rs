@@ -7,8 +7,8 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use tokio::sync::{broadcast, RwLock};
 
-use routerai_errors::Result;
 use crate::ids::EventId;
+use routerai_errors::Result;
 
 /// Arbitrary metadata bag.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use routerai::{
-    Agent, Event, Handler, Permission, Permissions, RouterRuntime,
-    RunStatus, RunStepKind, ToolDefinition,
+    Agent, Event, Handler, Permission, Permissions, RouterRuntime, RunStatus, RunStepKind,
+    ToolDefinition,
 };
 use routerai_errors::{Result, UnifiedError};
 use secrecy::SecretString;

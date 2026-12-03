@@ -202,18 +202,20 @@ fn files_cmd(args: SearchFilesArgs) -> ExitCode {
             print!("{}", crate::search::files::format_text(&report));
             ExitCode::SUCCESS
         }
-        ReportFormat::Json => match crate::search::files::format_json(&report, args.common.pretty) {
-            Ok(s) => {
-                println!("{s}");
-                ExitCode::SUCCESS
-            }
-            Err(e) => {
-                if !args.common.quiet {
-                    eprintln!("error: {e}");
+        ReportFormat::Json => {
+            match crate::search::files::format_json(&report, args.common.pretty) {
+                Ok(s) => {
+                    println!("{s}");
+                    ExitCode::SUCCESS
                 }
-                ExitCode::from(1)
+                Err(e) => {
+                    if !args.common.quiet {
+                        eprintln!("error: {e}");
+                    }
+                    ExitCode::from(1)
+                }
             }
-        },
+        }
         ReportFormat::Csv => {
             if !args.common.quiet {
                 eprintln!("error: --format csv is not supported for `search files` yet");

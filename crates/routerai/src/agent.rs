@@ -7,9 +7,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
-use routerai_errors::{Result, UnifiedError};
 use crate::ids::AgentId;
 use crate::tool::Permissions;
+use routerai_errors::{Result, UnifiedError};
 
 /// Production lifecycle status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -219,9 +219,9 @@ impl Agent {
                 AgentStatus::Paused => Err(UnifiedError::forbidden("agent is paused")),
                 AgentStatus::Archived => Err(UnifiedError::forbidden("agent is archived")),
                 AgentStatus::Disabled => Err(UnifiedError::forbidden("agent disabled")),
-                AgentStatus::Draft => Err(UnifiedError::forbidden(
-                    "agent is draft — publish first",
-                )),
+                AgentStatus::Draft => {
+                    Err(UnifiedError::forbidden("agent is draft — publish first"))
+                }
                 AgentStatus::Testing | AgentStatus::Ready => Err(UnifiedError::forbidden(
                     "agent not published — automated runs require Published",
                 )),

@@ -4,8 +4,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{Agent, AgentStatus};
-use routerai_errors::{Result, UnifiedError};
 use crate::tool::ToolRegistry;
+use routerai_errors::{Result, UnifiedError};
 
 /// Single validation check result.
 #[derive(Debug, Clone, Serialize, Deserialize)]

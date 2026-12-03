@@ -4,11 +4,7 @@ pub struct ErrorFormatter;
 
 impl ErrorFormatter {
     pub fn compact(error: &UnifiedError) -> String {
-        format!(
-            "[{}] {}",
-            error.code.as_str(),
-            error.message
-        )
+        format!("[{}] {}", error.code.as_str(), error.message)
     }
 
     pub fn detailed(error: &UnifiedError) -> String {

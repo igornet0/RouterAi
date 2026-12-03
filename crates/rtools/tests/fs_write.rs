@@ -8,7 +8,10 @@ fn bin() -> &'static str {
 
 fn run(dir: &std::path::Path, extra: &[&str]) -> std::process::Output {
     let mut cmd = Command::new(bin());
-    cmd.args(["fs", "write"]).args(extra).arg("--workspace").arg(dir);
+    cmd.args(["fs", "write"])
+        .args(extra)
+        .arg("--workspace")
+        .arg(dir);
     cmd.output().expect("spawn rtools")
 }
 
@@ -20,7 +23,11 @@ fn read(dir: &std::path::Path, name: &str) -> String {
 fn write_create() {
     let dir = tempfile::tempdir().unwrap();
     let out = run(dir.path(), &["a.txt", "--content", "hello"]);
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert_eq!(read(dir.path(), "a.txt"), "hello");
 }
 
@@ -37,8 +44,15 @@ fn write_create_existing_fails() {
 fn write_overwrite_is_atomic() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "old").unwrap();
-    let out = run(dir.path(), &["a.txt", "--content", "new", "--mode", "overwrite"]);
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let out = run(
+        dir.path(),
+        &["a.txt", "--content", "new", "--mode", "overwrite"],
+    );
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert_eq!(read(dir.path(), "a.txt"), "new");
     // Atomic: no .tmp.* files left behind.
     let leftovers: Vec<_> = std::fs::read_dir(dir.path())
@@ -54,7 +68,10 @@ fn write_overwrite_is_atomic() {
 fn write_append() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "old\n").unwrap();
-    let out = run(dir.path(), &["a.txt", "--content", "new\n", "--mode", "append"]);
+    let out = run(
+        dir.path(),
+        &["a.txt", "--content", "new\n", "--mode", "append"],
+    );
     assert!(out.status.success());
     assert_eq!(read(dir.path(), "a.txt"), "old\nnew\n");
 }
@@ -66,7 +83,11 @@ fn write_create_dirs() {
         dir.path(),
         &["sub/deep/a.txt", "--content", "x", "--create-dirs"],
     );
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert_eq!(read(dir.path(), "sub/deep/a.txt"), "x");
 }
 

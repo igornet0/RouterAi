@@ -8,7 +8,10 @@ fn bin() -> &'static str {
 
 fn run(dir: &std::path::Path, sub: &str, extra: &[&str]) -> std::process::Output {
     let mut cmd = Command::new(bin());
-    cmd.args(["fs", sub]).args(extra).arg("--workspace").arg(dir);
+    cmd.args(["fs", sub])
+        .args(extra)
+        .arg("--workspace")
+        .arg(dir);
     cmd.output().expect("spawn rtools")
 }
 
@@ -27,7 +30,11 @@ fn patch_replace_one_match() {
         "patch",
         &["a.txt", "--old-string", "world", "--new-string", "rust"],
     );
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert_eq!(read(dir.path(), "a.txt"), "hello rust");
 }
 
@@ -52,7 +59,14 @@ fn patch_replace_all() {
     let out = run(
         dir.path(),
         "patch",
-        &["a.txt", "--old-string", "x", "--new-string", "y", "--replace-all"],
+        &[
+            "a.txt",
+            "--old-string",
+            "x",
+            "--new-string",
+            "y",
+            "--replace-all",
+        ],
     );
     assert!(out.status.success());
     assert_eq!(read(dir.path(), "a.txt"), "y y y");
@@ -69,13 +83,21 @@ fn patch_line_range() {
         "patch",
         &[
             "a.txt",
-            "--mode", "line-range",
-            "--start-line", "2",
-            "--end-line", "3",
-            "--new-content", "X",
+            "--mode",
+            "line-range",
+            "--start-line",
+            "2",
+            "--end-line",
+            "3",
+            "--new-content",
+            "X",
         ],
     );
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert_eq!(read(dir.path(), "a.txt"), "L1\nX\nL4\n");
 }
 
@@ -90,10 +112,14 @@ fn patch_insert_before_anchor() {
         "patch",
         &[
             "a.txt",
-            "--mode", "insert",
-            "--anchor", "B",
-            "--position", "before",
-            "--new-content", "X",
+            "--mode",
+            "insert",
+            "--anchor",
+            "B",
+            "--position",
+            "before",
+            "--new-content",
+            "X",
         ],
     );
     assert!(out.status.success());
@@ -109,10 +135,14 @@ fn patch_insert_after_line() {
         "patch",
         &[
             "a.txt",
-            "--mode", "insert",
-            "--line", "1",
-            "--position", "after",
-            "--new-content", "X",
+            "--mode",
+            "insert",
+            "--line",
+            "1",
+            "--position",
+            "after",
+            "--new-content",
+            "X",
         ],
     );
     assert!(out.status.success());
@@ -128,7 +158,15 @@ fn patch_delete_range() {
     let out = run(
         dir.path(),
         "patch",
-        &["a.txt", "--mode", "delete", "--start-line", "2", "--end-line", "2"],
+        &[
+            "a.txt",
+            "--mode",
+            "delete",
+            "--start-line",
+            "2",
+            "--end-line",
+            "2",
+        ],
     );
     assert!(out.status.success());
     assert_eq!(read(dir.path(), "a.txt"), "A\nC\n");
@@ -145,9 +183,12 @@ fn patch_expected_content_mismatch_fails() {
         "patch",
         &[
             "a.txt",
-            "--old-string", "hello",
-            "--new-string", "bye",
-            "--expected-content", "wrong",
+            "--old-string",
+            "hello",
+            "--new-string",
+            "bye",
+            "--expected-content",
+            "wrong",
         ],
     );
     assert_eq!(out.status.code(), Some(1));
@@ -160,8 +201,16 @@ fn patch_expected_content_mismatch_fails() {
 fn delete_preview_does_not_delete() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "x").unwrap();
-    let out = run(dir.path(), "delete", &["a.txt", "--preview", "--format", "json"]);
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let out = run(
+        dir.path(),
+        "delete",
+        &["a.txt", "--preview", "--format", "json"],
+    );
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["deleted"], false);
     assert_eq!(v["preview"]["total_entries"], 1);
@@ -174,7 +223,11 @@ fn delete_recursive_dir() {
     std::fs::create_dir(dir.path().join("sub")).unwrap();
     std::fs::write(dir.path().join("sub/a.txt"), "x").unwrap();
     let out = run(dir.path(), "delete", &["sub", "--recursive"]);
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(!dir.path().join("sub").exists());
 }
 

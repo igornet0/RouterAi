@@ -30,10 +30,7 @@ mod unix {
             None,
         )
         .unwrap_err();
-        assert!(
-            err.to_string().contains("allowlist"),
-            "got: {err}"
-        );
+        assert!(err.to_string().contains("allowlist"), "got: {err}");
     }
 
     #[test]
@@ -87,10 +84,7 @@ mod unix {
             None,
         )
         .unwrap_err();
-        assert!(
-            err.to_string().contains("denylist"),
-            "got: {err}"
-        );
+        assert!(err.to_string().contains("denylist"), "got: {err}");
     }
 
     #[test]

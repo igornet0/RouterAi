@@ -212,7 +212,7 @@ fn short_status(s: &str) -> String {
         "modified" => "M".to_string(),
         "deleted" => "D".to_string(),
         "renamed" => "R".to_string(),
-        other if other.is_empty() => "?".to_string(),
+        "" => "?".to_string(),
         other if other.len() == 1 => other.to_ascii_uppercase(),
         _ => "?".to_string(),
     }

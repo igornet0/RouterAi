@@ -35,10 +35,7 @@ pub(crate) fn run_git(toplevel: &Path, args: &[&str]) -> Result<Vec<u8>, GitErro
     let out = git_cmd(toplevel).args(args).output()?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(GitError::Cli(format!(
-            "git {}: {stderr}",
-            args.join(" ")
-        )));
+        return Err(GitError::Cli(format!("git {}: {stderr}", args.join(" "))));
     }
     Ok(out.stdout)
 }
@@ -48,10 +45,7 @@ pub(crate) fn run_git(toplevel: &Path, args: &[&str]) -> Result<Vec<u8>, GitErro
 // ---------------------------------------------------------------------------
 
 pub(crate) fn status_cli(toplevel: &Path) -> Result<GitStatusReport, GitError> {
-    let out = run_git(
-        toplevel,
-        &["status", "--porcelain=v2", "--branch", "-z"],
-    )?;
+    let out = run_git(toplevel, &["status", "--porcelain=v2", "--branch", "-z"])?;
     parse_status_v2_z(&out)
 }
 
@@ -213,7 +207,7 @@ pub(crate) fn diff_cli(
     })
 }
 
-fn diff_mode_args<'a>(options: &'a GitDiffOptions) -> Vec<&'a str> {
+fn diff_mode_args(options: &GitDiffOptions) -> Vec<&str> {
     let mut v: Vec<&str> = Vec::new();
     if let (Some(b), Some(h)) = (options.base.as_deref(), options.head.as_deref()) {
         v.push(b);
@@ -326,15 +320,8 @@ fn parse_numstat_z(bytes: &[u8]) -> HashMap<String, (u32, u32)> {
 
 const LOG_FORMAT: &str = "--format=%H%x00%an%x00%ae%x00%at%x00%P%x00%B%x00%x00%x00";
 
-pub(crate) fn log_cli(
-    toplevel: &Path,
-    options: &GitLogOptions,
-) -> Result<GitLogReport, GitError> {
-    let mut args: Vec<String> = vec![
-        "log".into(),
-        "--no-color".into(),
-        LOG_FORMAT.into(),
-    ];
+pub(crate) fn log_cli(toplevel: &Path, options: &GitLogOptions) -> Result<GitLogReport, GitError> {
+    let mut args: Vec<String> = vec!["log".into(), "--no-color".into(), LOG_FORMAT.into()];
     let can_bound_early = options.limit > 0
         && options.since.is_none()
         && options.until.is_none()
@@ -608,9 +595,7 @@ pub(crate) fn commit_cli(
             let abs = WorkspaceSecurity::resolve_existing(ctx, file)?;
             let rel = abs
                 .strip_prefix(toplevel)
-                .map_err(|_| {
-                    GitError::InvalidArgument(format!("file outside repository: {file}"))
-                })?
+                .map_err(|_| GitError::InvalidArgument(format!("file outside repository: {file}")))?
                 .to_string_lossy()
                 .replace('\\', "/");
             if !staged.iter().any(|p| p == &rel) {
@@ -679,7 +664,7 @@ fn staged_paths(toplevel: &Path) -> Result<Vec<String>, GitError> {
 }
 
 fn parse_ident_ts(s: &str) -> i64 {
-    let parts: Vec<&str> = s.trim().split_whitespace().collect();
+    let parts: Vec<&str> = s.split_whitespace().collect();
     if parts.len() >= 4 {
         if let Ok(ts) = parts[parts.len() - 2].parse::<i64>() {
             return ts;

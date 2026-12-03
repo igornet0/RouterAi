@@ -7,7 +7,6 @@ use sqlx::Row;
 use crate::adapter::SinkTarget;
 use crate::agent::Agent;
 use crate::audit::AuditEntry;
-use routerai_errors::Result;
 use crate::eval::{Dataset, TestCase};
 use crate::event::Event;
 use crate::handler::Handler;
@@ -15,6 +14,7 @@ use crate::ids::{AgentId, EventId, HandlerId, RunId, ScheduleId};
 use crate::run::AgentRun;
 use crate::scheduler::Schedule;
 use crate::store::{storage_err, Store};
+use routerai_errors::Result;
 
 /// SQLite-backed store.
 #[derive(Clone)]

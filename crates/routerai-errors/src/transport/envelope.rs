@@ -41,9 +41,9 @@ impl From<&UnifiedError> for ErrorEnvelope {
             message: error.message.clone(),
 
             retryable: error.is_retryable(),
-            retry: error.retry.clone(),
+            retry: (*error.retry).clone(),
 
-            context: error.context.clone(),
+            context: (*error.context).clone(),
 
             timestamp: error.timestamp,
         }

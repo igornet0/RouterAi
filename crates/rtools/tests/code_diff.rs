@@ -8,7 +8,10 @@ fn bin() -> &'static str {
 
 fn run(dir: &std::path::Path, extra: &[&str]) -> std::process::Output {
     let mut cmd = Command::new(bin());
-    cmd.args(["code", "diff"]).args(extra).arg("--workspace").arg(dir);
+    cmd.args(["code", "diff"])
+        .args(extra)
+        .arg("--workspace")
+        .arg(dir);
     cmd.output().expect("spawn rtools")
 }
 
@@ -21,8 +24,17 @@ fn diff_added() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "").unwrap();
     std::fs::write(dir.path().join("b.txt"), "line1\nline2\n").unwrap();
-    let out = run(dir.path(), &["a.txt", "--base", "a.txt", "--head", "b.txt", "--format", "json"]);
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let out = run(
+        dir.path(),
+        &[
+            "a.txt", "--base", "a.txt", "--head", "b.txt", "--format", "json",
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let v = json(&out);
     assert_eq!(v["files"][0]["status"], "added");
     assert!(v["files"][0]["additions"].as_u64().unwrap() > 0);
@@ -35,7 +47,12 @@ fn diff_deleted() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "line1\n").unwrap();
     std::fs::write(dir.path().join("b.txt"), "").unwrap();
-    let out = run(dir.path(), &["a.txt", "--base", "a.txt", "--head", "b.txt", "--format", "json"]);
+    let out = run(
+        dir.path(),
+        &[
+            "a.txt", "--base", "a.txt", "--head", "b.txt", "--format", "json",
+        ],
+    );
     assert!(out.status.success());
     let v = json(&out);
     assert_eq!(v["files"][0]["status"], "deleted");
@@ -48,7 +65,12 @@ fn diff_modified() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "old\n").unwrap();
     std::fs::write(dir.path().join("b.txt"), "new\n").unwrap();
-    let out = run(dir.path(), &["a.txt", "--base", "a.txt", "--head", "b.txt", "--format", "json"]);
+    let out = run(
+        dir.path(),
+        &[
+            "a.txt", "--base", "a.txt", "--head", "b.txt", "--format", "json",
+        ],
+    );
     assert!(out.status.success());
     let v = json(&out);
     assert_eq!(v["files"][0]["status"], "modified");
@@ -61,7 +83,12 @@ fn diff_identical_is_empty() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "same\n").unwrap();
     std::fs::write(dir.path().join("b.txt"), "same\n").unwrap();
-    let out = run(dir.path(), &["a.txt", "--base", "a.txt", "--head", "b.txt", "--format", "json"]);
+    let out = run(
+        dir.path(),
+        &[
+            "a.txt", "--base", "a.txt", "--head", "b.txt", "--format", "json",
+        ],
+    );
     assert!(out.status.success());
     let v = json(&out);
     assert_eq!(v["patch"], "");
@@ -80,10 +107,14 @@ fn diff_truncated_by_max_bytes() {
         dir.path(),
         &[
             "a.txt",
-            "--base", "a.txt",
-            "--head", "b.txt",
-            "--max-bytes", "100",
-            "--format", "json",
+            "--base",
+            "a.txt",
+            "--head",
+            "b.txt",
+            "--max-bytes",
+            "100",
+            "--format",
+            "json",
         ],
     );
     assert!(out.status.success());

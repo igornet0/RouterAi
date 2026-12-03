@@ -51,7 +51,9 @@ pub struct GitLogReport {
 pub fn git_log(ctx: &ToolContext, options: GitLogOptions) -> Result<GitLogReport, GitError> {
     match super::backend::open_backend(ctx, &options.path, super::backend::Expect::Dir)? {
         super::backend::Backend::Libgit2(repo) => log_libgit2(&repo, &options),
-        super::backend::Backend::Cli { toplevel } => super::cli_backend::log_cli(&toplevel, &options),
+        super::backend::Backend::Cli { toplevel } => {
+            super::cli_backend::log_cli(&toplevel, &options)
+        }
     }
 }
 

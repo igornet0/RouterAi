@@ -8,10 +8,9 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use crate::agent::Agent;
+use crate::ids::ToolId;
 use routerai_errors::{Result, UnifiedError};
 use routerai_plugin::{PluginRegistry, PluginToolContribution};
-use crate::ids::ToolId;
-
 
 pub use routerai_security::{Permission, Permissions};
 
@@ -67,11 +66,7 @@ impl ToolRegistry {
     }
 
     /// Register.
-    pub async fn register(
-        &self,
-        def: ToolDefinition,
-        handler: Arc<dyn ToolHandler>,
-    ) -> Result<()> {
+    pub async fn register(&self, def: ToolDefinition, handler: Arc<dyn ToolHandler>) -> Result<()> {
         let id = def.id.clone();
         self.defs.write().await.insert(id.clone(), def);
         self.handlers.write().await.insert(id, handler);

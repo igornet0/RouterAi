@@ -104,10 +104,7 @@ impl ShellPolicy {
         }
         matches!(
             key,
-            "ROUTERAI_SECRETS_KEY"
-                | "GITHUB_TOKEN"
-                | "OPENAI_API_KEY"
-                | "ANTHROPIC_API_KEY"
+            "ROUTERAI_SECRETS_KEY" | "GITHUB_TOKEN" | "OPENAI_API_KEY" | "ANTHROPIC_API_KEY"
         )
     }
 }

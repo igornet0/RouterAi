@@ -8,7 +8,10 @@ fn bin() -> &'static str {
 
 fn run(dir: &std::path::Path, extra: &[&str]) -> std::process::Output {
     let mut cmd = Command::new(bin());
-    cmd.args(["search", "files"]).args(extra).arg("--workspace").arg(dir);
+    cmd.args(["search", "files"])
+        .args(extra)
+        .arg("--workspace")
+        .arg(dir);
     cmd.output().expect("spawn rtools")
 }
 
@@ -18,7 +21,11 @@ fn by_extension() {
     std::fs::write(dir.path().join("a.rs"), "").unwrap();
     std::fs::write(dir.path().join("b.txt"), "").unwrap();
     let out = run(dir.path(), &["--extension", "rs", "--format", "json"]);
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let paths: Vec<&str> = v["files"]
         .as_array()
@@ -54,10 +61,7 @@ fn by_size_range() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("small.txt"), "a").unwrap();
     std::fs::write(dir.path().join("big.txt"), "a".repeat(100)).unwrap();
-    let out = run(
-        dir.path(),
-        &["--min-size", "10", "--format", "json"],
-    );
+    let out = run(dir.path(), &["--min-size", "10", "--format", "json"]);
     assert!(out.status.success());
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let names: Vec<&str> = v["files"]
@@ -75,10 +79,7 @@ fn max_results_truncates() {
     for i in 0..10 {
         std::fs::write(dir.path().join(format!("f{i}.txt")), "").unwrap();
     }
-    let out = run(
-        dir.path(),
-        &["--max-results", "3", "--format", "json"],
-    );
+    let out = run(dir.path(), &["--max-results", "3", "--format", "json"]);
     assert!(out.status.success());
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["count"], 3);

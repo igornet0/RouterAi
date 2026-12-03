@@ -88,7 +88,11 @@ fn sha1_status_diff_changes_work() {
     assert!(changes.unstaged_patch.contains("+modified"));
 
     let head = repo.head().unwrap().target().unwrap().to_string();
-    assert_eq!(head.len(), 40, "SHA-1 OID must be 40 hex chars, got {head:?}");
+    assert_eq!(
+        head.len(),
+        40,
+        "SHA-1 OID must be 40 hex chars, got {head:?}"
+    );
 }
 
 #[test]
@@ -127,9 +131,7 @@ fn sha256_repo_never_reports_not_a_repository() {
             // The linked libgit2 build supports SHA-256: an empty repo is clean.
             assert!(report.clean, "empty SHA-256 repo must be clean");
         }
-        Err(GitError::UnsupportedObjectFormat {
-            format, detail, ..
-        }) => {
+        Err(GitError::UnsupportedObjectFormat { format, detail, .. }) => {
             assert_eq!(format, "sha256");
             assert!(
                 !detail.is_empty(),

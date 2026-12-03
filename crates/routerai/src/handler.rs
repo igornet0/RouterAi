@@ -8,9 +8,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
 
-use routerai_errors::{Result, UnifiedError};
 use crate::event::Event;
 use crate::ids::{AgentId, HandlerId};
+use routerai_errors::{Result, UnifiedError};
 
 /// When a handler fires.
 #[derive(Debug, Clone, Serialize, Deserialize)]

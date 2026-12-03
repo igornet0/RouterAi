@@ -73,7 +73,11 @@ async fn filesystem_tree_rejects_escape() {
     register_default_tools(&mut reg);
 
     let err = reg
-        .execute("filesystem.tree", serde_json::json!({ "path": "../.." }), &ctx)
+        .execute(
+            "filesystem.tree",
+            serde_json::json!({ "path": "../.." }),
+            &ctx,
+        )
         .await
         .expect_err("must reject");
 

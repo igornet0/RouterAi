@@ -7,8 +7,8 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
-use routerai_errors::Result;
 use crate::event::Event;
+use routerai_errors::Result;
 
 /// Inbound channel that produces platform [`Event`]s (Telegram, webhook, …).
 ///

@@ -114,7 +114,11 @@ fn diff_unstaged_shows_changes() {
     let ctx = ToolContext::new(dir.path()).unwrap();
     let report = git_diff(&ctx, GitDiffOptions::default()).unwrap();
     assert!(report.patch.contains("-line2"), "patch: {:?}", report.patch);
-    assert!(report.patch.contains("+modified"), "patch: {:?}", report.patch);
+    assert!(
+        report.patch.contains("+modified"),
+        "patch: {:?}",
+        report.patch
+    );
     assert_eq!(report.files.len(), 1);
     assert_eq!(report.files[0].path, "a.txt");
     assert_eq!(report.files[0].status, "M");

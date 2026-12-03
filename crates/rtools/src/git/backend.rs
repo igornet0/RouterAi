@@ -76,9 +76,7 @@ pub(crate) fn open_backend(
             let toplevel = match cli_toplevel(&start) {
                 Ok(t) => t,
                 Err(GitError::Cli(msg)) if msg.contains("work tree") => {
-                    return Err(GitError::NotARepository(format!(
-                        "{path}: bare repository"
-                    )));
+                    return Err(GitError::NotARepository(format!("{path}: bare repository")));
                 }
                 Err(e) => {
                     return Err(GitError::UnsupportedObjectFormat {
@@ -102,7 +100,9 @@ fn cli_toplevel(start: &Path) -> Result<PathBuf, GitError> {
     let out = super::cli_backend::run_git(start, &["rev-parse", "--show-toplevel"])?;
     let s = String::from_utf8_lossy(&out).trim().to_string();
     if s.is_empty() {
-        return Err(GitError::Cli("git rev-parse --show-toplevel: empty output".into()));
+        return Err(GitError::Cli(
+            "git rev-parse --show-toplevel: empty output".into(),
+        ));
     }
     std::fs::canonicalize(&s).map_err(GitError::Io)
 }

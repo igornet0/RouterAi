@@ -53,8 +53,7 @@ impl AgentTool for CommandTool {
             .await
             .map_err(|e| ToolError::Execution(format!("exec.command task: {e}")))?
             .map_err(ToolError::from)?;
-        serde_json::to_value(&report)
-            .map_err(|e| ToolError::Execution(format!("serialize: {e}")))
+        serde_json::to_value(&report).map_err(|e| ToolError::Execution(format!("serialize: {e}")))
     }
     fn category(&self) -> ToolCategory {
         ToolCategory::Execution
@@ -123,14 +122,12 @@ impl AgentTool for BuildTool {
         let opts: ExecBuildOptions = serde_json::from_value(input)
             .map_err(|e| ToolError::InvalidArguments(e.to_string()))?;
         let ctx = context.clone();
-        let report = tokio::task::spawn_blocking(move || {
-            exec_build(&ctx, opts, &ShellPolicy::from_env())
-        })
-        .await
-        .map_err(|e| ToolError::Execution(format!("exec.build task: {e}")))?
-        .map_err(ToolError::from)?;
-        serde_json::to_value(&report)
-            .map_err(|e| ToolError::Execution(format!("serialize: {e}")))
+        let report =
+            tokio::task::spawn_blocking(move || exec_build(&ctx, opts, &ShellPolicy::from_env()))
+                .await
+                .map_err(|e| ToolError::Execution(format!("exec.build task: {e}")))?
+                .map_err(ToolError::from)?;
+        serde_json::to_value(&report).map_err(|e| ToolError::Execution(format!("serialize: {e}")))
     }
     fn category(&self) -> ToolCategory {
         ToolCategory::Execution
@@ -169,14 +166,12 @@ impl AgentTool for TestTool {
         let opts: ExecTestOptions = serde_json::from_value(input)
             .map_err(|e| ToolError::InvalidArguments(e.to_string()))?;
         let ctx = context.clone();
-        let report = tokio::task::spawn_blocking(move || {
-            exec_test(&ctx, opts, &ShellPolicy::from_env())
-        })
-        .await
-        .map_err(|e| ToolError::Execution(format!("exec.test task: {e}")))?
-        .map_err(ToolError::from)?;
-        serde_json::to_value(&report)
-            .map_err(|e| ToolError::Execution(format!("serialize: {e}")))
+        let report =
+            tokio::task::spawn_blocking(move || exec_test(&ctx, opts, &ShellPolicy::from_env()))
+                .await
+                .map_err(|e| ToolError::Execution(format!("exec.test task: {e}")))?
+                .map_err(ToolError::from)?;
+        serde_json::to_value(&report).map_err(|e| ToolError::Execution(format!("serialize: {e}")))
     }
     fn category(&self) -> ToolCategory {
         ToolCategory::Execution
@@ -212,14 +207,12 @@ impl AgentTool for CheckTool {
         let opts: ExecCheckOptions = serde_json::from_value(input)
             .map_err(|e| ToolError::InvalidArguments(e.to_string()))?;
         let ctx = context.clone();
-        let report = tokio::task::spawn_blocking(move || {
-            exec_check(&ctx, opts, &ShellPolicy::from_env())
-        })
-        .await
-        .map_err(|e| ToolError::Execution(format!("exec.check task: {e}")))?
-        .map_err(ToolError::from)?;
-        serde_json::to_value(&report)
-            .map_err(|e| ToolError::Execution(format!("serialize: {e}")))
+        let report =
+            tokio::task::spawn_blocking(move || exec_check(&ctx, opts, &ShellPolicy::from_env()))
+                .await
+                .map_err(|e| ToolError::Execution(format!("exec.check task: {e}")))?
+                .map_err(ToolError::from)?;
+        serde_json::to_value(&report).map_err(|e| ToolError::Execution(format!("serialize: {e}")))
     }
     fn category(&self) -> ToolCategory {
         ToolCategory::Execution

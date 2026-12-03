@@ -6,10 +6,10 @@ use serde_json::{json, Value};
 use crate::context::ToolContext;
 use crate::registry::{AgentTool, Permissions, ToolCategory, ToolError, ToolResult};
 
-use super::list::{list_files, FsListOptions};
-use super::read::{read_file, FsReadOptions};
 use super::delete::{delete_path, FsDeleteOptions};
+use super::list::{list_files, FsListOptions};
 use super::patch::{patch_file, FsPatchOptions};
+use super::read::{read_file, FsReadOptions};
 use super::write::{write_file, FsWriteOptions};
 
 pub struct ReadTool;
@@ -66,7 +66,6 @@ impl AgentTool for ReadTool {
     }
 }
 
-
 #[async_trait]
 impl AgentTool for ListTool {
     fn name(&self) -> &'static str {
@@ -112,7 +111,6 @@ impl AgentTool for ListTool {
     }
 }
 
-
 #[async_trait]
 impl AgentTool for WriteTool {
     fn name(&self) -> &'static str {
@@ -157,7 +155,6 @@ impl AgentTool for WriteTool {
         Permissions::write()
     }
 }
-
 
 #[async_trait]
 impl AgentTool for PatchTool {
@@ -212,7 +209,6 @@ impl AgentTool for PatchTool {
         Permissions::write()
     }
 }
-
 
 #[async_trait]
 impl AgentTool for DeleteTool {

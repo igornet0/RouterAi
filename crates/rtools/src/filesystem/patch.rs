@@ -122,20 +122,22 @@ fn patch_replace(
     options: &FsPatchOptions,
     rel: &str,
 ) -> Result<(String, Option<u64>, u64), FsError> {
-    let old = options
-        .old_string
-        .as_deref()
-        .ok_or_else(|| FsError::InvalidArgument("old_string is required for replace mode".into()))?;
-    let new = options
-        .new_string
-        .as_deref()
-        .ok_or_else(|| FsError::InvalidArgument("new_string is required for replace mode".into()))?;
+    let old = options.old_string.as_deref().ok_or_else(|| {
+        FsError::InvalidArgument("old_string is required for replace mode".into())
+    })?;
+    let new = options.new_string.as_deref().ok_or_else(|| {
+        FsError::InvalidArgument("new_string is required for replace mode".into())
+    })?;
     if old.is_empty() {
-        return Err(FsError::InvalidArgument("old_string must be non-empty".into()));
+        return Err(FsError::InvalidArgument(
+            "old_string must be non-empty".into(),
+        ));
     }
     let count = before.matches(old).count() as u64;
     if count == 0 {
-        return Err(FsError::InvalidArgument(format!("old_string not found in {rel}")));
+        return Err(FsError::InvalidArgument(format!(
+            "old_string not found in {rel}"
+        )));
     }
     if count > 1 && !options.replace_all {
         return Err(FsError::InvalidArgument(format!(
@@ -226,7 +228,8 @@ fn patch_insert(
                 found = Some(i);
             }
         }
-        let i = found.ok_or_else(|| FsError::InvalidArgument(format!("anchor not found in {rel}")))?;
+        let i =
+            found.ok_or_else(|| FsError::InvalidArgument(format!("anchor not found in {rel}")))?;
         match options.position {
             InsertPosition::Before => i,
             InsertPosition::After => i + anchor_lines.len(),
@@ -255,12 +258,12 @@ fn patch_delete(
     options: &FsPatchOptions,
     rel: &str,
 ) -> Result<(String, Option<u64>, u64), FsError> {
-    let start = options.start_line.ok_or_else(|| {
-        FsError::InvalidArgument("start_line is required for delete mode".into())
-    })?;
-    let end = options.end_line.ok_or_else(|| {
-        FsError::InvalidArgument("end_line is required for delete mode".into())
-    })?;
+    let start = options
+        .start_line
+        .ok_or_else(|| FsError::InvalidArgument("start_line is required for delete mode".into()))?;
+    let end = options
+        .end_line
+        .ok_or_else(|| FsError::InvalidArgument("end_line is required for delete mode".into()))?;
     if start == 0 || end < start {
         return Err(FsError::InvalidArgument("invalid line range".into()));
     }

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::context::ToolContext;
 use crate::security::WorkspaceSecurity;
 
-use super::command::{resolve_cwd, run_command, STDOUT_CAP, STDERR_CAP};
+use super::command::{resolve_cwd, run_command, STDERR_CAP, STDOUT_CAP};
 use super::error::ExecError;
 use super::policy::ShellPolicy;
 

@@ -130,7 +130,10 @@ fn rust_patterns() -> Result<Vec<(Regex, &'static str)>, SearchError> {
 fn python_patterns() -> Result<Vec<(Regex, &'static str)>, SearchError> {
     Ok(vec![
         (Regex::new(r"^\s*def\s+([A-Za-z_][A-Za-z0-9_]*)")?, "def"),
-        (Regex::new(r"^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)")?, "class"),
+        (
+            Regex::new(r"^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)")?,
+            "class",
+        ),
     ])
 }
 
@@ -198,10 +201,9 @@ fn compile_includes(patterns: &[String]) -> Result<Option<GlobSet>, SearchError>
     for p in patterns {
         b.add(Glob::new(p).map_err(|e| SearchError::InvalidArgument(format!("glob: {e}")))?);
     }
-    Ok(Some(
-        b.build()
-            .map_err(|e| SearchError::InvalidArgument(format!("glob: {e}")))?,
-    ))
+    Ok(Some(b.build().map_err(|e| {
+        SearchError::InvalidArgument(format!("glob: {e}"))
+    })?))
 }
 
 fn path_included(gs: &Option<GlobSet>, rel: &str, name: &str) -> bool {

@@ -49,9 +49,7 @@ pub fn map_io_error<T>(result: io::Result<T>) -> Result<T> {
     result.map_err(IntoUnifiedError::into_unified_error)
 }
 
-pub fn map_json_error<T>(
-    result: serde_json::Result<T>,
-) -> Result<T> {
+pub fn map_json_error<T>(result: serde_json::Result<T>) -> Result<T> {
     result.map_err(IntoUnifiedError::into_unified_error)
 }
 

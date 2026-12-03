@@ -47,8 +47,7 @@ impl AgentTool for TextTool {
             .await
             .map_err(|e| ToolError::Execution(format!("search.text task: {e}")))?
             .map_err(ToolError::from)?;
-        serde_json::to_value(&report)
-            .map_err(|e| ToolError::Execution(format!("serialize: {e}")))
+        serde_json::to_value(&report).map_err(|e| ToolError::Execution(format!("serialize: {e}")))
     }
     fn category(&self) -> ToolCategory {
         ToolCategory::Search
@@ -97,8 +96,7 @@ impl AgentTool for FilesTool {
             .await
             .map_err(|e| ToolError::Execution(format!("search.files task: {e}")))?
             .map_err(ToolError::from)?;
-        serde_json::to_value(&report)
-            .map_err(|e| ToolError::Execution(format!("serialize: {e}")))
+        serde_json::to_value(&report).map_err(|e| ToolError::Execution(format!("serialize: {e}")))
     }
     fn category(&self) -> ToolCategory {
         ToolCategory::Search
@@ -140,8 +138,7 @@ impl AgentTool for SymbolsTool {
             .await
             .map_err(|e| ToolError::Execution(format!("search.symbols task: {e}")))?
             .map_err(ToolError::from)?;
-        serde_json::to_value(&report)
-            .map_err(|e| ToolError::Execution(format!("serialize: {e}")))
+        serde_json::to_value(&report).map_err(|e| ToolError::Execution(format!("serialize: {e}")))
     }
     fn category(&self) -> ToolCategory {
         ToolCategory::Search
@@ -182,8 +179,7 @@ impl AgentTool for ReferencesTool {
             .await
             .map_err(|e| ToolError::Execution(format!("search.references task: {e}")))?
             .map_err(ToolError::from)?;
-        serde_json::to_value(&report)
-            .map_err(|e| ToolError::Execution(format!("serialize: {e}")))
+        serde_json::to_value(&report).map_err(|e| ToolError::Execution(format!("serialize: {e}")))
     }
     fn category(&self) -> ToolCategory {
         ToolCategory::Search

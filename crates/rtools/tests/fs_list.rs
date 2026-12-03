@@ -8,7 +8,10 @@ fn bin() -> &'static str {
 
 fn run(dir: &std::path::Path, extra: &[&str]) -> std::process::Output {
     let mut cmd = Command::new(bin());
-    cmd.args(["fs", "list"]).args(extra).arg("--workspace").arg(dir);
+    cmd.args(["fs", "list"])
+        .args(extra)
+        .arg("--workspace")
+        .arg(dir);
     cmd.output().expect("spawn rtools")
 }
 
@@ -19,7 +22,11 @@ fn list_flat() {
     std::fs::write(dir.path().join("b.py"), "").unwrap();
     std::fs::create_dir(dir.path().join("sub")).unwrap();
     let out = run(dir.path(), &["."]);
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let s = String::from_utf8_lossy(&out.stdout);
     assert!(s.contains("a.rs"));
     assert!(s.contains("b.py"));
@@ -67,7 +74,10 @@ fn list_exclude_filters() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.rs"), "").unwrap();
     std::fs::write(dir.path().join("skipme.rs"), "").unwrap();
-    let out = run(dir.path(), &[".", "-I", "^skipme\\.rs$", "--format", "json"]);
+    let out = run(
+        dir.path(),
+        &[".", "-I", "^skipme\\.rs$", "--format", "json"],
+    );
     assert!(out.status.success());
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let names: Vec<&str> = v["entries"]

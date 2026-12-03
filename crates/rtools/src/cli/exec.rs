@@ -131,12 +131,7 @@ fn command_cmd(args: ExecCommandArgs) -> ExitCode {
     print_command(&result, fmt, args.common.pretty, args.common.quiet)
 }
 
-fn print_command(
-    result: &CommandResult,
-    fmt: ReportFormat,
-    pretty: bool,
-    quiet: bool,
-) -> ExitCode {
+fn print_command(result: &CommandResult, fmt: ReportFormat, pretty: bool, quiet: bool) -> ExitCode {
     match fmt {
         ReportFormat::Text => {
             print!("{}", format_command_text(result));
@@ -242,18 +237,20 @@ fn build_cmd(args: ExecBuildArgs) -> ExitCode {
             print!("{}", crate::execution::build::format_text(&report));
             ExitCode::SUCCESS
         }
-        ReportFormat::Json => match crate::execution::build::format_json(&report, args.common.pretty) {
-            Ok(s) => {
-                println!("{s}");
-                ExitCode::SUCCESS
-            }
-            Err(e) => {
-                if !args.common.quiet {
-                    eprintln!("error: {e}");
+        ReportFormat::Json => {
+            match crate::execution::build::format_json(&report, args.common.pretty) {
+                Ok(s) => {
+                    println!("{s}");
+                    ExitCode::SUCCESS
                 }
-                ExitCode::from(1)
+                Err(e) => {
+                    if !args.common.quiet {
+                        eprintln!("error: {e}");
+                    }
+                    ExitCode::from(1)
+                }
             }
-        },
+        }
         _ => {
             if !args.common.quiet {
                 eprintln!("error: --format not supported for `exec build`");
@@ -336,18 +333,20 @@ fn test_cmd(args: ExecTestArgs) -> ExitCode {
             print!("{}", crate::execution::test::format_text(&report));
             ExitCode::SUCCESS
         }
-        ReportFormat::Json => match crate::execution::test::format_json(&report, args.common.pretty) {
-            Ok(s) => {
-                println!("{s}");
-                ExitCode::SUCCESS
-            }
-            Err(e) => {
-                if !args.common.quiet {
-                    eprintln!("error: {e}");
+        ReportFormat::Json => {
+            match crate::execution::test::format_json(&report, args.common.pretty) {
+                Ok(s) => {
+                    println!("{s}");
+                    ExitCode::SUCCESS
                 }
-                ExitCode::from(1)
+                Err(e) => {
+                    if !args.common.quiet {
+                        eprintln!("error: {e}");
+                    }
+                    ExitCode::from(1)
+                }
             }
-        },
+        }
         _ => {
             if !args.common.quiet {
                 eprintln!("error: --format not supported for `exec test`");
@@ -413,20 +412,30 @@ fn check_cmd(args: ExecCheckArgs) -> ExitCode {
     let code = match fmt {
         ReportFormat::Text => {
             print!("{}", crate::execution::check::format_text(&report));
-            if ok { ExitCode::SUCCESS } else { ExitCode::from(1) }
-        }
-        ReportFormat::Json => match crate::execution::check::format_json(&report, args.common.pretty) {
-            Ok(s) => {
-                println!("{s}");
-                if ok { ExitCode::SUCCESS } else { ExitCode::from(1) }
-            }
-            Err(e) => {
-                if !args.common.quiet {
-                    eprintln!("error: {e}");
-                }
+            if ok {
+                ExitCode::SUCCESS
+            } else {
                 ExitCode::from(1)
             }
-        },
+        }
+        ReportFormat::Json => {
+            match crate::execution::check::format_json(&report, args.common.pretty) {
+                Ok(s) => {
+                    println!("{s}");
+                    if ok {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::from(1)
+                    }
+                }
+                Err(e) => {
+                    if !args.common.quiet {
+                        eprintln!("error: {e}");
+                    }
+                    ExitCode::from(1)
+                }
+            }
+        }
         _ => {
             if !args.common.quiet {
                 eprintln!("error: --format not supported for `exec check`");

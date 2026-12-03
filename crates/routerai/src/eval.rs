@@ -9,9 +9,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
 
-use routerai_errors::{Result, UnifiedError};
 use crate::ids::{AgentId, RunId};
 use crate::run::{AgentRun, RunStatus};
+use routerai_errors::{Result, UnifiedError};
 
 /// Assertion against a completed run.
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -72,9 +72,9 @@ fn diff_libgit2(repo: &Repository, options: &GitDiffOptions) -> Result<GitDiffRe
             let head_obj = repo
                 .revparse_single(head_ref)
                 .map_err(|_| GitError::InvalidArgument(format!("bad head ref: {head_ref}")))?;
-            let head_tree = head_obj
-                .peel_to_tree()
-                .map_err(|_| GitError::InvalidArgument(format!("head is not a tree: {head_ref}")))?;
+            let head_tree = head_obj.peel_to_tree().map_err(|_| {
+                GitError::InvalidArgument(format!("head is not a tree: {head_ref}"))
+            })?;
             repo.diff_tree_to_tree(Some(&base_tree), Some(&head_tree), Some(&mut diff_opts))?
         } else {
             repo.diff_tree_to_workdir_with_index(Some(&base_tree), Some(&mut diff_opts))?
@@ -114,7 +114,11 @@ fn finalize(diff: &git2::Diff<'_>, max_bytes: u64) -> Result<GitDiffReport, GitE
         let (additions, deletions) = Patch::from_diff(diff, i)
             .ok()
             .flatten()
-            .and_then(|p| p.line_stats().ok().map(|(_ctx, add, del)| (add as u32, del as u32)))
+            .and_then(|p| {
+                p.line_stats()
+                    .ok()
+                    .map(|(_ctx, add, del)| (add as u32, del as u32))
+            })
             .unwrap_or((0, 0));
         files.push(GitDiffFile {
             path,

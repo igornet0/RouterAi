@@ -8,7 +8,10 @@ fn bin() -> &'static str {
 
 fn run(dir: &std::path::Path, extra: &[&str]) -> std::process::Output {
     let mut cmd = Command::new(bin());
-    cmd.args(["fs", "read"]).args(extra).arg("--workspace").arg(dir);
+    cmd.args(["fs", "read"])
+        .args(extra)
+        .arg("--workspace")
+        .arg(dir);
     cmd.output().expect("spawn rtools")
 }
 
@@ -17,7 +20,11 @@ fn reads_full_file() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "line1\nline2\nline3\n").unwrap();
     let out = run(dir.path(), &["a.txt"]);
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let s = String::from_utf8_lossy(&out.stdout);
     assert!(s.contains("line1") && s.contains("line3"));
 }
@@ -28,9 +35,21 @@ fn reads_line_range() {
     std::fs::write(dir.path().join("a.txt"), "L1\nL2\nL3\nL4\nL5\n").unwrap();
     let out = run(
         dir.path(),
-        &["a.txt", "--start-line", "2", "--end-line", "4", "--format", "json"],
+        &[
+            "a.txt",
+            "--start-line",
+            "2",
+            "--end-line",
+            "4",
+            "--format",
+            "json",
+        ],
     );
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["start_line"], 2);
     assert_eq!(v["end_line"], 4);
@@ -69,7 +88,12 @@ fn outside_workspace_is_error() {
     let dir = tempfile::tempdir().unwrap();
     let out = run(dir.path(), &["../etc/passwd"]);
     // Outside-workspace or unresolvable path: both are fatal runtime errors.
-    assert_eq!(out.status.code(), Some(1), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[test]

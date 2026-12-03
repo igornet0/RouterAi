@@ -28,6 +28,7 @@ fn registry_contains_p0_to_p8_tools() {
             "fs.write".to_string(),
             "git.blame".to_string(),
             "git.branch".to_string(),
+            "git.changes".to_string(),
             "git.commit".to_string(),
             "git.diff".to_string(),
             "git.log".to_string(),
