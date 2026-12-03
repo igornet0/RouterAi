@@ -7,7 +7,6 @@ use crate::context::ToolContext;
 use crate::security::WorkspaceSecurity;
 
 use super::error::GitError;
-use super::status::ensure_repo_in_workspace;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -36,14 +35,20 @@ pub fn git_blame(ctx: &ToolContext, options: GitBlameOptions) -> Result<GitBlame
     if options.path.is_empty() {
         return Err(GitError::InvalidArgument("path is required".into()));
     }
-    let root = WorkspaceSecurity::resolve_existing(ctx, &options.path)?;
-    if !root.is_file() {
-        return Err(GitError::NotAFile(options.path.clone()));
+    match super::backend::open_backend(ctx, &options.path, super::backend::Expect::File)? {
+        super::backend::Backend::Libgit2(repo) => blame_libgit2(ctx, &repo, &options),
+        super::backend::Backend::Cli { toplevel } => {
+            super::cli_backend::blame_cli(ctx, &toplevel, &options)
+        }
     }
-    let repo =
-        Repository::discover(&root).map_err(|_| GitError::NotARepository(options.path.clone()))?;
-    ensure_repo_in_workspace(ctx, &repo)?;
+}
 
+fn blame_libgit2(
+    ctx: &ToolContext,
+    repo: &Repository,
+    options: &GitBlameOptions,
+) -> Result<GitBlameReport, GitError> {
+    let root = WorkspaceSecurity::resolve_existing(ctx, &options.path)?;
     let workdir = repo
         .workdir()
         .ok_or_else(|| GitError::NotARepository("bare repository".into()))?;

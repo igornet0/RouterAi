@@ -5,10 +5,8 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::context::ToolContext;
-use crate::security::WorkspaceSecurity;
 
 use super::error::GitError;
-use super::status::ensure_repo_in_workspace;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -51,14 +49,13 @@ pub struct GitLogReport {
 }
 
 pub fn git_log(ctx: &ToolContext, options: GitLogOptions) -> Result<GitLogReport, GitError> {
-    let root = WorkspaceSecurity::resolve_existing(ctx, &options.path)?;
-    if !root.is_dir() {
-        return Err(GitError::NotADirectory(options.path.clone()));
+    match super::backend::open_backend(ctx, &options.path, super::backend::Expect::Dir)? {
+        super::backend::Backend::Libgit2(repo) => log_libgit2(&repo, &options),
+        super::backend::Backend::Cli { toplevel } => super::cli_backend::log_cli(&toplevel, &options),
     }
-    let repo = Repository::discover(&root)
-        .map_err(|_| GitError::NotARepository(options.path.clone()))?;
-    ensure_repo_in_workspace(ctx, &repo)?;
+}
 
+fn log_libgit2(repo: &Repository, options: &GitLogOptions) -> Result<GitLogReport, GitError> {
     let pattern: Option<Regex> = match options.message_pattern.as_deref() {
         Some(p) if !p.is_empty() => Some(Regex::new(p)?),
         _ => None,

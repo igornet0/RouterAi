@@ -1,8 +1,12 @@
 pub mod agent;
 pub mod blame;
 pub mod branch;
+pub mod changes;
 pub mod commit;
 pub mod diff;
 pub mod error;
 pub mod log;
 pub mod status;
+
+pub(crate) mod backend;
+pub(crate) mod cli_backend;

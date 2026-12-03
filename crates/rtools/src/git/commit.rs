@@ -7,7 +7,6 @@ use crate::context::ToolContext;
 use crate::security::WorkspaceSecurity;
 
 use super::error::GitError;
-use super::status::ensure_repo_in_workspace;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -40,13 +39,20 @@ pub fn git_commit(
     } else {
         options.path.clone()
     };
-    let root = WorkspaceSecurity::resolve_existing(ctx, &path)?;
-    if !root.is_dir() {
-        return Err(GitError::NotADirectory(path));
+    match super::backend::open_backend(ctx, &path, super::backend::Expect::Dir)? {
+        super::backend::Backend::Libgit2(repo) => commit_libgit2(ctx, &repo, &options),
+        super::backend::Backend::Cli { toplevel } => {
+            super::cli_backend::commit_cli(ctx, &toplevel, &options)
+        }
     }
-    let repo = Repository::discover(&root).map_err(|_| GitError::NotARepository(path.clone()))?;
-    ensure_repo_in_workspace(ctx, &repo)?;
+}
 
+fn commit_libgit2(
+    ctx: &ToolContext,
+    repo: &Repository,
+    options: &GitCommitOptions,
+) -> Result<GitCommitReport, GitError> {
+    let trimmed = options.message.trim();
     let sig = repo.signature().map_err(|e| {
         GitError::InvalidArgument(format!("git user.name/user.email not configured: {e}"))
     })?;

@@ -13,6 +13,9 @@ use crate::git::blame::{
 use crate::git::branch::{
     format_json as branch_json, format_text as branch_text, git_branch, GitBranchOptions,
 };
+use crate::git::changes::{
+    format_json as changes_json, format_text as changes_text, git_changes, GitChangesOptions,
+};
 use crate::git::commit::{
     format_json as commit_json, format_text as commit_text, git_commit, GitCommitOptions,
 };
@@ -36,6 +39,8 @@ pub enum GitCmd {
     Blame(GitBlameArgs),
     /// List branches.
     Branch(GitBranchArgs),
+    /// Aggregated change report for commit-message generation.
+    Changes(GitChangesArgs),
     /// Create a commit (requires GitWrite).
     Commit(GitCommitArgs),
 }
@@ -47,6 +52,7 @@ pub fn run(cmd: GitCmd) -> ExitCode {
         GitCmd::Log(a) => log_cmd(a),
         GitCmd::Blame(a) => blame_cmd(a),
         GitCmd::Branch(a) => branch_cmd(a),
+        GitCmd::Changes(a) => changes_cmd(a),
         GitCmd::Commit(a) => commit_cmd(a),
     }
 }
@@ -406,6 +412,79 @@ fn branch_cmd(args: GitBranchArgs) -> ExitCode {
         _ => {
             if !args.common.quiet {
                 eprintln!("error: --format not supported for `git branch`");
+            }
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct GitChangesArgs {
+    #[arg(default_value = ".")]
+    pub path: String,
+    /// Byte budget per patch (staged and unstaged independently).
+    #[arg(long, default_value_t = 2 * 1024 * 1024)]
+    pub max_bytes: u64,
+    /// Skip patch bodies and emit only the file list.
+    #[arg(long)]
+    pub summary_only: bool,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+fn changes_cmd(args: GitChangesArgs) -> ExitCode {
+    let fmt = match validate_format(&args.common.format, args.common.pretty) {
+        Ok(f) => f,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(2);
+        }
+    };
+    let ctx = match ToolContext::new(&args.common.workspace) {
+        Ok(c) => c,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    let opts = GitChangesOptions {
+        path: args.path,
+        max_bytes: args.max_bytes,
+        summary_only: args.summary_only,
+    };
+    let report = match git_changes(&ctx, opts) {
+        Ok(r) => r,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    match fmt {
+        ReportFormat::Text => {
+            print!("{}", changes_text(&report));
+            ExitCode::SUCCESS
+        }
+        ReportFormat::Json => match changes_json(&report, args.common.pretty) {
+            Ok(s) => {
+                println!("{s}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                if !args.common.quiet {
+                    eprintln!("error: {e}");
+                }
+                ExitCode::from(1)
+            }
+        },
+        _ => {
+            if !args.common.quiet {
+                eprintln!("error: --format not supported for `git changes`");
             }
             ExitCode::from(2)
         }

@@ -8,6 +8,7 @@ use crate::registry::{AgentTool, Permissions, ToolCategory, ToolError, ToolResul
 
 use super::blame::{git_blame, GitBlameOptions};
 use super::branch::{git_branch, GitBranchOptions};
+use super::changes::{git_changes, GitChangesOptions};
 use super::commit::{git_commit, GitCommitOptions};
 use super::diff::{git_diff, GitDiffOptions};
 use super::log::{git_log, GitLogOptions};
@@ -201,6 +202,48 @@ impl AgentTool for BranchTool {
         let report = tokio::task::spawn_blocking(move || git_branch(&ctx, opts))
             .await
             .map_err(|e| ToolError::Execution(format!("git.branch task: {e}")))?
+            .map_err(ToolError::from)?;
+        serde_json::to_value(&report).map_err(|e| ToolError::Execution(format!("serialize: {e}")))
+    }
+    fn category(&self) -> ToolCategory {
+        ToolCategory::Git
+    }
+    fn required_permissions(&self) -> Permissions {
+        Permissions::read()
+    }
+}
+
+pub struct ChangesTool;
+
+#[async_trait]
+impl AgentTool for ChangesTool {
+    fn name(&self) -> &'static str {
+        "git.changes"
+    }
+    fn description(&self) -> &'static str {
+        "Aggregated working-tree change report for commit-message generation: branch, \
+         staged/unstaged/untracked paths, per-file additions & deletions, and unified \
+         patches (index vs HEAD and workdir vs index) with byte-budget truncation. \
+         `summary_only=true` skips patch bodies."
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "path": { "type": "string", "default": "." },
+                "max_bytes": { "type": "integer", "minimum": 0 },
+                "summary_only": { "type": "boolean" }
+            }
+        })
+    }
+    async fn execute(&self, input: Value, context: &ToolContext) -> ToolResult<Value> {
+        let opts: GitChangesOptions = serde_json::from_value(input)
+            .map_err(|e| ToolError::InvalidArguments(e.to_string()))?;
+        let ctx = context.clone();
+        let report = tokio::task::spawn_blocking(move || git_changes(&ctx, opts))
+            .await
+            .map_err(|e| ToolError::Execution(format!("git.changes task: {e}")))?
             .map_err(ToolError::from)?;
         serde_json::to_value(&report).map_err(|e| ToolError::Execution(format!("serialize: {e}")))
     }

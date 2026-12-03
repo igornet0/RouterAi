@@ -26,7 +26,8 @@ pub use registry::{
 /// P3: `project.scan`, `project.stats`, `project.anomalies`, `project.detect`,
 ///     `project.structure`, `project.dependencies`.
 /// P4: `search.symbols`, `search.references` (regex MVP).
-/// P5: `git.status`, `git.diff`, `git.log`, `git.blame`, `git.branch` (read-only).
+/// P5: `git.status`, `git.diff`, `git.log`, `git.blame`, `git.branch` (read-only),
+///     `git.changes` (read-only aggregated change report for commit-message generation).
 /// P6: `git.commit` (mutating, GitWrite).
 /// P7: `exec.command`, `exec.build`, `exec.test`, `exec.check`.
 /// P8: `code.analyze`, `code.lint`, `code.format`, `diagnostics.errors`,
@@ -65,6 +66,8 @@ pub fn register_default_tools(registry: &mut ToolRegistry) {
     registry.register(crate::git::agent::LogTool);
     registry.register(crate::git::agent::BlameTool);
     registry.register(crate::git::agent::BranchTool);
+
+    registry.register(crate::git::agent::ChangesTool);
 
     // P6
     registry.register(crate::git::agent::CommitTool);

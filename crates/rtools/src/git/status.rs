@@ -4,7 +4,6 @@ use git2::Repository;
 use serde::{Deserialize, Serialize};
 
 use crate::context::ToolContext;
-use crate::security::WorkspaceSecurity;
 
 use super::error::GitError;
 
@@ -59,14 +58,13 @@ pub fn git_status(
     ctx: &ToolContext,
     options: GitStatusOptions,
 ) -> Result<GitStatusReport, GitError> {
-    let root = WorkspaceSecurity::resolve_existing(ctx, &options.path)?;
-    if !root.is_dir() {
-        return Err(GitError::NotADirectory(options.path.clone()));
+    match super::backend::open_backend(ctx, &options.path, super::backend::Expect::Dir)? {
+        super::backend::Backend::Libgit2(repo) => status_libgit2(&repo),
+        super::backend::Backend::Cli { toplevel } => super::cli_backend::status_cli(&toplevel),
     }
-    let repo = Repository::discover(&root)
-        .map_err(|_| GitError::NotARepository(options.path.clone()))?;
-    ensure_repo_in_workspace(ctx, &repo)?;
+}
 
+fn status_libgit2(repo: &Repository) -> Result<GitStatusReport, GitError> {
     let mut opts = git2::StatusOptions::new();
     opts.include_untracked(true)
         .include_ignored(false)
