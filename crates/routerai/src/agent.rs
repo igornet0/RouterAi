@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
-use crate::error::{RouterError, RouterResult};
+use routerai_errors::{Result, UnifiedError};
 use crate::ids::AgentId;
 use crate::tool::Permissions;
 
@@ -118,6 +118,14 @@ pub struct Agent {
     /// Tool / capability permissions.
     #[serde(default)]
     pub permissions: Permissions,
+    /// Skill ids this agent may use (empty = no skills).
+    #[serde(default)]
+    pub skills: Vec<String>,
+    /// Select the best matching skill from `skills` (or all registered skills
+    /// when `skills` is empty) for every run. When false, the first declared
+    /// skill is used if any.
+    #[serde(default)]
+    pub auto_select_skill: bool,
     /// Limits.
     #[serde(default)]
     pub limits: AgentLimits,
@@ -156,6 +164,8 @@ impl Agent {
             model: AgentModelPolicy::default(),
             tools: Vec::new(),
             permissions: Permissions::ai_safe(),
+            skills: Vec::new(),
+            auto_select_skill: false,
             limits: AgentLimits::default(),
             budget: AgentBudget::default(),
             status: AgentStatus::Draft,
@@ -184,6 +194,8 @@ impl Agent {
             model: self.model.clone(),
             tools: self.tools.clone(),
             permissions: self.permissions.clone(),
+            skills: self.skills.clone(),
+            auto_select_skill: self.auto_select_skill,
             limits: self.limits.clone(),
             budget: self.budget.clone(),
             status: AgentStatus::Draft,
@@ -195,23 +207,23 @@ impl Agent {
     }
 
     /// Automated handler runs — Published only.
-    pub fn ensure_runnable(&self) -> RouterResult<()> {
+    pub fn ensure_runnable(&self) -> Result<()> {
         self.ensure_runnable_mode(RunMode::Automated)
     }
 
     /// Gate by run mode.
-    pub fn ensure_runnable_mode(&self, mode: RunMode) -> RouterResult<()> {
+    pub fn ensure_runnable_mode(&self, mode: RunMode) -> Result<()> {
         match mode {
             RunMode::Automated => match self.status {
                 AgentStatus::Published => Ok(()),
-                AgentStatus::Paused => Err(RouterError::Forbidden("agent is paused".into())),
-                AgentStatus::Archived => Err(RouterError::Forbidden("agent is archived".into())),
-                AgentStatus::Disabled => Err(RouterError::Forbidden("agent disabled".into())),
-                AgentStatus::Draft => Err(RouterError::Forbidden(
-                    "agent is draft — publish first".into(),
+                AgentStatus::Paused => Err(UnifiedError::forbidden("agent is paused")),
+                AgentStatus::Archived => Err(UnifiedError::forbidden("agent is archived")),
+                AgentStatus::Disabled => Err(UnifiedError::forbidden("agent disabled")),
+                AgentStatus::Draft => Err(UnifiedError::forbidden(
+                    "agent is draft — publish first",
                 )),
-                AgentStatus::Testing | AgentStatus::Ready => Err(RouterError::Forbidden(
-                    "agent not published — automated runs require Published".into(),
+                AgentStatus::Testing | AgentStatus::Ready => Err(UnifiedError::forbidden(
+                    "agent not published — automated runs require Published",
                 )),
             },
             RunMode::Interactive => match self.status {
@@ -219,9 +231,9 @@ impl Agent {
                 | AgentStatus::Testing
                 | AgentStatus::Ready
                 | AgentStatus::Published => Ok(()),
-                AgentStatus::Paused => Err(RouterError::Forbidden("agent is paused".into())),
-                AgentStatus::Archived => Err(RouterError::Forbidden("agent is archived".into())),
-                AgentStatus::Disabled => Err(RouterError::Forbidden("agent disabled".into())),
+                AgentStatus::Paused => Err(UnifiedError::forbidden("agent is paused")),
+                AgentStatus::Archived => Err(UnifiedError::forbidden("agent is archived")),
+                AgentStatus::Disabled => Err(UnifiedError::forbidden("agent disabled")),
             },
         }
     }
@@ -240,7 +252,7 @@ impl AgentStore {
     }
 
     /// Upsert a version record.
-    pub async fn upsert(&self, mut agent: Agent) -> RouterResult<Agent> {
+    pub async fn upsert(&self, mut agent: Agent) -> Result<Agent> {
         if agent.lineage_id.as_str().is_empty() {
             agent.lineage_id = agent.id.clone();
         }
@@ -289,9 +301,9 @@ impl AgentStore {
     }
 
     /// Delete one version.
-    pub async fn remove(&self, id: &AgentId) -> RouterResult<()> {
+    pub async fn remove(&self, id: &AgentId) -> Result<()> {
         if self.agents.write().await.remove(id.as_str()).is_none() {
-            return Err(RouterError::NotFound(format!("agent {id}")));
+            return Err(UnifiedError::not_found(format!("agent {id}")));
         }
         Ok(())
     }

@@ -1,0 +1,19 @@
+[package]
+name = "routerai-security"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Shared permissions, security policy and execution sandbox for RouterAI extensions"
+
+[dependencies]
+routerai-errors = { path = "../routerai-errors" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+url = "2"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

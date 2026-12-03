@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
 
-use crate::error::{RouterError, RouterResult};
+use routerai_errors::{Result, UnifiedError};
 use crate::event::Event;
 use crate::ids::{AgentId, HandlerId};
 
@@ -231,10 +231,10 @@ impl HandlerEngine {
     }
 
     /// Upsert handler.
-    pub async fn upsert(&self, handler: Handler) -> RouterResult<()> {
+    pub async fn upsert(&self, handler: Handler) -> Result<()> {
         if handler.actions.is_empty() {
-            return Err(RouterError::Invalid(
-                "handler must have at least one action".into(),
+            return Err(UnifiedError::invalid(
+                "handler must have at least one action",
             ));
         }
         self.handlers
@@ -245,9 +245,9 @@ impl HandlerEngine {
     }
 
     /// Remove.
-    pub async fn remove(&self, id: &HandlerId) -> RouterResult<()> {
+    pub async fn remove(&self, id: &HandlerId) -> Result<()> {
         if self.handlers.write().await.remove(id.as_str()).is_none() {
-            return Err(RouterError::NotFound(format!("handler {id}")));
+            return Err(UnifiedError::not_found(format!("handler {id}")));
         }
         Ok(())
     }

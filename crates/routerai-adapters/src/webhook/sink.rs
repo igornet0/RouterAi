@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use reqwest::Client;
-use routerai::{Event, EventSink, RouterError, RouterResult, SinkRegistry, SinkTarget};
+use routerai::{Event, EventSink, SinkRegistry, SinkTarget};
+use routerai_errors::{Result, UnifiedError};
 use serde::{Deserialize, Serialize};
 
 use crate::http::outbound_envelope;
@@ -39,12 +40,12 @@ pub struct HttpWebhookSink {
 
 impl HttpWebhookSink {
     /// Create bound to a sink registry.
-    pub fn new(registry: SinkRegistry, config: WebhookSinkConfig) -> RouterResult<Self> {
+    pub fn new(registry: SinkRegistry, config: WebhookSinkConfig) -> Result<Self> {
         let client = Client::builder()
             .timeout(config.timeout)
             .user_agent(config.user_agent)
             .build()
-            .map_err(|e| RouterError::Internal(e.to_string()))?;
+            .map_err(|e| UnifiedError::internal(e.to_string()))?;
         Ok(Self {
             client,
             registry,
@@ -85,7 +86,7 @@ impl HttpWebhookSink {
         url: &str,
         secret: Option<&str>,
         body: &serde_json::Value,
-    ) -> RouterResult<()> {
+    ) -> Result<()> {
         let mut req = self.client.post(url).json(body);
         if let Some(secret) = secret {
             req = req.header("X-RouterAi-Sink-Secret", secret);
@@ -93,11 +94,11 @@ impl HttpWebhookSink {
         let res = req
             .send()
             .await
-            .map_err(|e| RouterError::Internal(format!("webhook sink: {e}")))?;
+            .map_err(|e| UnifiedError::internal(format!("webhook sink: {e}")))?;
         let status = res.status();
         if !status.is_success() {
             let text = res.text().await.unwrap_or_default();
-            return Err(RouterError::Internal(format!(
+            return Err(UnifiedError::internal(format!(
                 "webhook sink HTTP {status}: {}",
                 text.chars().take(200).collect::<String>()
             )));
@@ -112,14 +113,14 @@ impl EventSink for HttpWebhookSink {
         "webhook.http"
     }
 
-    async fn deliver(&self, event: &Event) -> RouterResult<()> {
+    async fn deliver(&self, event: &Event) -> Result<()> {
         // Capture reply routes from ingress events.
         if event.source == "webhook" || event.metadata.extra.contains_key("reply_to") {
             self.remember_reply_to(event).await;
         }
 
         let body = outbound_envelope(event);
-        let mut last_err: Option<RouterError> = None;
+        let mut last_err: Option<UnifiedError> = None;
         let mut delivered = false;
 
         for target in self.registry.matching_targets(&event.event_type).await {

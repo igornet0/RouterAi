@@ -11,6 +11,7 @@ name = "routerai-server"
 path = "src/main.rs"
 
 [dependencies]
+routerai-errors = { path = "../routerai-errors" }
 axum = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true }

@@ -6,12 +6,30 @@
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
+/// Unified error taxonomy shared across RouterAi crates.
+pub use routerai_errors::{ErrorCategory, ErrorCode, ErrorContext, ErrorId, ErrorSeverity, Result};
+pub use routerai_errors::{RetryPolicy, UnifiedError};
+
+/// Shared permission vocabulary, operator policy and execution sandbox.
+pub use routerai_security::{Permission as SecurityPermission, SecurityPolicy};
+
+/// Plugin extension contracts and lifecycle registry.
+pub use routerai_plugin::{
+    Plugin, PluginCallContext, PluginContext, PluginFactory, PluginManifest, PluginRegistry,
+    PluginState, PluginToolContribution, PluginToolHandler,
+};
+
+/// Skill discovery, selection and activation contracts.
+pub use routerai_skill::{
+    SkillActivation, SkillEntry, SkillLoadLimits, SkillManifest, SkillQuery, SkillRegistry,
+    SkillSelection,
+};
+
 pub mod adapter;
 pub mod agent;
 pub mod audit;
 pub mod config;
 pub mod control;
-pub mod error;
 pub mod eval;
 pub mod event;
 pub mod handler;
@@ -24,6 +42,8 @@ pub mod state;
 pub mod store;
 pub mod tool;
 
+mod plugin_host;
+
 pub use adapter::{EventSink, EventSource, SinkRegistry, SinkTarget};
 pub use agent::{
     Agent, AgentBudget, AgentLimits, AgentModelPolicy, AgentStatus, AgentStore, RunMode,
@@ -31,7 +51,7 @@ pub use agent::{
 pub use audit::{AuditEntry, AuditLog};
 pub use config::RuntimeConfig;
 pub use control::{ControlPlane, PublishOptions, PublishResult};
-pub use error::{RouterError, RouterResult};
+
 pub use eval::{
     text_case, Assertion, Dataset, EvaluationReport, RegressionReport, TestCase, TestCaseStore,
     TestLab,

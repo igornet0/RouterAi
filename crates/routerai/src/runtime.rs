@@ -1,6 +1,7 @@
 //! Agent + event runtime orchestrator.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -17,7 +18,7 @@ use crate::agent_tools::AgentToolset;
 use crate::audit::AuditLog;
 use crate::config::RuntimeConfig;
 use crate::control::ControlPlane;
-use crate::error::{RouterError, RouterResult};
+use routerai_errors::{Result, UnifiedError};
 use crate::eval::{Dataset, EvaluationReport, RegressionReport, TestCase, TestCaseStore, TestLab};
 use crate::event::{Event, EventBus};
 use crate::handler::{Action, ErrorPolicy, Handler, HandlerEngine};
@@ -27,15 +28,26 @@ use crate::memory::AgentMemoryStore;
 use crate::run::{AgentRun, RunStatus, RunStepKind};
 use crate::scheduler::{Schedule, Scheduler};
 use crate::state::StateStore;
+use crate::plugin_host::RuntimePluginHost;
 use crate::store::{MemoryStore, Store, SETTING_KILL_SWITCH};
 use crate::tool::{BuiltinTools, ToolExecutor, ToolRegistry};
 use crate::usage_bridge::{RunCost, RunUsage};
+use routerai_plugin::{PluginFactory, PluginManifest, PluginRegistry};
+use routerai_security::SecurityPolicy;
+use routerai_skill::{
+    ActivationContext, SkillActivation, SkillLoadLimits, SkillManifest, SkillQuery, SkillRegistry,
+};
 
 /// Builder for [`RouterRuntime`].
 pub struct RuntimeBuilder {
     config: RuntimeConfig,
     store: Option<Arc<dyn Store>>,
     ai: Option<Arc<AiClient>>,
+    plugins: Vec<(PluginManifest, Arc<dyn PluginFactory>)>,
+    autostart_plugins: bool,
+    security_policy: SecurityPolicy,
+    skills: Vec<(SkillManifest, Option<PathBuf>)>,
+    skill_roots: Vec<PathBuf>,
 }
 
 impl Default for RuntimeBuilder {
@@ -51,6 +63,11 @@ impl RuntimeBuilder {
             config: RuntimeConfig::default(),
             store: None,
             ai: None,
+            plugins: Vec::new(),
+            autostart_plugins: false,
+            security_policy: SecurityPolicy::default(),
+            skills: Vec::new(),
+            skill_roots: Vec::new(),
         }
     }
 
@@ -72,8 +89,39 @@ impl RuntimeBuilder {
         self
     }
 
-    /// Build runtime (registers builtin tools).
-    pub async fn build(self) -> RouterResult<RouterRuntime> {
+    /// Register a compiled-in plugin. It is validated and permission-checked at
+    /// build time; call [`PluginRegistry::start`] or set `autostart_plugins`.
+    pub fn plugin(mut self, manifest: PluginManifest, factory: Arc<dyn PluginFactory>) -> Self {
+        self.plugins.push((manifest, factory));
+        self
+    }
+
+    /// Start every registered plugin during build.
+    pub fn autostart_plugins(mut self, on: bool) -> Self {
+        self.autostart_plugins = on;
+        self
+    }
+
+    /// Operator security policy applied to plugin permissions.
+    pub fn security_policy(mut self, policy: SecurityPolicy) -> Self {
+        self.security_policy = policy;
+        self
+    }
+
+    /// Register a skill manifest (optionally backed by a directory for resources).
+    pub fn skill(mut self, manifest: SkillManifest, dir: Option<PathBuf>) -> Self {
+        self.skills.push((manifest, dir));
+        self
+    }
+
+    /// Discover `skill.toml` files under `root` during build.
+    pub fn discover_skills(mut self, root: impl Into<PathBuf>) -> Self {
+        self.skill_roots.push(root.into());
+        self
+    }
+
+    /// Build runtime (registers builtin tools, plugins and skills).
+    pub async fn build(self) -> Result<RouterRuntime> {
         let store = self
             .store
             .unwrap_or_else(|| Arc::new(MemoryStore::new()) as Arc<dyn Store>);
@@ -83,9 +131,38 @@ impl RuntimeBuilder {
         let scheduler = Scheduler::new();
         let registry = ToolRegistry::new();
         BuiltinTools::register_all(&registry).await?;
-        let tools = ToolExecutor::new(registry);
+        let sinks = SinkRegistry::new();
         let cancelled = Arc::new(RwLock::new(HashSet::<String>::new()));
         let kill_switch = Arc::new(AtomicBool::new(self.config.kill_switch));
+
+        let plugin_host = Arc::new(RuntimePluginHost::new(
+            bus.clone(),
+            Arc::clone(&store),
+            sinks.clone(),
+            self.config.persist_events,
+        ));
+        let plugins = Arc::new(PluginRegistry::new(self.security_policy, plugin_host));
+        for (manifest, factory) in self.plugins {
+            plugins.register(manifest, factory).await?;
+        }
+        if self.autostart_plugins {
+            for plugin in plugins.list().await {
+                plugins.start(&plugin.manifest.id).await?;
+            }
+        }
+        let tools = ToolExecutor::new(registry).with_plugins(Arc::clone(&plugins));
+
+        let skills = Arc::new(SkillRegistry::new());
+        for (manifest, dir) in self.skills {
+            skills.register(manifest, dir).await?;
+        }
+        if !self.skill_roots.is_empty() {
+            let discovered = routerai_skill::discover(&routerai_skill::DiscoveryConfig::new(
+                self.skill_roots,
+            ))
+            .await?;
+            skills.register_discovered(discovered).await?;
+        }
 
         let rt = RouterRuntime {
             config: self.config,
@@ -102,7 +179,9 @@ impl RuntimeBuilder {
             state: StateStore::new(),
             memory: AgentMemoryStore::new(),
             audit: AuditLog::new(2000).with_store(Arc::clone(&store)),
-            sinks: SinkRegistry::new(),
+            sinks,
+            plugins,
+            skills,
         };
         rt.hydrate_from_store().await?;
         Ok(rt)
@@ -127,6 +206,8 @@ pub struct RouterRuntime {
     memory: AgentMemoryStore,
     audit: AuditLog,
     sinks: SinkRegistry,
+    plugins: Arc<PluginRegistry>,
+    skills: Arc<SkillRegistry>,
 }
 
 impl RouterRuntime {
@@ -141,7 +222,7 @@ impl RouterRuntime {
     }
 
     /// Persist kill switch and update in-memory flag.
-    pub async fn set_kill_switch_persisted(&self, on: bool) -> RouterResult<()> {
+    pub async fn set_kill_switch_persisted(&self, on: bool) -> Result<()> {
         self.store
             .set_setting(SETTING_KILL_SWITCH, if on { "true" } else { "false" })
             .await?;
@@ -209,6 +290,81 @@ impl RouterRuntime {
         &self.sinks
     }
 
+    /// Plugin registry.
+    pub fn plugins(&self) -> &Arc<PluginRegistry> {
+        &self.plugins
+    }
+
+    /// Skill registry.
+    pub fn skills(&self) -> &Arc<SkillRegistry> {
+        &self.skills
+    }
+
+    /// Select and activate a skill for this agent + run input.
+    ///
+    /// Returns the activation (if any) and human-readable selection notes for the
+    /// trace. An explicitly declared skill that fails to activate is an error; an
+    /// auto-selected candidate that lacks permissions/tools is skipped with a note.
+    pub async fn plan_skill(
+        &self,
+        agent: &Agent,
+        input: &Value,
+    ) -> Result<(Option<SkillActivation>, Vec<String>)> {
+        let mut notes = Vec::new();
+        if agent.skills.is_empty() && !agent.auto_select_skill {
+            return Ok((None, notes));
+        }
+
+        let context = ActivationContext {
+            agent_tools: &agent.tools,
+            agent_permissions: &agent.permissions,
+        };
+        let limits = SkillLoadLimits::default();
+
+        if !agent.auto_select_skill {
+            let id = agent.skills[0].clone();
+            let activation = self.skills.activate(&id, context, &limits).await?;
+            return Ok((Some(activation), notes));
+        }
+
+        let text = extract_user_message(input);
+        let mut query = SkillQuery::new(text);
+        query.available_tools = agent.tools.clone();
+        query.limit = 8;
+        let results = self.skills.search(&query).await;
+        let allowed: Option<HashSet<&str>> = if agent.skills.is_empty() {
+            None
+        } else {
+            Some(agent.skills.iter().map(String::as_str).collect())
+        };
+
+        for candidate in results {
+            let id = candidate.skill.manifest.id.clone();
+            if let Some(allowed) = &allowed {
+                if !allowed.contains(id.as_str()) {
+                    continue;
+                }
+            }
+            match self.skills.activate(&id, context, &limits).await {
+                Ok(activation) => {
+                    notes.push(format!(
+                        "skill `{id}` selected (score {})",
+                        candidate.score
+                    ));
+                    return Ok((Some(activation), notes));
+                }
+                Err(err) => {
+                    notes.push(format!(
+                        "skill `{id}` skipped: {}",
+                        err.message
+                    ));
+                }
+            }
+        }
+        notes.push("no skill matched this run".into());
+        Ok((None, notes))
+    }
+
     /// Control plane facade.
     pub fn control(&self) -> ControlPlane<'_> {
         ControlPlane::new(self)
@@ -220,7 +376,7 @@ impl RouterRuntime {
     }
 
     /// Load durable state from the backing store into hot registries.
-    pub async fn hydrate_from_store(&self) -> RouterResult<()> {
+    pub async fn hydrate_from_store(&self) -> Result<()> {
         if let Some(v) = self.store.get_setting(SETTING_KILL_SWITCH).await? {
             self.set_kill_switch(v == "true" || v == "1");
         }
@@ -278,12 +434,12 @@ impl RouterRuntime {
     }
 
     /// Validate agent for publish.
-    pub async fn validate_publish(&self, id: &AgentId) -> RouterResult<PublishValidationReport> {
+    pub async fn validate_publish(&self, id: &AgentId) -> Result<PublishValidationReport> {
         let agent = self
             .agents
             .get(id)
             .await
-            .ok_or_else(|| RouterError::NotFound(format!("agent {id}")))?;
+            .ok_or_else(|| UnifiedError::not_found(format!("agent {id}")))?;
         let cases = self.tests.list_cases(Some(id)).await;
         let doctor = self.doctor().await;
         lifecycle::validate_publish(
@@ -301,101 +457,101 @@ impl RouterRuntime {
     }
 
     /// Upsert agent + persist.
-    pub async fn upsert_agent(&self, agent: Agent) -> RouterResult<Agent> {
+    pub async fn upsert_agent(&self, agent: Agent) -> Result<Agent> {
         let agent = self.agents.upsert(agent).await?;
         self.store.save_agent(&agent).await?;
         Ok(agent)
     }
 
     /// Delete agent version.
-    pub async fn delete_agent(&self, id: &AgentId) -> RouterResult<()> {
+    pub async fn delete_agent(&self, id: &AgentId) -> Result<()> {
         self.agents.remove(id).await?;
         self.store.delete_agent(id).await?;
         Ok(())
     }
 
     /// Publish agent (Draft → Published).
-    pub async fn publish_agent(&self, id: &AgentId) -> RouterResult<Agent> {
+    pub async fn publish_agent(&self, id: &AgentId) -> Result<Agent> {
         let agent = self
             .agents
             .get(id)
             .await
-            .ok_or_else(|| RouterError::NotFound(format!("agent {id}")))?;
+            .ok_or_else(|| UnifiedError::not_found(format!("agent {id}")))?;
         let published = agent.publish();
         self.upsert_agent(published).await
     }
 
     /// Create a new draft revision from a published (or any) agent.
-    pub async fn revise_agent(&self, id: &AgentId) -> RouterResult<Agent> {
+    pub async fn revise_agent(&self, id: &AgentId) -> Result<Agent> {
         let agent = self
             .agents
             .get(id)
             .await
-            .ok_or_else(|| RouterError::NotFound(format!("agent {id}")))?;
+            .ok_or_else(|| UnifiedError::not_found(format!("agent {id}")))?;
         let draft = agent.revise();
         self.upsert_agent(draft).await
     }
 
     /// Upsert handler + persist.
-    pub async fn upsert_handler(&self, handler: Handler) -> RouterResult<()> {
+    pub async fn upsert_handler(&self, handler: Handler) -> Result<()> {
         self.handlers.upsert(handler.clone()).await?;
         self.store.save_handler(&handler).await?;
         Ok(())
     }
 
     /// Delete handler.
-    pub async fn delete_handler(&self, id: &HandlerId) -> RouterResult<()> {
+    pub async fn delete_handler(&self, id: &HandlerId) -> Result<()> {
         self.handlers.remove(id).await?;
         self.store.delete_handler(id).await?;
         Ok(())
     }
 
     /// Upsert schedule + persist.
-    pub async fn upsert_schedule(&self, schedule: Schedule) -> RouterResult<()> {
+    pub async fn upsert_schedule(&self, schedule: Schedule) -> Result<()> {
         self.scheduler.upsert(schedule.clone()).await?;
         self.store.save_schedule(&schedule).await?;
         Ok(())
     }
 
     /// Upsert webhook sink target + persist.
-    pub async fn upsert_sink_target(&self, target: SinkTarget) -> RouterResult<SinkTarget> {
+    pub async fn upsert_sink_target(&self, target: SinkTarget) -> Result<SinkTarget> {
         let target = self.sinks.upsert_target(target).await;
         self.store.save_sink_target(&target).await?;
         Ok(target)
     }
 
     /// Delete webhook sink target.
-    pub async fn delete_sink_target(&self, id: &str) -> RouterResult<()> {
+    pub async fn delete_sink_target(&self, id: &str) -> Result<()> {
         if !self.sinks.remove_target(id).await {
-            return Err(RouterError::NotFound(format!("sink target {id}")));
+            return Err(UnifiedError::not_found(format!("sink target {id}")));
         }
         self.store.delete_sink_target(id).await?;
         Ok(())
     }
 
     /// Upsert test case + persist.
-    pub async fn upsert_test_case(&self, case: TestCase) -> RouterResult<TestCase> {
+    pub async fn upsert_test_case(&self, case: TestCase) -> Result<TestCase> {
         let case = self.tests.upsert_case(case).await?;
         self.store.save_test_case(&case).await?;
         Ok(case)
     }
 
     /// Delete test case.
-    pub async fn delete_test_case(&self, id: &str) -> RouterResult<()> {
+    pub async fn delete_test_case(&self, id: &str) -> Result<()> {
         self.tests.remove_case(id).await?;
         self.store.delete_test_case(id).await?;
         Ok(())
     }
 
     /// Upsert dataset + persist.
-    pub async fn upsert_dataset(&self, dataset: Dataset) -> RouterResult<Dataset> {
+    pub async fn upsert_dataset(&self, dataset: Dataset) -> Result<Dataset> {
         let dataset = self.tests.upsert_dataset(dataset).await?;
         self.store.save_dataset(&dataset).await?;
         Ok(dataset)
     }
 
     /// Emit event, persist, fan-out sinks, dispatch handlers.
-    pub async fn emit(&self, event: Event) -> RouterResult<Vec<AgentRun>> {
+    pub async fn emit(&self, event: Event) -> Result<Vec<AgentRun>> {
         let event = self.bus.emit(event).await?;
         if self.config.persist_events {
             self.store.save_event(&event).await?;
@@ -437,7 +593,7 @@ impl RouterRuntime {
     }
 
     /// Emit to bus (+ sinks) without re-entering handler dispatch (avoids loops).
-    async fn emit_bus_only(&self, event: Event) -> RouterResult<Event> {
+    async fn emit_bus_only(&self, event: Event) -> Result<Event> {
         let event = self.bus.emit(event).await?;
         if self.config.persist_events {
             self.store.save_event(&event).await?;
@@ -450,7 +606,7 @@ impl RouterRuntime {
         &self,
         handler: &Handler,
         event: &Event,
-    ) -> RouterResult<Vec<AgentRun>> {
+    ) -> Result<Vec<AgentRun>> {
         let mut runs = Vec::new();
         for action in &handler.actions {
             match action {
@@ -496,7 +652,7 @@ impl RouterRuntime {
         agent_id: &AgentId,
         input: Value,
         event_id: Option<crate::ids::EventId>,
-    ) -> RouterResult<AgentRun> {
+    ) -> Result<AgentRun> {
         self.start_run_with_mode(agent_id, input, event_id, RunMode::Automated)
             .await
     }
@@ -508,16 +664,16 @@ impl RouterRuntime {
         input: Value,
         event_id: Option<crate::ids::EventId>,
         mode: RunMode,
-    ) -> RouterResult<AgentRun> {
+    ) -> Result<AgentRun> {
         if self.kill_switch() {
-            return Err(RouterError::Forbidden("kill switch enabled".into()));
+            return Err(UnifiedError::forbidden("kill switch enabled"));
         }
 
         let agent = self
             .agents
             .get(agent_id)
             .await
-            .ok_or_else(|| RouterError::NotFound(format!("agent {agent_id}")))?;
+            .ok_or_else(|| UnifiedError::not_found(format!("agent {agent_id}")))?;
         agent.ensure_runnable_mode(mode)?;
 
         let mut run = AgentRun::new(agent.id.clone(), input, event_id);
@@ -528,12 +684,12 @@ impl RouterRuntime {
         let result = self.execute_agent(&agent, &mut run).await;
         match result {
             Ok(()) => {}
-            Err(RouterError::Cancelled) => {
+            Err(ref err) if err.is_cancelled() => {
                 run.cancel();
                 run.push_step(RunStepKind::Error, "cancelled");
             }
-            Err(RouterError::Timeout) => {
-                run.fail(RouterError::Timeout.to_string());
+            Err(ref err) if err.is_timeout() => {
+                run.fail(err.to_string());
                 run.status = RunStatus::TimedOut;
                 run.push_step(RunStepKind::Error, "run exceeded max_runtime_seconds");
             }
@@ -587,7 +743,7 @@ impl RouterRuntime {
         agent_id: &AgentId,
         message: impl Into<String>,
         context: Option<Value>,
-    ) -> RouterResult<AgentRun> {
+    ) -> Result<AgentRun> {
         let mut input = context.unwrap_or_else(|| json!({}));
         if let Some(obj) = input.as_object_mut() {
             obj.insert("message".into(), Value::String(message.into()));
@@ -601,7 +757,7 @@ impl RouterRuntime {
 
     /// Agent loop: model turn → tool calls (policy-checked) → tool results → next turn,
     /// until the model answers without tool calls or a limit is hit.
-    async fn execute_agent(&self, agent: &Agent, run: &mut AgentRun) -> RouterResult<()> {
+    async fn execute_agent(&self, agent: &Agent, run: &mut AgentRun) -> Result<()> {
         let deadline = tokio::time::Instant::now()
             + std::time::Duration::from_secs(agent.limits.max_runtime_seconds.max(1));
         let max_steps = agent.limits.max_steps.max(1);
@@ -615,6 +771,36 @@ impl RouterRuntime {
         }
 
         let message = extract_user_message(&run.input);
+
+        // Skills are resolved before model access so an explicitly configured
+        // skill that cannot be activated fails the run instead of silently
+        // running without it.
+        let (activation, skill_notes) = self.plan_skill(agent, &run.input).await?;
+        for note in skill_notes {
+            run.push_step(RunStepKind::Observe, note);
+        }
+        let mut effective_agent = agent.clone();
+        let mut system_prompt = agent.instructions.clone();
+        if let Some(activation) = activation {
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(&activation.prompt);
+            effective_agent.tools = activation.tools.clone();
+            run.push_step(
+                RunStepKind::Observe,
+                format!(
+                    "skill `{}` activated (chain: {}; tools: {})",
+                    activation.skill_id,
+                    activation.chain.join(" -> "),
+                    if effective_agent.tools.is_empty() {
+                        "none".to_string()
+                    } else {
+                        effective_agent.tools.join(", ")
+                    }
+                ),
+            );
+        }
+        let agent = &effective_agent;
+
         let Some(ai) = self.ai.clone() else {
             // Offline / stub mode without AiClient
             run.push_step(RunStepKind::Observe, "no AiClient — stub response");
@@ -634,7 +820,7 @@ impl RouterRuntime {
         }
 
         let mut messages = vec![
-            Message::system(agent.instructions.clone()),
+            Message::system(system_prompt),
             Message::user(message),
         ];
         let mut tool_calls_total = 0usize;
@@ -647,7 +833,7 @@ impl RouterRuntime {
             // Remaining run budget caps the next request's worst case *before* sending.
             let remaining = match agent.budget.max_run_cost {
                 Some(max) if run.cost >= max => {
-                    return Err(RouterError::BudgetExceeded(format!(
+                    return Err(UnifiedError::budget_exceeded(format!(
                         "run cost {} reached max_run_cost {max}",
                         run.cost
                     )));
@@ -705,7 +891,7 @@ impl RouterRuntime {
                         run.add_model_usage(RunUsage::default(), RunCost { amount: charged });
                     }
                     if matches!(err, universal_ai::AiError::Cancelled) {
-                        return Err(RouterError::Timeout);
+                        return Err(UnifiedError::timeout("operation timed out"));
                     }
                     if let Some(reason) = err.budget_reason() {
                         if let Some(step) = run.steps.last_mut() {
@@ -732,7 +918,11 @@ impl RouterRuntime {
                         }),
                     );
                     let _ = self.emit_bus_only(fail).await;
-                    return Err(err.into());
+                    return Err(if err.budget_reason().is_some() {
+                        UnifiedError::budget_exceeded(err.to_string())
+                    } else {
+                        UnifiedError::model_failed(err.to_string())
+                    });
                 }
             };
 
@@ -788,7 +978,7 @@ impl RouterRuntime {
             // would mean the provider billed beyond max_tokens — stop the run.
             if let Some(max) = agent.budget.max_run_cost {
                 if run.cost > max {
-                    return Err(RouterError::BudgetExceeded(format!(
+                    return Err(UnifiedError::budget_exceeded(format!(
                         "actual cost {} exceeded max_run_cost {max} beyond the pre-flight estimate",
                         run.cost
                     )));
@@ -836,7 +1026,7 @@ impl RouterRuntime {
             }
         }
 
-        Err(RouterError::Policy(format!(
+        Err(UnifiedError::policy_violation(format!(
             "agent did not produce a final answer within max_steps ({max_steps})"
         )))
     }
@@ -850,7 +1040,7 @@ impl RouterRuntime {
         call: &ToolCall,
         run: &mut AgentRun,
         deadline: tokio::time::Instant,
-    ) -> RouterResult<ToolResult> {
+    ) -> Result<ToolResult> {
         let Some(tool_id) = toolset.tool_id(call.name()) else {
             run.push_step(
                 RunStepKind::Error,
@@ -899,7 +1089,7 @@ impl RouterRuntime {
             self.tools.execute_for_agent(tool_id, input.clone(), agent),
         )
         .await
-        .map_err(|_| RouterError::Timeout)?;
+        .map_err(|_| UnifiedError::timeout("tool execution timed out"))?;
         let duration_ms = started.elapsed().as_millis() as u64;
 
         let (result, detail) = match outcome {
@@ -943,18 +1133,18 @@ impl RouterRuntime {
         &self,
         run: &AgentRun,
         deadline: tokio::time::Instant,
-    ) -> RouterResult<()> {
+    ) -> Result<()> {
         if self.is_cancelled(&run.id).await {
-            return Err(RouterError::Cancelled);
+            return Err(UnifiedError::cancelled());
         }
         if tokio::time::Instant::now() >= deadline {
-            return Err(RouterError::Timeout);
+            return Err(UnifiedError::timeout("operation timed out"));
         }
         Ok(())
     }
 
     /// Cancel a run (cooperative).
-    pub async fn cancel_run(&self, id: &RunId) -> RouterResult<()> {
+    pub async fn cancel_run(&self, id: &RunId) -> Result<()> {
         self.cancelled.write().await.insert(id.to_string());
         if let Some(mut run) = self.store.get_run(id).await? {
             if matches!(run.status, RunStatus::Pending | RunStatus::Running) {
@@ -970,18 +1160,18 @@ impl RouterRuntime {
     }
 
     /// Retry a failed run with same input.
-    pub async fn retry_run(&self, id: &RunId) -> RouterResult<AgentRun> {
+    pub async fn retry_run(&self, id: &RunId) -> Result<AgentRun> {
         let prev = self
             .store
             .get_run(id)
             .await?
-            .ok_or_else(|| RouterError::NotFound(format!("run {id}")))?;
+            .ok_or_else(|| UnifiedError::not_found(format!("run {id}")))?;
         self.start_run(&prev.agent_id, prev.input, prev.event_id)
             .await
     }
 
     /// Run test case through agent + evaluate (interactive — drafts allowed).
-    pub async fn run_test(&self, case: &TestCase) -> RouterResult<(AgentRun, EvaluationReport)> {
+    pub async fn run_test(&self, case: &TestCase) -> Result<(AgentRun, EvaluationReport)> {
         let run = self
             .start_run_with_mode(
                 &case.agent_id,
@@ -995,7 +1185,7 @@ impl RouterRuntime {
     }
 
     /// Process due schedules once.
-    pub async fn tick_schedules(&self) -> RouterResult<Vec<AgentRun>> {
+    pub async fn tick_schedules(&self) -> Result<Vec<AgentRun>> {
         let now = Utc::now();
         let due = self.scheduler.due(now).await;
         let mut runs = Vec::new();
@@ -1041,19 +1231,19 @@ impl RouterRuntime {
     }
 
     /// Run regression suite for a dataset (factual aggregates only).
-    pub async fn run_regression(&self, dataset_id: &str) -> RouterResult<RegressionReport> {
+    pub async fn run_regression(&self, dataset_id: &str) -> Result<RegressionReport> {
         let ds = self
             .tests
             .get_dataset(dataset_id)
             .await
-            .ok_or_else(|| RouterError::NotFound(format!("dataset {dataset_id}")))?;
+            .ok_or_else(|| UnifiedError::not_found(format!("dataset {dataset_id}")))?;
         let mut pairs = Vec::new();
         for case_id in &ds.case_ids {
             let case = self
                 .tests
                 .get_case(case_id)
                 .await
-                .ok_or_else(|| RouterError::NotFound(format!("test case {case_id}")))?;
+                .ok_or_else(|| UnifiedError::not_found(format!("test case {case_id}")))?;
             let (run, report) = self.run_test(&case).await?;
             pairs.push((run, report));
         }
@@ -1067,7 +1257,7 @@ impl RouterRuntime {
     }
 
     /// Dashboard snapshot (factual counts / costs).
-    pub async fn dashboard(&self) -> RouterResult<DashboardSnapshot> {
+    pub async fn dashboard(&self) -> Result<DashboardSnapshot> {
         let runs = self.store.list_runs(500).await?;
         let today = Utc::now().date_naive();
         let mut active = 0u64;
@@ -1276,7 +1466,7 @@ mod tests {
         let id = agent.id.clone();
         rt.upsert_agent(agent).await.unwrap();
         let err = rt.start_run(&id, json!({}), None).await.unwrap_err();
-        assert!(matches!(err, RouterError::Forbidden(_)));
+        assert_eq!(err.code, routerai_errors::ErrorCode::AccessDenied);
     }
 
     #[tokio::test]
@@ -1305,7 +1495,7 @@ mod tests {
             .unwrap();
         assert_eq!(interactive.status, RunStatus::Completed);
         let err = rt.start_run(&id, json!({}), None).await.unwrap_err();
-        assert!(matches!(err, RouterError::Forbidden(_)));
+        assert_eq!(err.code, routerai_errors::ErrorCode::AccessDenied);
     }
 
     #[tokio::test]
@@ -1343,7 +1533,7 @@ mod tests {
         let paused = rt.control().pause(&id, "ops").await.unwrap();
         assert_eq!(paused.status, AgentStatus::Paused);
         let err = rt.start_run(&id, json!({}), None).await.unwrap_err();
-        assert!(matches!(err, RouterError::Forbidden(_)));
+        assert_eq!(err.code, routerai_errors::ErrorCode::AccessDenied);
         let resumed = rt.control().resume(&id, "ops").await.unwrap();
         assert_eq!(resumed.status, AgentStatus::Published);
     }

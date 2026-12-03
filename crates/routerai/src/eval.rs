@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
 
-use crate::error::{RouterError, RouterResult};
+use routerai_errors::{Result, UnifiedError};
 use crate::ids::{AgentId, RunId};
 use crate::run::{AgentRun, RunStatus};
 
@@ -145,7 +145,7 @@ impl TestCaseStore {
     }
 
     /// Upsert case.
-    pub async fn upsert_case(&self, case: TestCase) -> RouterResult<TestCase> {
+    pub async fn upsert_case(&self, case: TestCase) -> Result<TestCase> {
         self.cases
             .write()
             .await
@@ -170,15 +170,15 @@ impl TestCaseStore {
     }
 
     /// Delete case.
-    pub async fn remove_case(&self, id: &str) -> RouterResult<()> {
+    pub async fn remove_case(&self, id: &str) -> Result<()> {
         if self.cases.write().await.remove(id).is_none() {
-            return Err(RouterError::NotFound(format!("test case {id}")));
+            return Err(UnifiedError::not_found(format!("test case {id}")));
         }
         Ok(())
     }
 
     /// Upsert dataset.
-    pub async fn upsert_dataset(&self, ds: Dataset) -> RouterResult<Dataset> {
+    pub async fn upsert_dataset(&self, ds: Dataset) -> Result<Dataset> {
         self.datasets
             .write()
             .await

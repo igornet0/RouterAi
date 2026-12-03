@@ -18,6 +18,10 @@ AI models are **not** the agent runtime. Agents call models only through `univer
 | `universal-ai` | Providers, accounts, keys, pricing, budget, routing |
 | `universal-ai-cli` | `ai` CLI for model layer |
 | `routerai` | Event bus, handlers, agents, runs, tools, scheduler, test lab |
+| `routerai-errors` | Unified error taxonomy, reporting, transport |
+| `routerai-security` | Permissions, operator policy, cooperative sandbox |
+| `routerai-plugin` | Plugin manifests, host boundary, lifecycle, tool contributions |
+| `routerai-skill` | Skill manifests, discovery, selection, activation |
 | `routerai-adapters` | Webhook (P13); Telegram later (P14) |
 | `routerai-server` | REST + SSE API (+ optional static Console) |
 | `routerai-cli` | `routerai` CLI |
@@ -57,6 +61,7 @@ Building `routerai-server` needs `web/dist` (Node 22: `cd web && npm ci && npm r
 |---|---|---|
 | `ROUTERAI_DATA_DIR` / `--data-dir` | `~/.routerai` | databases, key metadata, encrypted secrets |
 | `ROUTERAI_PRICING_FILE` / `--pricing-file` | `<data dir>/pricing.toml` | price sheet (see below); a model without an entry is refused before any request (`PricingUnavailable`) |
+| `ROUTERAI_SKILLS_DIR` / `--skills-dir` | — | directory scanned for skill packages (`skill.toml`); loaded at startup |
 | `ROUTERAI_SECRETS_KEY` | — | 64 hex chars: AES-256-GCM key of `<data dir>/secrets.enc` |
 | `ROUTERAI_SECRETS_KEY_FILE` | `<data dir>/secrets.key` (created, `0600`, with a warning) | key file used when `ROUTERAI_SECRETS_KEY` is unset; keep it **outside** the data directory in production |
 
@@ -74,8 +79,30 @@ source = "https://openai.com/api/pricing"
 as_of = "2026-10-01"                # last verified; entries older than 90 days are logged
 ```
 
-Unknown keys, float or negative rates, missing `source` / `as_of`, future dates
-and duplicate entries stop the server at startup. A self-hosted model is free
+A model whose price depends on the prompt size lists tiers above the base
+rates and says how they apply (`whole_request` or `marginal`, no default — see
+[PRICING](crates/universal-ai/docs/PRICING.md#tiered-long-context-prices)):
+
+```toml
+[[price]]
+provider = "gemini"
+model = "gemini-2.5-pro"
+input_per_million = "1.25"          # illustrative rates: check the provider's page
+output_per_million = "10"
+tier_mode = "whole_request"
+source = "https://ai.google.dev/pricing"
+as_of = "2026-10-01"
+
+[[price.tier]]
+above_input_tokens = 200000         # strictly more than 200 000 input tokens
+input_per_million = "2.50"
+output_per_million = "15"
+```
+
+Unknown keys, float or negative rates, missing `source` / `as_of`, future dates,
+duplicate entries and ambiguous tiers (no `tier_mode`, thresholds not
+increasing, a tier missing an optional rate its base sets) stop the server at
+startup. A self-hosted model is free
 only if its entry says `"0"`. Agent requests are always cost-bounded: without a
 price — or without `max_tokens` / a known model output limit — they are refused
 before sending, and an attempt whose cost cannot be determined is charged its
@@ -101,10 +128,11 @@ See [docs/P11_WEB_CONSOLE.md](docs/P11_WEB_CONSOLE.md), [docs/P12_PRODUCTION_LIF
 
 ```rust
 use routerai::*;
+use routerai::Result;
 use serde_json::json;
 
 #[tokio::main]
-async fn main() -> RouterResult<()> {
+async fn main() -> Result<()> {
     let rt = RouterRuntime::builder().build().await?;
 
     let agent = published_agent("sales", "You are a sales agent.");
@@ -144,6 +172,7 @@ tools and malformed arguments go back to the model as error tool results.
 use std::sync::Arc;
 
 use routerai::*;
+use routerai::Result;
 use serde_json::{json, Value};
 use universal_ai::{AiClient, OpenAI};
 
@@ -151,14 +180,14 @@ struct PriceLookup;
 
 #[async_trait::async_trait]
 impl ToolHandler for PriceLookup {
-    async fn call(&self, input: Value) -> RouterResult<Value> {
+    async fn call(&self, input: Value) -> Result<Value> {
         let sku = input["sku"].as_str().unwrap_or_default();
         Ok(json!({ "sku": sku, "price_usd": 42 }))
     }
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let ai = AiClient::builder()
         .provider(OpenAI::new(std::env::var("OPENAI_API_KEY")?)?)
         .build()?;
@@ -243,9 +272,44 @@ println!("{}", answer.text());
 Streaming (`.stream()`) does not assemble tool calls yet; agents use the
 non-streaming loop.
 
+## Extensions: plugins and skills
+
+Two distinct extension points, both independent of core changes:
+
+- **Plugin** — executable capability (tools) contributed by compiled-in code. A
+  validated manifest declares id/version, API version, dependencies and requested
+  permissions. The registry handles `register → load → start → stop → unload`,
+  checks the operator `SecurityPolicy`, and enforces per-call timeout,
+  concurrency and call budgets. Plugins see only a narrow `PluginHost`, never the
+  runtime or store. Native dynamic loading is **not** implemented.
+- **Skill** — declarative instructions/resources for a task class
+  (`skill.toml` + `instructions.md`). Skills are discovered from
+  `ROUTERAI_SKILLS_DIR`, selected by explicit agent id or keyword scoring, and
+  activated with tool intersection, permission checks and bounded resource
+  loading. Skills cannot grant permissions the agent lacks.
+
+```rust,ignore
+let rt = RouterRuntime::builder()
+    .security_policy(SecurityPolicy::trusted())
+    .plugin(manifest, factory)          // PluginFactory
+    .discover_skills("./skills")
+    .build()
+    .await?;
+```
+
+Server API (read-only): `GET /api/v1/plugins`, `GET /api/v1/skills`,
+`GET /api/v1/skills/search?q=review&available_tools=fs.read`.
+
+See [docs/PLUGIN_SYSTEM.md](docs/PLUGIN_SYSTEM.md),
+[docs/SKILL_SYSTEM.md](docs/SKILL_SYSTEM.md) and the
+[audit & backlog](docs/EXTENSIONS_AUDIT.md).
+
 ## Docs
 
 - [docs/ROUTERAI_ARCHITECTURE.md](docs/ROUTERAI_ARCHITECTURE.md)
+- [docs/EXTENSIONS_AUDIT.md](docs/EXTENSIONS_AUDIT.md)
+- [docs/PLUGIN_SYSTEM.md](docs/PLUGIN_SYSTEM.md)
+- [docs/SKILL_SYSTEM.md](docs/SKILL_SYSTEM.md)
 - [docs/ROUTERAI_TZ.md](docs/ROUTERAI_TZ.md)
 - [docs/P11_WEB_CONSOLE.md](docs/P11_WEB_CONSOLE.md)
 - [docs/P12_PRODUCTION_LIFECYCLE.md](docs/P12_PRODUCTION_LIFECYCLE.md)

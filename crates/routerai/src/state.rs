@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
-use crate::error::RouterResult;
+use routerai_errors::Result;
 use crate::ids::AgentId;
 
 /// Current state of a long-lived subject under an agent.
@@ -61,7 +61,7 @@ impl StateStore {
     }
 
     /// Upsert.
-    pub async fn upsert(&self, mut state: AgentState) -> RouterResult<AgentState> {
+    pub async fn upsert(&self, mut state: AgentState) -> Result<AgentState> {
         state.updated_at = Utc::now();
         let k = Self::key(&state.agent_id, &state.subject_id);
         self.map.write().await.insert(k, state.clone());

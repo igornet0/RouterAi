@@ -7,7 +7,7 @@ use sqlx::Row;
 use crate::adapter::SinkTarget;
 use crate::agent::Agent;
 use crate::audit::AuditEntry;
-use crate::error::RouterResult;
+use routerai_errors::Result;
 use crate::eval::{Dataset, TestCase};
 use crate::event::Event;
 use crate::handler::Handler;
@@ -24,7 +24,7 @@ pub struct SqliteStore {
 
 impl SqliteStore {
     /// Connect and migrate.
-    pub async fn connect(url: &str) -> RouterResult<Self> {
+    pub async fn connect(url: &str) -> Result<Self> {
         let pool = SqlitePoolOptions::new()
             .max_connections(5)
             .connect(url)
@@ -35,7 +35,7 @@ impl SqliteStore {
         Ok(s)
     }
 
-    async fn migrate(&self) -> RouterResult<()> {
+    async fn migrate(&self) -> Result<()> {
         sqlx::query(
             r#"
             CREATE TABLE IF NOT EXISTS events (
@@ -90,13 +90,13 @@ impl SqliteStore {
     }
 }
 
-fn decode_json<T: serde::de::DeserializeOwned>(json: &str) -> RouterResult<T> {
+fn decode_json<T: serde::de::DeserializeOwned>(json: &str) -> Result<T> {
     serde_json::from_str(json).map_err(storage_err)
 }
 
 #[async_trait]
 impl Store for SqliteStore {
-    async fn save_event(&self, event: &Event) -> RouterResult<()> {
+    async fn save_event(&self, event: &Event) -> Result<()> {
         let json = serde_json::to_string(event).map_err(storage_err)?;
         sqlx::query("INSERT OR REPLACE INTO events (id, json, created_at) VALUES (?, ?, ?)")
             .bind(event.id.to_string())
@@ -108,7 +108,7 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    async fn list_events(&self, limit: usize) -> RouterResult<Vec<Event>> {
+    async fn list_events(&self, limit: usize) -> Result<Vec<Event>> {
         let rows = sqlx::query("SELECT json FROM events ORDER BY created_at DESC LIMIT ?")
             .bind(limit as i64)
             .fetch_all(&self.pool)
@@ -122,7 +122,7 @@ impl Store for SqliteStore {
         Ok(out)
     }
 
-    async fn get_event(&self, id: &EventId) -> RouterResult<Option<Event>> {
+    async fn get_event(&self, id: &EventId) -> Result<Option<Event>> {
         let row = sqlx::query("SELECT json FROM events WHERE id = ?")
             .bind(id.to_string())
             .fetch_optional(&self.pool)
@@ -134,7 +134,7 @@ impl Store for SqliteStore {
         })
     }
 
-    async fn save_handler(&self, handler: &Handler) -> RouterResult<()> {
+    async fn save_handler(&self, handler: &Handler) -> Result<()> {
         let json = serde_json::to_string(handler).map_err(storage_err)?;
         sqlx::query("INSERT OR REPLACE INTO handlers (id, json) VALUES (?, ?)")
             .bind(handler.id.to_string())
@@ -145,7 +145,7 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    async fn list_handlers(&self) -> RouterResult<Vec<Handler>> {
+    async fn list_handlers(&self) -> Result<Vec<Handler>> {
         let rows = sqlx::query("SELECT json FROM handlers")
             .fetch_all(&self.pool)
             .await
@@ -155,7 +155,7 @@ impl Store for SqliteStore {
             .collect()
     }
 
-    async fn get_handler(&self, id: &HandlerId) -> RouterResult<Option<Handler>> {
+    async fn get_handler(&self, id: &HandlerId) -> Result<Option<Handler>> {
         let row = sqlx::query("SELECT json FROM handlers WHERE id = ?")
             .bind(id.to_string())
             .fetch_optional(&self.pool)
@@ -167,7 +167,7 @@ impl Store for SqliteStore {
         })
     }
 
-    async fn delete_handler(&self, id: &HandlerId) -> RouterResult<()> {
+    async fn delete_handler(&self, id: &HandlerId) -> Result<()> {
         sqlx::query("DELETE FROM handlers WHERE id = ?")
             .bind(id.to_string())
             .execute(&self.pool)
@@ -176,7 +176,7 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    async fn save_agent(&self, agent: &Agent) -> RouterResult<()> {
+    async fn save_agent(&self, agent: &Agent) -> Result<()> {
         let json = serde_json::to_string(agent).map_err(storage_err)?;
         sqlx::query("INSERT OR REPLACE INTO agents (id, json) VALUES (?, ?)")
             .bind(agent.id.to_string())
@@ -187,7 +187,7 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    async fn list_agents(&self) -> RouterResult<Vec<Agent>> {
+    async fn list_agents(&self) -> Result<Vec<Agent>> {
         let rows = sqlx::query("SELECT json FROM agents")
             .fetch_all(&self.pool)
             .await
@@ -197,7 +197,7 @@ impl Store for SqliteStore {
             .collect()
     }
 
-    async fn get_agent(&self, id: &AgentId) -> RouterResult<Option<Agent>> {
+    async fn get_agent(&self, id: &AgentId) -> Result<Option<Agent>> {
         let row = sqlx::query("SELECT json FROM agents WHERE id = ?")
             .bind(id.to_string())
             .fetch_optional(&self.pool)
@@ -209,7 +209,7 @@ impl Store for SqliteStore {
         })
     }
 
-    async fn delete_agent(&self, id: &AgentId) -> RouterResult<()> {
+    async fn delete_agent(&self, id: &AgentId) -> Result<()> {
         sqlx::query("DELETE FROM agents WHERE id = ?")
             .bind(id.to_string())
             .execute(&self.pool)
@@ -218,7 +218,7 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    async fn save_run(&self, run: &AgentRun) -> RouterResult<()> {
+    async fn save_run(&self, run: &AgentRun) -> Result<()> {
         let json = serde_json::to_string(run).map_err(storage_err)?;
         sqlx::query("INSERT OR REPLACE INTO runs (id, json, started_at) VALUES (?, ?, ?)")
             .bind(run.id.to_string())
@@ -230,7 +230,7 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    async fn list_runs(&self, limit: usize) -> RouterResult<Vec<AgentRun>> {
+    async fn list_runs(&self, limit: usize) -> Result<Vec<AgentRun>> {
         let rows = sqlx::query("SELECT json FROM runs ORDER BY started_at DESC LIMIT ?")
             .bind(limit as i64)
             .fetch_all(&self.pool)
@@ -241,7 +241,7 @@ impl Store for SqliteStore {
             .collect()
     }
 
-    async fn get_run(&self, id: &RunId) -> RouterResult<Option<AgentRun>> {
+    async fn get_run(&self, id: &RunId) -> Result<Option<AgentRun>> {
         let row = sqlx::query("SELECT json FROM runs WHERE id = ?")
             .bind(id.to_string())
             .fetch_optional(&self.pool)
@@ -253,7 +253,7 @@ impl Store for SqliteStore {
         })
     }
 
-    async fn save_schedule(&self, schedule: &Schedule) -> RouterResult<()> {
+    async fn save_schedule(&self, schedule: &Schedule) -> Result<()> {
         let json = serde_json::to_string(schedule).map_err(storage_err)?;
         sqlx::query("INSERT OR REPLACE INTO schedules (id, json) VALUES (?, ?)")
             .bind(schedule.id.to_string())
@@ -264,7 +264,7 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    async fn list_schedules(&self) -> RouterResult<Vec<Schedule>> {
+    async fn list_schedules(&self) -> Result<Vec<Schedule>> {
         let rows = sqlx::query("SELECT json FROM schedules")
             .fetch_all(&self.pool)
             .await
@@ -274,7 +274,7 @@ impl Store for SqliteStore {
             .collect()
     }
 
-    async fn delete_schedule(&self, id: &ScheduleId) -> RouterResult<()> {
+    async fn delete_schedule(&self, id: &ScheduleId) -> Result<()> {
         sqlx::query("DELETE FROM schedules WHERE id = ?")
             .bind(id.to_string())
             .execute(&self.pool)
@@ -283,7 +283,7 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    async fn save_sink_target(&self, target: &SinkTarget) -> RouterResult<()> {
+    async fn save_sink_target(&self, target: &SinkTarget) -> Result<()> {
         let json = serde_json::to_string(target).map_err(storage_err)?;
         sqlx::query("INSERT OR REPLACE INTO sink_targets (id, json) VALUES (?, ?)")
             .bind(&target.id)
@@ -294,7 +294,7 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    async fn list_sink_targets(&self) -> RouterResult<Vec<SinkTarget>> {
+    async fn list_sink_targets(&self) -> Result<Vec<SinkTarget>> {
         let rows = sqlx::query("SELECT json FROM sink_targets")
             .fetch_all(&self.pool)
             .await
@@ -304,7 +304,7 @@ impl Store for SqliteStore {
             .collect()
     }
 
-    async fn delete_sink_target(&self, id: &str) -> RouterResult<()> {
+    async fn delete_sink_target(&self, id: &str) -> Result<()> {
         sqlx::query("DELETE FROM sink_targets WHERE id = ?")
             .bind(id)
             .execute(&self.pool)
@@ -313,7 +313,7 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    async fn save_test_case(&self, case: &TestCase) -> RouterResult<()> {
+    async fn save_test_case(&self, case: &TestCase) -> Result<()> {
         let json = serde_json::to_string(case).map_err(storage_err)?;
         sqlx::query("INSERT OR REPLACE INTO test_cases (id, json) VALUES (?, ?)")
             .bind(&case.id)
@@ -324,7 +324,7 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    async fn list_test_cases(&self) -> RouterResult<Vec<TestCase>> {
+    async fn list_test_cases(&self) -> Result<Vec<TestCase>> {
         let rows = sqlx::query("SELECT json FROM test_cases")
             .fetch_all(&self.pool)
             .await
@@ -334,7 +334,7 @@ impl Store for SqliteStore {
             .collect()
     }
 
-    async fn delete_test_case(&self, id: &str) -> RouterResult<()> {
+    async fn delete_test_case(&self, id: &str) -> Result<()> {
         sqlx::query("DELETE FROM test_cases WHERE id = ?")
             .bind(id)
             .execute(&self.pool)
@@ -343,7 +343,7 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    async fn save_dataset(&self, dataset: &Dataset) -> RouterResult<()> {
+    async fn save_dataset(&self, dataset: &Dataset) -> Result<()> {
         let json = serde_json::to_string(dataset).map_err(storage_err)?;
         sqlx::query("INSERT OR REPLACE INTO datasets (id, json) VALUES (?, ?)")
             .bind(&dataset.id)
@@ -354,7 +354,7 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    async fn list_datasets(&self) -> RouterResult<Vec<Dataset>> {
+    async fn list_datasets(&self) -> Result<Vec<Dataset>> {
         let rows = sqlx::query("SELECT json FROM datasets")
             .fetch_all(&self.pool)
             .await
@@ -364,7 +364,7 @@ impl Store for SqliteStore {
             .collect()
     }
 
-    async fn delete_dataset(&self, id: &str) -> RouterResult<()> {
+    async fn delete_dataset(&self, id: &str) -> Result<()> {
         sqlx::query("DELETE FROM datasets WHERE id = ?")
             .bind(id)
             .execute(&self.pool)
@@ -373,7 +373,7 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    async fn save_audit(&self, entry: &AuditEntry) -> RouterResult<()> {
+    async fn save_audit(&self, entry: &AuditEntry) -> Result<()> {
         let json = serde_json::to_string(entry).map_err(storage_err)?;
         sqlx::query("INSERT OR REPLACE INTO audit_log (id, json, at) VALUES (?, ?, ?)")
             .bind(&entry.id)
@@ -385,7 +385,7 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    async fn list_audit(&self, limit: usize) -> RouterResult<Vec<AuditEntry>> {
+    async fn list_audit(&self, limit: usize) -> Result<Vec<AuditEntry>> {
         let rows = sqlx::query("SELECT json FROM audit_log ORDER BY at DESC LIMIT ?")
             .bind(limit as i64)
             .fetch_all(&self.pool)
@@ -396,7 +396,7 @@ impl Store for SqliteStore {
             .collect()
     }
 
-    async fn get_setting(&self, key: &str) -> RouterResult<Option<String>> {
+    async fn get_setting(&self, key: &str) -> Result<Option<String>> {
         let row = sqlx::query("SELECT value FROM settings WHERE key = ?")
             .bind(key)
             .fetch_optional(&self.pool)
@@ -405,7 +405,7 @@ impl Store for SqliteStore {
         Ok(row.map(|r| r.get::<String, _>("value")))
     }
 
-    async fn set_setting(&self, key: &str, value: &str) -> RouterResult<()> {
+    async fn set_setting(&self, key: &str, value: &str) -> Result<()> {
         sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)")
             .bind(key)
             .bind(value)

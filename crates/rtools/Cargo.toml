@@ -1,0 +1,42 @@
+[package]
+name = "rtools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "CodeReview tools"
+
+[[bin]]
+name = "rtools"
+path = "src/main.rs"
+
+[dev-dependencies]
+secrecy = { workspace = true }
+tempfile = "3"
+
+[dependencies]
+routerai-errors = { path = "../routerai-errors" }
+anyhow = "1.0.104"
+async-trait.workspace = true
+clap = { workspace = true, features = ["derive"] }
+csv = "1"
+git2 = "0.21.0"
+globset = "0.4.21"
+hex = "0.4.3"
+ignore = "0.4.34"
+petgraph = "0.8.3"
+proc-macro2 = { version = "1", features = ["span-locations"] }
+regex = "1.13.1"
+schemars = "1.2.3"
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2 = "0.11.1"
+similar = "3.2.1"
+syn = { version = "2", features = ["parsing", "full", "visit"] }
+thiserror.workspace = true
+tiktoken-rs = "0.12.1"
+tokio = { workspace = true, features = ["full"] }
+tracing.workspace = true
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
+unicode-width = "0.2"
+walkdir = "2.5.0"

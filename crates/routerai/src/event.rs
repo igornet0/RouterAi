@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use tokio::sync::{broadcast, RwLock};
 
-use crate::error::RouterResult;
+use routerai_errors::Result;
 use crate::ids::EventId;
 
 /// Arbitrary metadata bag.
@@ -97,7 +97,7 @@ impl EventBus {
     }
 
     /// Emit and retain in history.
-    pub async fn emit(&self, event: Event) -> RouterResult<Event> {
+    pub async fn emit(&self, event: Event) -> Result<Event> {
         {
             let mut h = self.history.write().await;
             if h.len() >= self.capacity {

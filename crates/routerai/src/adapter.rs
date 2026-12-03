@@ -7,7 +7,7 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
-use crate::error::RouterResult;
+use routerai_errors::Result;
 use crate::event::Event;
 
 /// Inbound channel that produces platform [`Event`]s (Telegram, webhook, …).
@@ -26,7 +26,7 @@ pub trait EventSink: Send + Sync {
     fn id(&self) -> &str;
 
     /// Deliver one event. Errors are logged by the runtime fan-out; they do not fail emit.
-    async fn deliver(&self, event: &Event) -> RouterResult<()>;
+    async fn deliver(&self, event: &Event) -> Result<()>;
 }
 
 /// Registered outbound webhook / HTTP callback target (channel-agnostic config).

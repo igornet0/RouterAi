@@ -7,7 +7,7 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
-use crate::error::RouterResult;
+use routerai_errors::Result;
 use crate::ids::AgentId;
 
 /// One memory item.
@@ -48,7 +48,7 @@ impl AgentMemoryStore {
         content: impl Into<String>,
         subject_id: Option<String>,
         tags: Vec<String>,
-    ) -> RouterResult<MemoryItem> {
+    ) -> Result<MemoryItem> {
         let item = MemoryItem {
             id: format!("mem_{}", Uuid::new_v4().simple()),
             agent_id,

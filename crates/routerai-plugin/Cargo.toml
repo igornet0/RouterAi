@@ -1,0 +1,23 @@
+[package]
+name = "routerai-plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "RouterAI plugin contracts, manifest, lifecycle registry and sandboxed host API"
+
+[dependencies]
+routerai-errors = { workspace = true }
+routerai-security = { workspace = true }
+async-trait = { workspace = true }
+chrono = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+semver = "1"
+thiserror = { workspace = true }
+tokio = { workspace = true }
+toml = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
 
-use crate::error::{RouterError, RouterResult};
+use routerai_errors::{Result, UnifiedError};
 use crate::handler::Action;
 use crate::ids::ScheduleId;
 
@@ -110,15 +110,15 @@ impl Scheduler {
     }
 
     /// Upsert.
-    pub async fn upsert(&self, schedule: Schedule) -> RouterResult<()> {
+    pub async fn upsert(&self, schedule: Schedule) -> Result<()> {
         // Validate cron early.
         if let ScheduleKind::Cron { expr } = &schedule.kind {
             CronSchedule::from_str(expr)
-                .map_err(|e| RouterError::Invalid(format!("invalid cron `{expr}`: {e}")))?;
+                .map_err(|e| UnifiedError::invalid(format!("invalid cron `{expr}`: {e}")))?;
         }
         if let ScheduleKind::Interval { every_secs } = schedule.kind {
             if every_secs == 0 {
-                return Err(RouterError::Invalid("every_secs must be > 0".into()));
+                return Err(UnifiedError::invalid("every_secs must be > 0"));
             }
         }
         self.items

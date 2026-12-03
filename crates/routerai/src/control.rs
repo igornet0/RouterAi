@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::{Agent, AgentStatus};
 use crate::audit::AuditLog;
-use crate::error::{RouterError, RouterResult};
+use routerai_errors::{Result, UnifiedError};
 use crate::ids::AgentId;
 use crate::lifecycle::{self, PublishValidationReport};
 use crate::runtime::RouterRuntime;
@@ -52,12 +52,12 @@ impl<'a> ControlPlane<'a> {
     }
 
     /// Validate without publishing.
-    pub async fn validate_publish(&self, id: &AgentId) -> RouterResult<PublishValidationReport> {
+    pub async fn validate_publish(&self, id: &AgentId) -> Result<PublishValidationReport> {
         self.runtime.validate_publish(id).await
     }
 
     /// Publish with validation (+ optional test override → audit).
-    pub async fn publish(&self, id: &AgentId, opts: PublishOptions) -> RouterResult<PublishResult> {
+    pub async fn publish(&self, id: &AgentId, opts: PublishOptions) -> Result<PublishResult> {
         let report = self.runtime.validate_publish(id).await?;
         let test_soft_fail = report
             .soft_failures()
@@ -90,9 +90,8 @@ impl<'a> ControlPlane<'a> {
                     serde_json::json!({ "validation": report }),
                 )
                 .await;
-            return Err(RouterError::Policy(
-                "publish blocked by test/regression checks — set override_tests=true to force"
-                    .into(),
+            return Err(UnifiedError::policy_violation(
+                "publish blocked by test/regression checks — set override_tests=true to force",
             ));
         }
 
@@ -129,7 +128,7 @@ impl<'a> ControlPlane<'a> {
     }
 
     /// Pause published agent.
-    pub async fn pause(&self, id: &AgentId, actor: &str) -> RouterResult<Agent> {
+    pub async fn pause(&self, id: &AgentId, actor: &str) -> Result<Agent> {
         let agent = self.get(id).await?;
         let next = lifecycle::transition(&agent, AgentStatus::Paused)?;
         let saved = self.runtime.upsert_agent(next).await?;
@@ -145,7 +144,7 @@ impl<'a> ControlPlane<'a> {
     }
 
     /// Resume paused → published.
-    pub async fn resume(&self, id: &AgentId, actor: &str) -> RouterResult<Agent> {
+    pub async fn resume(&self, id: &AgentId, actor: &str) -> Result<Agent> {
         let agent = self.get(id).await?;
         let next = lifecycle::transition(&agent, AgentStatus::Published)?;
         let saved = self.runtime.upsert_agent(next).await?;
@@ -161,7 +160,7 @@ impl<'a> ControlPlane<'a> {
     }
 
     /// Archive.
-    pub async fn archive(&self, id: &AgentId, actor: &str) -> RouterResult<Agent> {
+    pub async fn archive(&self, id: &AgentId, actor: &str) -> Result<Agent> {
         let agent = self.get(id).await?;
         let next = lifecycle::transition(&agent, AgentStatus::Archived)?;
         let saved = self.runtime.upsert_agent(next).await?;
@@ -177,7 +176,7 @@ impl<'a> ControlPlane<'a> {
     }
 
     /// Mark testing.
-    pub async fn mark_testing(&self, id: &AgentId, actor: &str) -> RouterResult<Agent> {
+    pub async fn mark_testing(&self, id: &AgentId, actor: &str) -> Result<Agent> {
         let agent = self.get(id).await?;
         let next = lifecycle::transition(&agent, AgentStatus::Testing)?;
         let saved = self.runtime.upsert_agent(next).await?;
@@ -193,7 +192,7 @@ impl<'a> ControlPlane<'a> {
     }
 
     /// Mark ready.
-    pub async fn mark_ready(&self, id: &AgentId, actor: &str) -> RouterResult<Agent> {
+    pub async fn mark_ready(&self, id: &AgentId, actor: &str) -> Result<Agent> {
         let agent = self.get(id).await?;
         let next = lifecycle::transition(&agent, AgentStatus::Ready)?;
         let saved = self.runtime.upsert_agent(next).await?;
@@ -214,14 +213,14 @@ impl<'a> ControlPlane<'a> {
         lineage_or_id: &AgentId,
         to_version: u32,
         actor: &str,
-    ) -> RouterResult<Agent> {
+    ) -> Result<Agent> {
         let current = self.get(lineage_or_id).await?;
         let versions = self.runtime.agents().versions(&current.lineage_id).await;
         let target = versions
             .into_iter()
             .find(|v| v.version == to_version)
             .ok_or_else(|| {
-                RouterError::NotFound(format!("version {to_version} not found in lineage"))
+                UnifiedError::not_found(format!("version {to_version} not found in lineage"))
             })?;
         // Pause current published heads in lineage
         for v in self.runtime.agents().versions(&current.lineage_id).await {
@@ -262,11 +261,11 @@ impl<'a> ControlPlane<'a> {
         on
     }
 
-    async fn get(&self, id: &AgentId) -> RouterResult<Agent> {
+    async fn get(&self, id: &AgentId) -> Result<Agent> {
         self.runtime
             .agents()
             .get(id)
             .await
-            .ok_or_else(|| RouterError::NotFound(format!("agent {id}")))
+            .ok_or_else(|| UnifiedError::not_found(format!("agent {id}")))
     }
 }

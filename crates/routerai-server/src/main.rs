@@ -49,6 +49,10 @@ struct Args {
     /// are refused before any request is sent.
     #[arg(long, env = "ROUTERAI_PRICING_FILE")]
     pricing_file: Option<PathBuf>,
+
+    /// Directory scanned for skill packages (`ROUTERAI_SKILLS_DIR`).
+    #[arg(long, env = "ROUTERAI_SKILLS_DIR")]
+    skills_dir: Option<PathBuf>,
 }
 
 #[tokio::main]
@@ -83,13 +87,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let store = SqliteStore::connect(&format!("sqlite://{}?mode=rwc", db_path.display())).await?;
     tracing::info!(db = %db_path.display(), "RouterAi SQLite store ready");
 
-    let runtime = Arc::new(
-        RouterRuntime::builder()
+    let runtime = {
+        let mut builder = RouterRuntime::builder()
             .ai(Arc::clone(&ai))
-            .store(Arc::new(store))
-            .build()
-            .await?,
-    );
+            .store(Arc::new(store));
+        if let Some(dir) = &args.skills_dir {
+            tracing::info!(skills_dir = %dir.display(), "discovering skills");
+            builder = builder.discover_skills(dir);
+        }
+        Arc::new(builder.build().await?)
+    };
+    tracing::info!(skills = runtime.skills().list().await.len(), "skills ready");
 
     let sink = Arc::new(HttpWebhookSink::new(
         runtime.sinks().clone(),
