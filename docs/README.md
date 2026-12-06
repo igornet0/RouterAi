@@ -3,7 +3,7 @@
 Index of project documentation. Start here, then follow the link for the
 topic you need.
 
-For contributing and local setup see [CONTRIBUTING](../CONTRIBUTING);
+For contributing and local setup see [CONTRIBUTING.md](../CONTRIBUTING.md);
 for the test map see [TESTING.md](../TESTING.md). The top-level
 [README.md](../README.md) is the project showcase.
 
