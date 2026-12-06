@@ -492,6 +492,9 @@ fn changes_cmd(args: GitChangesArgs) -> ExitCode {
 }
 
 #[derive(Debug, Args)]
+#[command(
+    after_help = "MESSAGE: --message / -m <S> (required).\nFILES: --files <P>… restricts the commit to already-staged paths.\nDRY RUN: --dry-run previews without mutating the repository.\nPERMISSIONS: this subcommand requires the `git_write` permission in a\n  non-trusted `ToolContext`; the CLI enables it automatically.\n\nExit codes:\n  0  success\n  1  runtime error (io, parse, domain error)\n  2  invalid arguments / unsupported format (incl. deprecated features)"
+)]
 pub struct GitCommitArgs {
     /// Commit message (required).
     #[arg(short = 'm', long = "message")]

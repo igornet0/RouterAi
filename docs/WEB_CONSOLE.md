@@ -1,4 +1,4 @@
-# P11 — RouterAi Web Console
+# RouterAi Web Console
 
 Web UI proves the full loop via **REST + SSE only**. No agent logic in the frontend. No Telegram binding. No n8n canvas.
 
@@ -22,7 +22,7 @@ cargo run -p routerai-server
 
 Dashboard · Agents / Agent Builder · Test Lab · Runs · Events · Handlers · Tools · Costs · Settings
 
-## Acceptance (P11)
+## Acceptance
 
 - Create / edit / delete agent
 - Versioning (`publish`, `revise` → new draft version, same lineage)

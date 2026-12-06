@@ -1,0 +1,27 @@
+Search references to a symbol
+
+Usage: rtools search references [OPTIONS] <SYMBOL> [PATH]
+
+Arguments:
+  <SYMBOL>  Symbol name
+  [PATH]    [default: .]
+
+Options:
+      --include <GLOBS>            
+  -I, --exclude <REGEX>            
+      --include-strings            Include matches inside string literals (regex fallback path only)
+      --max-results <MAX_RESULTS>  [default: 1000]
+      --workspace <WORKSPACE>      Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>            Output format: text | json [default: text]
+      --pretty                     Pretty JSON (only with --format json)
+      --quiet                      Suppress diagnostics on stderr
+  -h, --help                       Print help
+
+INCLUDE: no default extension filter — pass `--include <GLOBS>` to restrict (e.g. `*.rs`).
+EXCLUDE: `-I/--exclude <REGEX>` restricts further.
+STRINGS: matches inside string literals are skipped by default; pass `--include-strings` to keep them.
+
+Exit codes:
+  0  success
+  1  runtime error (io, parse, domain error)
+  2  invalid arguments / unsupported format (incl. deprecated features)

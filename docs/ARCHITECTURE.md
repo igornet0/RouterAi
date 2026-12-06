@@ -1,89 +1,84 @@
-# Architecture — universal_ai
+# RouterAi Architecture
 
-## Goal
+> Project-level architecture: layers, workspace, dependency direction, extension
+> platform. The `universal-ai` model layer has its own crate-level architecture
+> document at [`crates/universal-ai/docs/ARCHITECTURE.md`](../crates/universal-ai/docs/ARCHITECTURE.md).
+> The former `docs/ARCHITECTURE.md` (universal-ai Phase-1 overview) is archived at
+> [`docs/archive/ARCHITECTURE_universal-ai_2026.md`](archive/ARCHITECTURE_universal-ai_2026.md).
 
-`universal_ai` is an infrastructure AI runtime layer (not a thin OpenAI SDK wrapper).
-Applications talk to a unified client; providers are adapters behind a capability system.
-Accounts, keys, balance, usage, cost, routing, and limits are first-class.
+## Separation of concerns
 
-## Layering
+| Layer | Responsibility |
+|-------|----------------|
+| **universal-ai** | Model runtime: providers, accounts, keys, pricing, budget, routing, health, usage |
+| **RouterAi** | Agent runtime: events, handlers, agents, runs, tools, scheduler, eval, API |
+
+**AI models are not the agent runtime.** Agents call models through `universal_ai::AiClient`.
+
+## Lifecycle
 
 ```
-Application / BoardDo / SaaS
-        │
-        ▼
-   AiClient (public API)
-        │
-  ┌─────┼──────────────────────────────┐
-  │ Chat / Stream / Models / Router    │
-  │ Accounts / Keys / Balance / Cost   │
-  │ Usage / Stats / Health / Events    │
-  └─────┼──────────────────────────────┘
-        ▼
-   Provider trait + CapabilityRegistry
-        │
-  ┌─────┼──────────┬──────────┐
-  ▼     ▼          ▼          ▼
-OpenAI DeepSeek Anthropic  OpenAI-compatible …
-        │
-        ▼
-   HttpClient (reqwest, shared)
+CREATE → CONFIGURE → VALIDATE → TEST → PUBLISH → RUN → OBSERVE → EVALUATE → VERSION → ROLLBACK
 ```
 
-## Design rules
+## Core flow (not n8n)
 
-1. **OpenAI-compatible is an adapter**, not the internal model.
-2. **Capabilities gate optional APIs** — unsupported ops return `UnsupportedCapability`.
-3. **Canonical types** live in core; adapters map to/from provider wire formats.
-4. **Pricing is external** — never hardcode live tariffs inside provider adapters.
-5. **Secrets never appear** in `Debug`/`Display`/logs/errors/telemetry.
-6. **Escape hatches** (`extensions` / `raw`) preserve provider-specific features.
-7. **Fallback is side-effect safe** — no auto-retry of ambiguous mutating calls.
+```
+Event → Event Router → Handler → Agent / Workflow / Tool → Result → Event
+```
 
-## Crate layout (Phase 1+)
+## Layers
 
-Workspace starts as:
+```
+UI (Agents / Events / Tools / Runs / Costs)
+        │ REST / WebSocket
+API (Agent / Event / Run / Tool / Plugin / Skill)
+        │
+Agent Runtime (Trigger → Context → Loop → Actions → Memory/Tools/State)
+        │
+Event Runtime (Bus / Scheduler / Handlers / Queues / Retry / DLQ)
+        │
+Extension platform
+  Plugins (tools, host boundary)   Skills (instructions/resources/policy)
+        │
+universal-ai (Providers / Pricing / Budget / Router / Health)
+```
+
+Plugins and skills are separate extension points:
+
+- **Plugin** — executable capability contributed by compiled-in code, with a
+  manifest, permissions, lifecycle and sandboxed tool calls.
+- **Skill** — declarative instructions/resources for a task class, selected per
+  agent/run, with tool and permission constraints.
+
+See [PLUGIN_SYSTEM](PLUGIN_SYSTEM.md) and [SKILL_SYSTEM](SKILL_SYSTEM.md).
+
+## Workspace (v2)
 
 | Crate | Role |
 |-------|------|
-| `universal-ai` | Library: core + providers + account/cost/storage modules |
-| `universal-ai-cli` | `ai` CLI binary |
+| `universal-ai` | Model runtime: providers, accounts, keys, pricing, budget, routing |
+| `universal-ai-cli` | `ai` CLI for the model layer |
+| `routerai` | Core + runtime: events, handlers, agents, runs, tools, eval, storage |
+| `routerai-adapters` | Channel adapters (webhook; Telegram later) |
+| `routerai-server` | REST + SSE API, optional embedded Web Console |
+| `routerai-cli` | `routerai` CLI |
+| `routerai-errors` | Unified error taxonomy, reporting and transport envelopes |
+| `routerai-security` | Permissions, operator policy, cooperative sandbox |
+| `routerai-plugin` | Plugin manifests, host boundary, lifecycle registry, tool contributions |
+| `routerai-skill` | Skill manifests, discovery, selection, activation, prompt rendering |
+| `rtools` | Standalone coding toolbox (not wired into the runtime; see audit) |
+| `web/` | RouterAi Web Console (Vite/React) |
 
-Modules inside `universal-ai` mirror future crate splits so extraction stays cheap.
+Dependency direction: `extensions → security → errors`; `routerai → extensions`;
+`adapters/server → routerai`; `universal-ai` never depends on `routerai`.
 
-```
-src/
-  lib.rs
-  error.rs
-  types/          # ids, messages, chat, usage, cost, balance, health…
-  capability.rs
-  provider.rs     # Provider trait
-  http.rs
-  client/         # AiClient, builders, chat fluent API
-  config.rs
-  retry.rs
-  rate_limit.rs
-  events.rs
-  telemetry.rs
-  secrets/
-  account/
-  pricing/
-  cost/
-  usage/
-  balance/
-  models/
-  router/
-  storage/
-  providers/      # openai, deepseek, anthropic, gemini, openrouter, compatible
-```
+## MVP phases
 
-## Phases
+- **A** — Event, Handler, Agent, Run, Tool, Scheduler, SQLite
+- **B** — Agent execution via universal-ai (usage/cost)
+- **C** — Test Lab (cases, assertions, traces)
+- **D** — REST/WebSocket API
+- **E** — CLI, permissions skeleton, doctor, tests
 
-See README / implementation changelog. Phase 1 delivers end-to-end OpenAI-compatible chat + streaming.
-
-## Public entry points
-
-- `AiClient::builder()`
-- `client.chat()…send()` / `.stream()`
-- `client.models()`, `client.accounts()`, `client.cost()`, `client.stats()`, `client.router()`, `client.monitor()`, `client.events()`
-- `Provider` + `Capability` for extensions
+See `docs/archive/ROUTERAI_TZ_2026.md` for the coding-agent implementation contract.

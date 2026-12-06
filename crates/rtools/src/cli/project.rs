@@ -412,6 +412,9 @@ fn structure_cmd(args: ProjectStructureArgs) -> ExitCode {
 // ---- dependencies ----
 
 #[derive(Debug, Args)]
+#[command(
+    after_help = "KIND: --kind auto (default) | rust | node | python.\n  `auto` detects the manifest in PATH (`Cargo.toml`, `package.json`,\n  `pyproject.toml`). Pass a kind explicitly to disambiguate.\nGRAPH: --with-graph adds a node/edge map; --with-cycles adds cycle list.\n\nExit codes:\n  0  success\n  1  runtime error (io, parse, domain error)\n  2  invalid arguments / unsupported format (incl. deprecated features)"
+)]
 pub struct ProjectDependenciesArgs {
     #[arg(default_value = ".")]
     pub path: String,

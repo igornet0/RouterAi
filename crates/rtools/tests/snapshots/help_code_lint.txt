@@ -1,0 +1,22 @@
+Static analysis via clippy/ruff/eslint
+
+Usage: rtools code lint [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]  [default: .]
+
+Options:
+      --kind <KIND>
+          [default: auto]
+      --timeout-seconds <TIMEOUT_SECONDS>
+          [default: 120]
+      --workspace <WORKSPACE>
+          Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>
+          Output format: text | json [default: text]
+      --pretty
+          Pretty JSON (only with --format json)
+      --quiet
+          Suppress diagnostics on stderr
+  -h, --help
+          Print help

@@ -84,6 +84,7 @@ impl AgentTool for FilesTool {
                 "modified_before_ms": { "type": ["integer", "null"] },
                 "include_hidden": { "type": "boolean" },
                 "respect_gitignore": { "type": "boolean" },
+                "exclude": { "type": "array", "items": { "type": "string" } },
                 "max_results": { "type": "integer", "minimum": 0 }
             }
         })
@@ -124,6 +125,7 @@ impl AgentTool for SymbolsTool {
             "properties": {
                 "path": { "type": "string", "default": "." },
                 "include": { "type": "array", "items": { "type": "string" } },
+                "exclude": { "type": "array", "items": { "type": "string" } },
                 "kind": { "type": "string" },
                 "name_pattern": { "type": "string" },
                 "max_symbols": { "type": "integer", "minimum": 0 }
@@ -166,6 +168,8 @@ impl AgentTool for ReferencesTool {
                 "symbol": { "type": "string" },
                 "path": { "type": "string", "default": "." },
                 "include": { "type": "array", "items": { "type": "string" } },
+                "exclude": { "type": "array", "items": { "type": "string" } },
+                "include_strings": { "type": "boolean" },
                 "max_results": { "type": "integer", "minimum": 0 }
             },
             "required": ["symbol"]

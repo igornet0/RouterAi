@@ -104,3 +104,26 @@ fn missing_path_is_usage_error() {
         .expect("spawn rtools");
     assert_eq!(out.status.code(), Some(2));
 }
+
+/// E3 regression: `ENOENT` errors must mention the workspace so agents
+/// can infer the fix (pass --workspace <root>).
+#[test]
+fn missing_path_error_mentions_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run(dir.path(), &["does_not_exist.txt"]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let s = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        s.contains("workspace"),
+        "expected --workspace hint in error, got: {s}"
+    );
+    assert!(
+        s.contains("not found"),
+        "expected 'not found' in error, got: {s}"
+    );
+}

@@ -1,0 +1,26 @@
+Delete a file or directory
+
+Usage: rtools fs delete [OPTIONS] <PATH>
+
+Arguments:
+  <PATH>  
+
+Options:
+      --recursive              
+      --missing-ok             
+      --preview                
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help
+
+PATH: relative to --workspace.
+RECURSE: --recursive required to remove a non-empty directory.
+PREVIEW: --preview prints what would be deleted; nothing is removed.
+SAFETY: --missing-ok treats `not found` as success (exit 0).
+
+Exit codes:
+  0  success
+  1  runtime error (io, parse, domain error)
+  2  invalid arguments / unsupported format (incl. deprecated features)

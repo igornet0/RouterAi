@@ -1,0 +1,28 @@
+Read a file (whole / by line range / by byte range)
+
+Usage: rtools fs read [OPTIONS] <PATH>
+
+Arguments:
+  <PATH>  File to read (relative to workspace)
+
+Options:
+      --start-line <START_LINE>  
+      --end-line <END_LINE>      
+      --offset <OFFSET>          [default: 0]
+      --limit <LIMIT>            [default: 0]
+      --encoding <ENCODING>      [default: utf-8] [possible values: utf-8, utf-16le, utf-16be]
+      --max-bytes <SIZE>         [default: 2M]
+      --workspace <WORKSPACE>    Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>          Output format: text | json [default: text]
+      --pretty                   Pretty JSON (only with --format json)
+      --quiet                    Suppress diagnostics on stderr
+  -h, --help                     Print help
+
+PATH: relative to --workspace (default `.`).
+SIZE: --max-bytes accepts K/M/G suffix (`2M` = 2 MiB).
+JSON: --format json returns {path, content, start_line, end_line, total_lines, …}.
+
+Exit codes:
+  0  success
+  1  runtime error (io, parse, domain error)
+  2  invalid arguments / unsupported format (incl. deprecated features)

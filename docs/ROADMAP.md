@@ -184,7 +184,7 @@ RouterAi is ready for the remaining projects once it has passed all three.
 ## Extension platform backlog (plugins / skills)
 
 The audit and current implementation are in
-[docs/EXTENSIONS_AUDIT.md](EXTENSIONS_AUDIT.md). This is not a second roadmap;
+[docs/archive/EXTENSIONS_AUDIT_2026-11.md](archive/EXTENSIONS_AUDIT_2026-11.md). This is not a second roadmap;
 it is the extension-specific slice of the same gates.
 
 ### P0 — done

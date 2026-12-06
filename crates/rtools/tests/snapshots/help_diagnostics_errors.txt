@@ -1,0 +1,22 @@
+Normalize errors from cargo check / clippy / ruff / eslint
+
+Usage: rtools diagnostics errors [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]  [default: .]
+
+Options:
+      --source <SRC>
+          
+      --timeout-seconds <TIMEOUT_SECONDS>
+          [default: 300]
+      --workspace <WORKSPACE>
+          Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>
+          Output format: text | json [default: text]
+      --pretty
+          Pretty JSON (only with --format json)
+      --quiet
+          Suppress diagnostics on stderr
+  -h, --help
+          Print help

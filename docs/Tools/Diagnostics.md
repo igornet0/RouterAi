@@ -121,7 +121,17 @@ rtools diagnostics explain src/main.rs 10 --context-lines 3 --format json
 
 ```json
 {
-  "config_files": {"Cargo.toml": true, "rustfmt.toml": false, "clippy.toml": false},
+  "config_files": {
+    "Cargo.toml": true, "package.json": false, "pyproject.toml": false,
+    "setup.py": false, "rustfmt.toml": false, "clippy.toml": false,
+    "Makefile": false
+  },
+  "formats": {
+    "tree": ["text","json","csv","ndjson"],
+    "fs read": ["text","json"],
+    "git changes": ["text","json"],
+    "diagnostics health": ["text","json"]
+  },
   "structure_ok": true,
   "git": {"is_repo": true, "clean": false, "dirty_files": 0},
   "has_tests": true,
@@ -133,8 +143,9 @@ rtools diagnostics explain src/main.rs 10 --context-lines 3 --format json
 
 **Семантика:**
 
-- `config_files` — присутствие `Cargo.toml`, `package.json`, `pyproject.toml`, `rustfmt.toml`, `clippy.toml`, `Makefile`.
-- `structure_ok` — эвристика: `Cargo.toml + src/`, или `package.json`, или `pyproject.toml`.
+- `config_files` — присутствие `Cargo.toml`, `package.json`, `pyproject.toml`, `setup.py`, `rustfmt.toml`, `clippy.toml`, `Makefile`.
+- `formats` — карта поддерживаемых `--format` на подкоманду (34 записи на момент P8; синхронизируется с `validate_format` вручную). Используется агентом, чтобы заранее понять, какие форматы примет подкоманда.
+- `structure_ok` — эвристика: `Cargo.toml + src/`, или `package.json`, или `pyproject.toml`, или `setup.py`.
 - `git.is_repo` — есть `.git/` в корне; `git.clean` и `git.dirty_files` — заглушки (без `git2`, чтобы `diagnostics.health` оставался без `Shell`).
 - `has_tests` — есть `tests/` или `test/`, или `*_test.rs` / `*_test.py` в корне.
 - `has_ci` — `.github/workflows/`, `.gitlab-ci.yml`, `.circleci/`.

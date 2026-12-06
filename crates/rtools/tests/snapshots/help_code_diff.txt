@@ -1,0 +1,26 @@
+Unified diff between two text files (P2; git-based is P5)
+
+Usage: rtools code diff [OPTIONS] <PATH>
+
+Arguments:
+  <PATH>  Path of one side of the diff (used when only one of base/head is set)
+
+Options:
+      --base <BASE>
+          
+      --head <HEAD>
+          
+      --unified-context <UNIFIED_CONTEXT>
+          [default: 3]
+      --max-bytes <SIZE>
+          [default: 2M]
+      --workspace <WORKSPACE>
+          Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>
+          Output format: text | json [default: text]
+      --pretty
+          Pretty JSON (only with --format json)
+      --quiet
+          Suppress diagnostics on stderr
+  -h, --help
+          Print help

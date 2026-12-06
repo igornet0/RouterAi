@@ -1,0 +1,18 @@
+Unified diff
+
+Usage: rtools git diff [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]  [default: .]
+
+Options:
+      --staged                 
+      --base <BASE>            
+      --head <HEAD>            
+      --file <FILE>            
+      --max-bytes <MAX_BYTES>  [default: 2097152]
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help

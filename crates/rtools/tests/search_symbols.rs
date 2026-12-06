@@ -402,7 +402,9 @@ fn symbols_path_outside_workspace_errors() {
 }
 
 #[test]
-fn symbols_non_directory_path_errors() {
+fn symbols_file_path_with_unsupported_ext_returns_empty() {
+    // PR-2: `path` may be a file. A `.txt` file yields no symbols
+    // (unsupported extension), not an error.
     let dir = TempDir::new().unwrap();
     fs::write(dir.path().join("file.txt"), "fn a() {}\n").unwrap();
     let ctx = ctx_for(&dir);
@@ -410,7 +412,45 @@ fn symbols_non_directory_path_errors() {
         path: "file.txt".to_string(),
         ..SearchSymbolsOptions::default()
     };
-    assert!(search_symbols(&ctx, opts).is_err());
+    let report = search_symbols(&ctx, opts).unwrap();
+    assert!(report.symbols.is_empty());
+}
+
+#[test]
+fn symbols_rust_file_path_finds_symbols() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("lib.rs"), "fn alpha() {}\nfn beta() {}\n").unwrap();
+    let ctx = ctx_for(&dir);
+    let opts = SearchSymbolsOptions {
+        path: "lib.rs".to_string(),
+        ..SearchSymbolsOptions::default()
+    };
+    let report = search_symbols(&ctx, opts).unwrap();
+    assert_eq!(report.method, "ast");
+    assert!(report
+        .symbols
+        .iter()
+        .any(|s| s.name == "alpha" && s.path == "lib.rs"));
+    assert!(report
+        .symbols
+        .iter()
+        .any(|s| s.name == "beta" && s.path == "lib.rs"));
+}
+
+#[test]
+fn symbols_file_path_ignores_include_with_warning() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("lib.rs"), "fn inside() {}\n").unwrap();
+    let ctx = ctx_for(&dir);
+    let opts = SearchSymbolsOptions {
+        path: "lib.rs".to_string(),
+        include: vec!["*.py".to_string()], // would exclude lib.rs
+        ..SearchSymbolsOptions::default()
+    };
+    let report = search_symbols(&ctx, opts).unwrap();
+    assert!(report.symbols.iter().any(|s| s.name == "inside"));
+    assert!(!report.warnings.is_empty(), "expected warning");
+    assert!(report.warnings.iter().any(|w| w.contains("--include")));
 }
 
 #[test]
@@ -445,4 +485,166 @@ fn symbols_empty_name_pattern_means_no_filter() {
     };
     let report = search_symbols(&ctx, opts).unwrap();
     assert_eq!(report.symbols.len(), 2);
+}
+
+// --- PR-3 (A1): optional positional SYMBOL ---
+
+#[test]
+fn symbols_symbol_exact_match() {
+    let dir = TempDir::new().unwrap();
+    fs::write(
+        dir.path().join("lib.rs"),
+        "fn cmd_scan() {}\nfn cmd_scan_all() {}\nfn other() {}\n",
+    )
+    .unwrap();
+    let ctx = ctx_for(&dir);
+    let opts = SearchSymbolsOptions {
+        symbol: Some("cmd_scan".to_string()),
+        ..SearchSymbolsOptions::default()
+    };
+    let report = search_symbols(&ctx, opts).unwrap();
+    assert_eq!(report.symbols.len(), 1);
+    assert_eq!(report.symbols[0].name, "cmd_scan");
+}
+
+#[test]
+fn symbols_symbol_treats_regex_metachars_literally() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("lib.rs"), "fn a() {}\nfn aXb() {}\n").unwrap();
+    let ctx = ctx_for(&dir);
+    let opts = SearchSymbolsOptions {
+        symbol: Some("a.b".to_string()),
+        ..SearchSymbolsOptions::default()
+    };
+    let report = search_symbols(&ctx, opts).unwrap();
+    // No symbol is literally named `a.b`; and `a.b` must not be
+    // interpreted as a regex (which would match `aXb`).
+    assert!(report.symbols.is_empty());
+}
+
+#[test]
+fn symbols_symbol_ignored_when_name_pattern_present() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("lib.rs"), "fn foo() {}\nfn bar() {}\n").unwrap();
+    let ctx = ctx_for(&dir);
+    let opts = SearchSymbolsOptions {
+        symbol: Some("foo".to_string()),
+        name_pattern: Some("^b".to_string()),
+        ..SearchSymbolsOptions::default()
+    };
+    let report = search_symbols(&ctx, opts).unwrap();
+    assert_eq!(report.symbols.len(), 1);
+    assert_eq!(report.symbols[0].name, "bar");
+}
+
+#[test]
+fn symbols_empty_symbol_means_no_filter() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("lib.rs"), "fn a() {}\nfn b() {}\n").unwrap();
+    let ctx = ctx_for(&dir);
+    let opts = SearchSymbolsOptions {
+        symbol: Some(String::new()),
+        ..SearchSymbolsOptions::default()
+    };
+    let report = search_symbols(&ctx, opts).unwrap();
+    assert_eq!(report.symbols.len(), 2);
+}
+
+#[test]
+fn symbols_symbol_with_restricted_path() {
+    let dir = TempDir::new().unwrap();
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("src/a.rs"), "fn target() {}\n").unwrap();
+    fs::write(dir.path().join("b.rs"), "fn target() {}\n").unwrap();
+    let ctx = ctx_for(&dir);
+    let opts = SearchSymbolsOptions {
+        symbol: Some("target".to_string()),
+        path: "src".to_string(),
+        ..SearchSymbolsOptions::default()
+    };
+    let report = search_symbols(&ctx, opts).unwrap();
+    assert_eq!(report.symbols.len(), 1);
+    assert_eq!(report.symbols[0].path, "src/a.rs");
+}
+
+// --- PR-4 (B2): deterministic sort ---
+
+// --- PR-7 (D5): `--exclude` ---
+
+#[test]
+fn symbols_exclude_filters() {
+    let dir = TempDir::new().unwrap();
+    fs::create_dir(dir.path().join("vendor")).unwrap();
+    fs::write(dir.path().join("vendor/lib.rs"), "fn in_vendor() {}\n").unwrap();
+    fs::write(dir.path().join("src.rs"), "fn in_src() {}\n").unwrap();
+    let ctx = ctx_for(&dir);
+    let opts = SearchSymbolsOptions {
+        exclude: vec!["vendor".to_string()],
+        ..SearchSymbolsOptions::default()
+    };
+    let report = search_symbols(&ctx, opts).unwrap();
+    assert!(report.symbols.iter().any(|s| s.name == "in_src"));
+    assert!(!report.symbols.iter().any(|s| s.name == "in_vendor"));
+}
+
+#[test]
+fn symbols_file_path_ignores_exclude_with_warning() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("lib.rs"), "fn inside() {}\n").unwrap();
+    let ctx = ctx_for(&dir);
+    let opts = SearchSymbolsOptions {
+        path: "lib.rs".to_string(),
+        exclude: vec!["lib\\.rs".to_string()],
+        ..SearchSymbolsOptions::default()
+    };
+    let report = search_symbols(&ctx, opts).unwrap();
+    assert!(report.symbols.iter().any(|s| s.name == "inside"));
+    assert!(!report.warnings.is_empty(), "expected warning");
+    assert!(report.warnings.iter().any(|w| w.contains("--exclude")));
+}
+
+#[test]
+fn symbols_deterministic_across_runs() {
+    let dir = TempDir::new().unwrap();
+    fs::create_dir_all(dir.path().join("a")).unwrap();
+    fs::create_dir_all(dir.path().join("b")).unwrap();
+    fs::write(dir.path().join("a/one.rs"), "fn zeta() {}\nfn alpha() {}\n").unwrap();
+    fs::write(dir.path().join("b/two.rs"), "struct Beta;\nstruct Gamma;\n").unwrap();
+    fs::write(dir.path().join("root.py"), "def delta():\n    pass\n").unwrap();
+    let ctx = ctx_for(&dir);
+    let r1 = search_symbols(&ctx, SearchSymbolsOptions::default()).unwrap();
+    let r2 = search_symbols(&ctx, SearchSymbolsOptions::default()).unwrap();
+    let keys1: Vec<_> = r1
+        .symbols
+        .iter()
+        .map(|s| {
+            (
+                s.path.clone(),
+                s.line,
+                s.column,
+                s.kind.clone(),
+                s.name.clone(),
+            )
+        })
+        .collect();
+    let keys2: Vec<_> = r2
+        .symbols
+        .iter()
+        .map(|s| {
+            (
+                s.path.clone(),
+                s.line,
+                s.column,
+                s.kind.clone(),
+                s.name.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(keys1, keys2, "two runs must return the same order");
+    let mut sorted = keys1.clone();
+    sorted.sort();
+    assert_eq!(
+        keys1, sorted,
+        "symbols must be sorted by (path, line, column, kind, name)"
+    );
 }

@@ -1,0 +1,15 @@
+Context around a file:line with containing symbol
+
+Usage: rtools diagnostics explain [OPTIONS] <PATH> <LINE>
+
+Arguments:
+  <PATH>  
+  <LINE>  
+
+Options:
+      --context-lines <CONTEXT_LINES>  [default: 5]
+      --workspace <WORKSPACE>          Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>                Output format: text | json [default: text]
+      --pretty                         Pretty JSON (only with --format json)
+      --quiet                          Suppress diagnostics on stderr
+  -h, --help                           Print help

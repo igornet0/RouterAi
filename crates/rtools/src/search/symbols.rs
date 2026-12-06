@@ -6,6 +6,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::context::ToolContext;
+use crate::filesystem::tree::filters::FileFilters;
 use crate::security::WorkspaceSecurity;
 
 use super::error::SearchError;
@@ -16,8 +17,15 @@ use super::symbols_ast;
 pub struct SearchSymbolsOptions {
     pub path: String,
     pub include: Vec<String>,
+    /// Exclude regexes, matched against the relative path or any component.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude: Vec<String>,
     pub kind: Option<String>,
     pub name_pattern: Option<String>,
+    /// Exact full-name filter (positional `SYMBOL` on the CLI).
+    /// Ignored when `name_pattern` is set. `None` or empty = no filter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<String>,
     pub max_symbols: u64,
 }
 
@@ -25,15 +33,14 @@ impl Default for SearchSymbolsOptions {
     fn default() -> Self {
         Self {
             path: ".".to_string(),
-            include: vec![
-                "*.rs".to_string(),
-                "*.py".to_string(),
-                "*.js".to_string(),
-                "*.ts".to_string(),
-                "*.tsx".to_string(),
-            ],
+            include: super::defaults::DEFAULT_INCLUDE_SYMBOLS
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            exclude: Vec::new(),
             kind: None,
             name_pattern: None,
+            symbol: None,
             max_symbols: 10_000,
         }
     }
@@ -55,6 +62,10 @@ pub struct SearchSymbolsReport {
     pub symbols: Vec<Symbol>,
     pub truncated: bool,
     pub method: String,
+    /// Non-fatal notices (e.g. `--include` ignored for single-file roots).
+    /// Skipped in JSON when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 enum VisibilityStyle {
@@ -230,46 +241,60 @@ pub fn search_symbols(
     options: SearchSymbolsOptions,
 ) -> Result<SearchSymbolsReport, SearchError> {
     let root = WorkspaceSecurity::resolve_existing(ctx, &options.path)?;
-    if !root.is_dir() {
+    let single = root.is_file();
+    let mut warnings: Vec<String> = Vec::new();
+    if single {
+        if !options.include.is_empty() {
+            warnings.push("`--include` is ignored when `path` is a file".into());
+        }
+        if !options.exclude.is_empty() {
+            warnings.push("`--exclude` is ignored when `path` is a file".into());
+        }
+    } else if !root.is_dir() {
         return Err(SearchError::NotADirectory(options.path.clone()));
     }
+
     let includes = compile_includes(&options.include)?;
+    let exclude_filters: Option<FileFilters> = if single || options.exclude.is_empty() {
+        None
+    } else {
+        Some(
+            FileFilters::new(&options.exclude, &[])
+                .map_err(|e| SearchError::InvalidArgument(format!("exclude filters: {e}")))?,
+        )
+    };
+    // A1: `--name-pattern` wins; fall back to the positional `symbol`
+    // as an exact full-name match. Empty strings mean "no filter".
     let name_filter: Option<Regex> = match options.name_pattern.as_deref() {
         Some(p) if !p.is_empty() => Some(Regex::new(p)?),
-        _ => None,
+        _ => match options.symbol.as_deref() {
+            Some(s) if !s.is_empty() => Some(Regex::new(&format!("^{}$", regex::escape(s)))?),
+            _ => None,
+        },
     };
-    let kind_filter: Option<&str> = options.kind.as_deref().filter(|s| !s.is_empty());
+    let kind_filter: Option<String> = options
+        .kind
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
 
-    let mut walker = WalkBuilder::new(&root);
-    walker
-        .threads(1)
-        .hidden(true)
-        .git_ignore(true)
-        .git_global(true)
-        .git_exclude(true)
-        .require_git(false);
+    let rust_pats = rust_patterns()?;
+    let py_pats = python_patterns()?;
+    let js_pats = js_patterns()?;
 
     let mut symbols: Vec<Symbol> = Vec::new();
     let limit = options.max_symbols;
     let mut truncated = false;
     let mut used_ast = false;
 
-    'outer: for entry in walker.build().filter_map(Result::ok) {
-        let path = entry.path();
-        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
-            continue;
-        }
+    let mut scan_file = |path: &std::path::Path| -> bool {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
         if !matches!(ext, "rs" | "py" | "js" | "ts" | "tsx") {
-            continue;
+            return false;
         }
         let rel = rel_path(ctx, path);
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if !path_included(&includes, &rel, name) {
-            continue;
-        }
         let Ok(content) = std::fs::read_to_string(path) else {
-            continue;
+            return false;
         };
 
         // P9: prefer AST for `.rs` files. Fall back to regex on parse error.
@@ -277,8 +302,8 @@ pub fn search_symbols(
             if let Ok(ast_syms) = symbols_ast::extract_rust_symbols(&content, &rel) {
                 used_ast = true;
                 for s in ast_syms {
-                    if let Some(k) = kind_filter {
-                        if s.kind != k {
+                    if let Some(k) = &kind_filter {
+                        if &s.kind != k {
                             continue;
                         }
                     }
@@ -289,23 +314,23 @@ pub fn search_symbols(
                     }
                     if limit > 0 && symbols.len() as u64 >= limit {
                         truncated = true;
-                        break 'outer;
+                        return true;
                     }
                     symbols.push(s);
                 }
-                continue;
+                return false;
             }
         }
 
         let (patterns, style) = match ext {
-            "rs" => (rust_patterns()?, VisibilityStyle::Rust),
-            "py" => (python_patterns()?, VisibilityStyle::Python),
-            _ => (js_patterns()?, VisibilityStyle::JsTs),
+            "rs" => (&rust_pats, VisibilityStyle::Rust),
+            "py" => (&py_pats, VisibilityStyle::Python),
+            _ => (&js_pats, VisibilityStyle::JsTs),
         };
         for (i, line) in content.lines().enumerate() {
-            if let Some((name, kind, vis)) = extract_symbol(line, &patterns, &style) {
-                if let Some(k) = kind_filter {
-                    if kind.as_str() != k {
+            if let Some((name, kind, vis)) = extract_symbol(line, patterns, &style) {
+                if let Some(k) = &kind_filter {
+                    if &kind != k {
                         continue;
                     }
                 }
@@ -316,7 +341,7 @@ pub fn search_symbols(
                 }
                 if limit > 0 && symbols.len() as u64 >= limit {
                     truncated = true;
-                    break 'outer;
+                    return true;
                 }
                 let column = line.find(&name).map(|idx| idx as u64 + 1).unwrap_or(1);
                 symbols.push(Symbol {
@@ -329,13 +354,58 @@ pub fn search_symbols(
                 });
             }
         }
+        false
+    };
+
+    if single {
+        scan_file(&root);
+    } else {
+        let mut walker = WalkBuilder::new(&root);
+        walker
+            .threads(1)
+            .hidden(true)
+            .git_ignore(true)
+            .git_global(true)
+            .git_exclude(true)
+            .require_git(false);
+
+        'outer: for entry in walker.build().filter_map(Result::ok) {
+            let path = entry.path();
+            if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+                continue;
+            }
+            let rel = rel_path(ctx, path);
+            if let Some(filters) = &exclude_filters {
+                if filters.is_excluded_path(std::path::Path::new(&rel)) {
+                    continue;
+                }
+            }
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if !path_included(&includes, &rel, name) {
+                continue;
+            }
+            if scan_file(path) {
+                break 'outer;
+            }
+        }
     }
+
+    // B2: deterministic ordering — walker order is unspecified across runs.
+    symbols.sort_by(|a, b| {
+        a.path
+            .cmp(&b.path)
+            .then(a.line.cmp(&b.line))
+            .then(a.column.cmp(&b.column))
+            .then(a.kind.cmp(&b.kind))
+            .then(a.name.cmp(&b.name))
+    });
 
     let method = if used_ast { "ast" } else { "regex" };
     Ok(SearchSymbolsReport {
         symbols,
         truncated,
         method: method.to_string(),
+        warnings,
     })
 }
 

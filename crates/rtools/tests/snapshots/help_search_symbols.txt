@@ -1,0 +1,36 @@
+Search symbols (functions, structs, classes, ...)
+
+Usage: rtools search symbols [OPTIONS] [SYMBOL] [PATH]
+
+Arguments:
+  [SYMBOL]  Symbol name (exact match by default; use --name-pattern for regex). Optional — omit to scan all symbols
+  [PATH]    [default: .]
+
+Options:
+      --include <GLOBS>              
+  -I, --exclude <REGEX>              
+      --kind <KIND>                  
+      --name-pattern <NAME_PATTERN>  
+      --max-symbols <MAX_SYMBOLS>    [default: 10000]
+      --workspace <WORKSPACE>        Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>              Output format: text | json [default: text]
+      --pretty                       Pretty JSON (only with --format json)
+      --quiet                        Suppress diagnostics on stderr
+  -h, --help                         Print help
+
+SYMBOL is optional. If provided, it matches by exact full name (not as a regex); use --name-pattern for regex filtering.
+
+INCLUDE: default filter = `*.rs`, `*.py`, `*.js`, `*.ts`, `*.tsx` — pass `--include <GLOBS>` to override.
+EXCLUDE: `-I/--exclude <REGEX>` restricts further.
+
+To scan a directory without a name filter, omit SYMBOL or pass an empty one:
+  rtools search symbols                          # all symbols
+  rtools search symbols cmd_scan                 # symbols named cmd_scan
+  rtools search symbols cmd_scan src/            # named cmd_scan, under src/
+  rtools search symbols --name-pattern '^cmd_'   # regex filter
+  rtools search symbols '' src/                  # all symbols under src/
+
+Exit codes:
+  0  success
+  1  runtime error (io, parse, domain error)
+  2  invalid arguments / unsupported format (incl. deprecated features)

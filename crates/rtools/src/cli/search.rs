@@ -36,6 +36,9 @@ pub fn run(cmd: SearchCmd) -> ExitCode {
 }
 
 #[derive(Debug, Args)]
+#[command(
+    after_help = "INCLUDE: no default file filter — pass `--include <GLOBS>` to restrict (e.g. `*.rs`).\nEXCLUDE: `-I/--exclude <REGEX>` restricts further.\n\nExit codes:\n  0  success\n  1  runtime error (io, parse, domain error)\n  2  invalid arguments / unsupported format (incl. deprecated features)"
+)]
 pub struct SearchTextArgs {
     /// Regex pattern.
     pub pattern: String,
@@ -99,6 +102,11 @@ fn text_cmd(args: SearchTextArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    if !args.common.quiet {
+        for w in &report.warnings {
+            eprintln!("warning: {w}");
+        }
+    }
     match fmt {
         ReportFormat::Text => {
             print!("{}", crate::search::text::format_text(&report));
@@ -132,6 +140,9 @@ fn text_cmd(args: SearchTextArgs) -> ExitCode {
 }
 
 #[derive(Debug, Args)]
+#[command(
+    after_help = "FILTERS: combine `--name <GLOB>`, `--extension <EXT>`, `--min-size`, `--max-size`, `--modified-after-ms`, `--modified-before-ms`. No implicit include filter — pass `--name` / `--extension` to scope results.\nEXCLUDE: `-I/--exclude <REGEX>` restricts further.\n\nExit codes:\n  0  success\n  1  runtime error (io, parse, domain error)\n  2  invalid arguments / unsupported format (incl. deprecated features)"
+)]
 pub struct SearchFilesArgs {
     #[arg(default_value = ".")]
     pub path: String,
@@ -151,6 +162,8 @@ pub struct SearchFilesArgs {
     pub hidden: bool,
     #[arg(long)]
     pub no_ignore: bool,
+    #[arg(short = 'I', long = "exclude", value_name = "REGEX")]
+    pub exclude: Vec<String>,
     #[arg(long, default_value_t = 10_000)]
     pub max_results: u64,
     #[command(flatten)]
@@ -186,6 +199,7 @@ fn files_cmd(args: SearchFilesArgs) -> ExitCode {
         modified_before_ms: args.modified_before_ms,
         include_hidden: args.hidden,
         respect_gitignore: !args.no_ignore,
+        exclude: args.exclude,
         max_results: args.max_results,
     };
     let report = match search_files(&ctx, opts) {
@@ -197,6 +211,11 @@ fn files_cmd(args: SearchFilesArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    if !args.common.quiet {
+        for w in &report.warnings {
+            eprintln!("warning: {w}");
+        }
+    }
     match fmt {
         ReportFormat::Text => {
             print!("{}", crate::search::files::format_text(&report));
@@ -232,11 +251,19 @@ fn files_cmd(args: SearchFilesArgs) -> ExitCode {
 }
 
 #[derive(Debug, Args)]
+#[command(
+    after_help = "SYMBOL is optional. If provided, it matches by exact full name (not as a regex); use --name-pattern for regex filtering.\n\nINCLUDE: default filter = `*.rs`, `*.py`, `*.js`, `*.ts`, `*.tsx` — pass `--include <GLOBS>` to override.\nEXCLUDE: `-I/--exclude <REGEX>` restricts further.\n\nTo scan a directory without a name filter, omit SYMBOL or pass an empty one:\n  rtools search symbols                          # all symbols\n  rtools search symbols cmd_scan                 # symbols named cmd_scan\n  rtools search symbols cmd_scan src/            # named cmd_scan, under src/\n  rtools search symbols --name-pattern '^cmd_'   # regex filter\n  rtools search symbols '' src/                  # all symbols under src/\n\nExit codes:\n  0  success\n  1  runtime error (io, parse, domain error)\n  2  invalid arguments / unsupported format (incl. deprecated features)"
+)]
 pub struct SearchSymbolsArgs {
+    /// Symbol name (exact match by default; use --name-pattern for regex).
+    /// Optional — omit to scan all symbols.
+    pub symbol: Option<String>,
     #[arg(default_value = ".")]
     pub path: String,
     #[arg(long, value_name = "GLOBS")]
     pub include: Vec<String>,
+    #[arg(short = 'I', long = "exclude", value_name = "REGEX")]
+    pub exclude: Vec<String>,
     #[arg(long)]
     pub kind: Option<String>,
     #[arg(long)]
@@ -275,11 +302,22 @@ fn symbols_cmd(args: SearchSymbolsArgs) -> ExitCode {
     } else {
         includes
     };
+    // C1: `--name-pattern` wins over positional `SYMBOL`; warn if both were given.
+    let symbol = if args.symbol.is_some() && args.name_pattern.is_some() {
+        if !args.common.quiet {
+            eprintln!("warning: positional SYMBOL ignored because --name-pattern was provided");
+        }
+        None
+    } else {
+        args.symbol
+    };
     let opts = SearchSymbolsOptions {
         path: args.path,
         include,
+        exclude: args.exclude,
         kind: args.kind,
         name_pattern: args.name_pattern,
+        symbol,
         max_symbols: args.max_symbols,
     };
     let report = match search_symbols(&ctx, opts) {
@@ -291,6 +329,11 @@ fn symbols_cmd(args: SearchSymbolsArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    if !args.common.quiet {
+        for w in &report.warnings {
+            eprintln!("warning: {w}");
+        }
+    }
     match fmt {
         ReportFormat::Text => {
             print!("{}", crate::search::symbols::format_text(&report));
@@ -326,6 +369,9 @@ fn symbols_cmd(args: SearchSymbolsArgs) -> ExitCode {
 }
 
 #[derive(Debug, Args)]
+#[command(
+    after_help = "INCLUDE: no default extension filter — pass `--include <GLOBS>` to restrict (e.g. `*.rs`).\nEXCLUDE: `-I/--exclude <REGEX>` restricts further.\nSTRINGS: matches inside string literals are skipped by default; pass `--include-strings` to keep them.\n\nExit codes:\n  0  success\n  1  runtime error (io, parse, domain error)\n  2  invalid arguments / unsupported format (incl. deprecated features)"
+)]
 pub struct SearchReferencesArgs {
     /// Symbol name.
     pub symbol: String,
@@ -333,6 +379,11 @@ pub struct SearchReferencesArgs {
     pub path: String,
     #[arg(long, value_name = "GLOBS")]
     pub include: Vec<String>,
+    #[arg(short = 'I', long = "exclude", value_name = "REGEX")]
+    pub exclude: Vec<String>,
+    /// Include matches inside string literals (regex fallback path only).
+    #[arg(long)]
+    pub include_strings: bool,
     #[arg(long, default_value_t = 1000)]
     pub max_results: u64,
     #[command(flatten)]
@@ -366,6 +417,8 @@ fn references_cmd(args: SearchReferencesArgs) -> ExitCode {
         symbol: args.symbol,
         path: args.path,
         include: includes,
+        exclude: args.exclude,
+        include_strings: args.include_strings,
         max_results: args.max_results,
     };
     let report = match search_references(&ctx, opts) {
@@ -377,6 +430,11 @@ fn references_cmd(args: SearchReferencesArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    if !args.common.quiet {
+        for w in &report.warnings {
+            eprintln!("warning: {w}");
+        }
+    }
     match fmt {
         ReportFormat::Text => {
             print!("{}", crate::search::references::format_text(&report));

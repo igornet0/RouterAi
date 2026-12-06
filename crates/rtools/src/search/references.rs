@@ -6,6 +6,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::context::ToolContext;
+use crate::filesystem::tree::filters::FileFilters;
 use crate::security::WorkspaceSecurity;
 
 use super::error::SearchError;
@@ -32,6 +33,12 @@ pub struct SearchReferencesOptions {
     pub symbol: String,
     pub path: String,
     pub include: Vec<String>,
+    /// Exclude regexes, matched against the relative path or any component.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude: Vec<String>,
+    /// When `true`, matches inside string literals are kept on the regex
+    /// fallback path. The AST path is naturally string-free regardless.
+    pub include_strings: bool,
     pub max_results: u64,
 }
 
@@ -41,6 +48,8 @@ impl Default for SearchReferencesOptions {
             symbol: String::new(),
             path: ".".to_string(),
             include: Vec::new(),
+            exclude: Vec::new(),
+            include_strings: false,
             max_results: 1000,
         }
     }
@@ -61,6 +70,10 @@ pub struct SearchReferencesReport {
     pub count: u64,
     pub truncated: bool,
     pub method: String,
+    /// Non-fatal notices (e.g. `--include` ignored for single-file roots).
+    /// Skipped in JSON when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// Heuristic: returns true if `byte_pos` falls inside a single- or
@@ -190,68 +203,70 @@ pub fn search_references(
         return Err(SearchError::InvalidArgument("symbol is required".into()));
     }
     let root = WorkspaceSecurity::resolve_existing(ctx, &options.path)?;
-    if !root.is_dir() {
+    let single = root.is_file();
+    let mut warnings: Vec<String> = Vec::new();
+    if single {
+        if !options.include.is_empty() {
+            warnings.push("`--include` is ignored when `path` is a file".into());
+        }
+        if !options.exclude.is_empty() {
+            warnings.push("`--exclude` is ignored when `path` is a file".into());
+        }
+    } else if !root.is_dir() {
         return Err(SearchError::NotADirectory(options.path.clone()));
     }
     let includes = compile_includes(&options.include)?;
+    let exclude_filters: Option<FileFilters> = if single || options.exclude.is_empty() {
+        None
+    } else {
+        Some(
+            FileFilters::new(&options.exclude, &[])
+                .map_err(|e| SearchError::InvalidArgument(format!("exclude filters: {e}")))?,
+        )
+    };
     let word_re = Regex::new(&format!(r"\b{}\b", regex::escape(&options.symbol)))?;
     let call_re = Regex::new(&format!(r"\b{}\s*\(", regex::escape(&options.symbol)))?;
-
-    let mut walker = WalkBuilder::new(&root);
-    walker
-        .threads(1)
-        .hidden(true)
-        .git_ignore(true)
-        .git_global(true)
-        .git_exclude(true)
-        .require_git(false);
 
     let mut references: Vec<Reference> = Vec::new();
     let limit = options.max_results;
     let mut truncated = false;
     let mut used_ast = false;
     let symbol_is_ident = is_rust_ident(&options.symbol);
+    let symbol_owned = options.symbol.clone();
+    let include_strings = options.include_strings;
 
-    'outer: for entry in walker.build().filter_map(Result::ok) {
-        let path = entry.path();
-        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
-            continue;
-        }
+    let mut scan_file = |path: &std::path::Path| -> bool {
         let rel = rel_path(ctx, path);
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if !path_included(&includes, &rel, name) {
-            continue;
-        }
         let Ok(content) = std::fs::read_to_string(path) else {
-            continue;
+            return false;
         };
 
         // P9b: AST for identifier symbols in `.rs` files. Falls back to
         // regex for non-Rust files, non-identifier symbols, and parse errors.
         if symbol_is_ident && path.extension().and_then(|e| e.to_str()) == Some("rs") {
             if let Ok(ast_refs) =
-                references_ast::extract_rust_references(&content, &rel, &options.symbol)
+                references_ast::extract_rust_references(&content, &rel, &symbol_owned)
             {
                 used_ast = true;
                 for r in ast_refs {
                     if limit > 0 && references.len() as u64 >= limit {
                         truncated = true;
-                        break 'outer;
+                        return true;
                     }
                     references.push(r);
                 }
-                continue;
+                return false;
             }
         }
 
         for (i, line) in content.lines().enumerate() {
             for m in word_re.find_iter(line) {
-                if is_inside_string(line, m.start()) {
+                if !include_strings && is_inside_string(line, m.start()) {
                     continue;
                 }
                 if limit > 0 && references.len() as u64 >= limit {
                     truncated = true;
-                    break 'outer;
+                    return true;
                 }
                 let kind = classify(line, &call_re, m.start());
                 references.push(Reference {
@@ -263,6 +278,40 @@ pub fn search_references(
                 });
             }
         }
+        false
+    };
+
+    if single {
+        scan_file(&root);
+    } else {
+        let mut walker = WalkBuilder::new(&root);
+        walker
+            .threads(1)
+            .hidden(true)
+            .git_ignore(true)
+            .git_global(true)
+            .git_exclude(true)
+            .require_git(false);
+
+        'outer: for entry in walker.build().filter_map(Result::ok) {
+            let path = entry.path();
+            if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+                continue;
+            }
+            let rel = rel_path(ctx, path);
+            if let Some(filters) = &exclude_filters {
+                if filters.is_excluded_path(std::path::Path::new(&rel)) {
+                    continue;
+                }
+            }
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if !path_included(&includes, &rel, name) {
+                continue;
+            }
+            if scan_file(path) {
+                break 'outer;
+            }
+        }
     }
 
     let count = references.len() as u64;
@@ -272,6 +321,7 @@ pub fn search_references(
         count,
         truncated,
         method: method.to_string(),
+        warnings,
     })
 }
 

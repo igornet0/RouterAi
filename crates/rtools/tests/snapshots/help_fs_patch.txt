@@ -1,0 +1,52 @@
+Patch a file (replace / line_range / insert / delete)
+
+Usage: rtools fs patch [OPTIONS] <PATH>
+
+Arguments:
+  <PATH>  
+
+Options:
+      --mode <MODE>
+          [default: replace] [possible values: replace, line-range, insert, delete]
+      --old-string <OLD_STRING>
+          
+      --new-string <NEW_STRING>
+          
+      --replace-all
+          
+      --start-line <START_LINE>
+          
+      --end-line <END_LINE>
+          
+      --new-content <NEW_CONTENT>
+          
+      --anchor <ANCHOR>
+          
+      --line <LINE>
+          
+      --position <POSITION>
+          [default: before] [possible values: before, after]
+      --expected-content <EXPECTED_CONTENT>
+          
+      --workspace <WORKSPACE>
+          Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>
+          Output format: text | json [default: text]
+      --pretty
+          Pretty JSON (only with --format json)
+      --quiet
+          Suppress diagnostics on stderr
+  -h, --help
+          Print help
+
+MODES:
+  replace    --old-string <S> --new-string <S> [--replace-all]
+  line_range --start-line <N> --end-line <N> --new-content <S>
+  insert     --anchor <S> | --line <N>  (--position before|after)  --new-content <S>
+  delete     --start-line <N> --end-line <N>
+GUARD: --expected-content <S> aborts if the file no longer contains <S>.
+
+Exit codes:
+  0  success
+  1  runtime error (io, parse, domain error)
+  2  invalid arguments / unsupported format (incl. deprecated features)

@@ -14,12 +14,12 @@
 | `code` | `code.diff` | `rtools code diff` | ✅ | **стабильно** (P2) |
 | `code` | `code.analyze`, `code.lint`, `code.format` | `rtools code analyze/lint/format` | ✅ | **стабильно** (P8) |
 | `project` | `project.detect/scan/stats/anomalies/structure/dependencies` | `rtools project <sub>` | ✅ | **стабильно** (P3) |
-| `git` | `git.status/diff/log/blame/branch` | `rtools git <sub>` | ✅ | **стабильно** (P5, read-only) |
+| `git` | `git.status/diff/log/blame/branch/changes` | `rtools git <sub>` | ✅ | **стабильно** (P5, read-only) |
 | `git` | `git.commit` | `rtools git commit` | ✅ | **стабильно** (P6, `GitWrite`) |
 | `exec` | `exec.command/build/test/check` | `rtools exec <sub>` | ✅ | **стабильно** (P7) |
 | `diagnostics` | `diagnostics.errors/explain/health` | `rtools diagnostics <sub>` | ✅ | **стабильно** (P8) |
 
-Итого — **33 инструмента**.
+Итого — **34 инструмента**.
 
 Подробная спека — в доменных документах ниже.
 
@@ -30,7 +30,7 @@
 - [`Search.md`](./Search.md) — `search.text`, `search.files` (P1); `search.symbols`, `search.references` (P4, regex MVP).
 - [`Code.md`](./Code.md) — `code.diff` (P2); `code.analyze`, `code.lint`, `code.format` (P8).
 - [`Project.md`](./Project.md) — `project.*` (P3).
-- [`Git.md`](./Git.md) — `git.status`, `git.diff`, `git.log`, `git.blame`, `git.branch` (P5); `git.commit` (P6, `GitWrite`).
+- [`Git.md`](./Git.md) — `git.status`, `git.diff`, `git.log`, `git.blame`, `git.branch`, `git.changes` (P5); `git.commit` (P6, `GitWrite`).
 - [`Exec.md`](./Exec.md) — `exec.command`, `exec.build`, `exec.test`, `exec.check` (P7) + `ShellPolicy`.
 - [`Diagnostics.md`](./Diagnostics.md) — `diagnostics.errors`, `diagnostics.explain`, `diagnostics.health` (P8).
 

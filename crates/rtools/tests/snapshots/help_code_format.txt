@@ -1,0 +1,33 @@
+Formatting check via rustfmt/ruff/prettier
+
+Usage: rtools code format [OPTIONS] [PATH]...
+
+Arguments:
+  [PATH]...  
+
+Options:
+      --kind <KIND>
+          [default: auto]
+      --write
+          Apply formatting (default: --check only)
+      --timeout-seconds <TIMEOUT_SECONDS>
+          [default: 60]
+      --workspace <WORKSPACE>
+          Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>
+          Output format: text | json [default: text]
+      --pretty
+          Pretty JSON (only with --format json)
+      --quiet
+          Suppress diagnostics on stderr
+  -h, --help
+          Print help
+
+DEFAULT: check-only. Exits 1 when formatting would change any file.
+WRITE: --write applies formatting in place (mutates files).
+KIND: --kind auto (default) | rust | python | node.
+
+Exit codes:
+  0  success
+  1  runtime error (io, parse, domain error)
+  2  invalid arguments / unsupported format (incl. deprecated features)

@@ -53,6 +53,10 @@ pub struct SearchTextReport {
     pub matches: Vec<TextMatch>,
     pub count: u64,
     pub truncated: bool,
+    /// Non-fatal notices (e.g. `--include` ignored for single-file roots).
+    /// Skipped in JSON when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 pub fn search_text(
@@ -67,38 +71,36 @@ pub fn search_text(
         .build()?;
 
     let root = WorkspaceSecurity::resolve_existing(ctx, &options.path)?;
-    if !root.is_dir() {
+    let single = root.is_file();
+    let mut warnings: Vec<String> = Vec::new();
+    if single {
+        if !options.include.is_empty() {
+            warnings.push("`--include` is ignored when `path` is a file".into());
+        }
+        if !options.exclude.is_empty() {
+            warnings.push("`--exclude` is ignored when `path` is a file".into());
+        }
+    } else if !root.is_dir() {
         return Err(SearchError::NotADirectory(options.path.clone()));
     }
 
-    let filters = FileFilters::new(&options.exclude, &options.include)
-        .map_err(|e| SearchError::InvalidArgument(format!("filters: {e}")))?;
+    let filters = if single {
+        None
+    } else {
+        Some(
+            FileFilters::new(&options.exclude, &options.include)
+                .map_err(|e| SearchError::InvalidArgument(format!("filters: {e}")))?,
+        )
+    };
 
-    let mut walker = WalkBuilder::new(&root);
-    walker
-        .threads(1)
-        .hidden(true)
-        .git_ignore(true)
-        .git_global(true)
-        .git_exclude(true);
-
-    let mut matches: Vec<TextMatch> = Vec::new();
     let limit = options.max_results;
     let cb = options.context_before as usize;
     let ca = options.context_after as usize;
+    let mut matches: Vec<TextMatch> = Vec::new();
 
-    'outer: for entry in walker.build().filter_map(Result::ok) {
-        let path = entry.path();
-        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
-            continue;
-        }
-        let rel = rel_path(ctx, path);
-        let rel_p = std::path::Path::new(&rel);
-        if filters.is_excluded_path(rel_p) || !filters.is_included_path(rel_p) {
-            continue;
-        }
+    let mut scan_file = |path: &std::path::Path, rel: String| -> bool {
         let Ok(content) = std::fs::read_to_string(path) else {
-            continue;
+            return false;
         };
         let lines: Vec<&str> = content.lines().collect();
         for (i, line) in lines.iter().enumerate() {
@@ -119,8 +121,38 @@ pub fn search_text(
                     context_after: ca_lines,
                 });
                 if limit > 0 && matches.len() as u64 >= limit {
-                    break 'outer;
+                    return true;
                 }
+            }
+        }
+        false
+    };
+
+    if single {
+        let rel = rel_path(ctx, &root);
+        scan_file(&root, rel);
+    } else {
+        let filters = filters.as_ref().expect("filters must exist in dir mode");
+        let mut walker = WalkBuilder::new(&root);
+        walker
+            .threads(1)
+            .hidden(true)
+            .git_ignore(true)
+            .git_global(true)
+            .git_exclude(true);
+
+        'outer: for entry in walker.build().filter_map(Result::ok) {
+            let path = entry.path();
+            if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+                continue;
+            }
+            let rel = rel_path(ctx, path);
+            let rel_p = std::path::Path::new(&rel);
+            if filters.is_excluded_path(rel_p) || !filters.is_included_path(rel_p) {
+                continue;
+            }
+            if scan_file(path, rel) {
+                break 'outer;
             }
         }
     }
@@ -131,6 +163,7 @@ pub fn search_text(
         matches,
         count,
         truncated,
+        warnings,
     })
 }
 

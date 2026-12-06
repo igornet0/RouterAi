@@ -41,6 +41,45 @@ fn fs_help_ok() {
     }
 }
 
+// --- PR-6 (D2): `fs tree` hint ---
+
+#[test]
+fn fs_help_mentions_tree_hint() {
+    let out = Command::new(bin()).args(["fs", "--help"]).output().unwrap();
+    assert!(out.status.success());
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        s.contains("rtools tree"),
+        "fs --help should hint at `rtools tree`, got: {s}"
+    );
+    assert!(
+        s.contains("Exit codes:"),
+        "fs --help should include the exit-code legend, got: {s}"
+    );
+}
+
+// --- PR-7 (D5): unified `-I/--exclude` on search files/symbols/references ---
+
+#[test]
+fn search_help_mentions_exclude_flag() {
+    for sub in ["files", "symbols", "references"] {
+        let out = Command::new(bin())
+            .args(["search", sub, "--help"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "search {sub} --help failed");
+        let s = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            s.contains("--exclude"),
+            "search {sub} --help should mention --exclude, got: {s}"
+        );
+        assert!(
+            s.contains("-I"),
+            "search {sub} --help should mention -I short flag, got: {s}"
+        );
+    }
+}
+
 #[test]
 fn search_help_ok() {
     let out = Command::new(bin())
@@ -739,4 +778,559 @@ fn search_references_ndjson_not_supported() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
+}
+
+// --- PR-1 regression tests (C4 / D1 / D3 / A4) ---
+
+#[test]
+fn top_level_help_documents_exit_codes() {
+    let out = Command::new(bin()).arg("--help").output().unwrap();
+    assert!(out.status.success());
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(s.contains("Exit codes:"), "missing legend in --help:\n{s}");
+    for line in ["  0 ", "  1 ", "  2 "] {
+        assert!(s.contains(line), "missing {line:?} in --help:\n{s}");
+    }
+}
+
+#[test]
+fn fs_search_warns_and_exits_zero() {
+    let out = Command::new(bin())
+        .args(["fs", "search", "foo"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "expected exit 0, stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let s = String::from_utf8_lossy(&out.stderr);
+    assert!(s.contains("warning"), "expected warning, got: {s}");
+    assert!(s.contains("deprecated"), "expected 'deprecated', got: {s}");
+    assert!(
+        s.contains("rtools search text"),
+        "expected migration hint, got: {s}"
+    );
+}
+
+#[test]
+fn exec_command_help_documents_shell_policy() {
+    let out = Command::new(bin())
+        .args(["exec", "command", "--help"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let s = String::from_utf8_lossy(&out.stdout);
+    for fragment in ["ShellPolicy", "allowlist", "denylist", "workspace"] {
+        assert!(
+            s.contains(fragment),
+            "missing {fragment:?} in `exec command --help`:\n{s}"
+        );
+    }
+    assert!(
+        s.contains("Exit codes:"),
+        "exec command --help missing exit codes:\n{s}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn exec_command_csv_uses_specific_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = Command::new(bin())
+        .args(["exec", "command", "--format", "csv", "--allow-cmd", "echo"])
+        .arg("--workspace")
+        .arg(dir.path())
+        .args(["--", "echo", "hi"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let s = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        s.contains("--format csv is not supported for `exec command`"),
+        "got: {s}"
+    );
+}
+
+#[test]
+fn fs_write_csv_uses_specific_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = Command::new(bin())
+        .args(["fs", "write", "a.txt", "--content", "x", "--format", "csv"])
+        .arg("--workspace")
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let s = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        s.contains("--format csv is not supported for `fs write`"),
+        "got: {s}"
+    );
+}
+
+// --- PR-4 regression tests (B1 / B2 / D4) ---
+
+#[test]
+fn search_help_documents_include_defaults() {
+    // search text
+    let out = Command::new(bin())
+        .args(["search", "text", "--help"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(s.contains("INCLUDE"), "search text --help missing INCLUDE");
+    assert!(
+        s.contains("no default"),
+        "search text --help should note no default include"
+    );
+
+    // search symbols
+    let out = Command::new(bin())
+        .args(["search", "symbols", "--help"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(s.contains("INCLUDE"));
+    assert!(
+        s.contains("*.rs"),
+        "search symbols --help should mention *.rs"
+    );
+    assert!(s.contains("*.tsx"));
+
+    // search references
+    let out = Command::new(bin())
+        .args(["search", "references", "--help"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(s.contains("INCLUDE"));
+    assert!(s.contains("no default"));
+    assert!(s.contains("--include-strings"));
+
+    // search files
+    let out = Command::new(bin())
+        .args(["search", "files", "--help"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        s.contains("FILTERS") || s.contains("implicit"),
+        "search files --help should document filter behavior, got: {s}"
+    );
+}
+
+#[test]
+fn search_symbols_json_is_deterministic_across_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.rs"), "fn zeta() {}\nfn alpha() {}\n").unwrap();
+    std::fs::write(dir.path().join("b.py"), "def beta():\n    pass\n").unwrap();
+    let run = || {
+        Command::new(bin())
+            .args(["search", "symbols", "--format", "json"])
+            .arg("--workspace")
+            .arg(dir.path())
+            .output()
+            .unwrap()
+    };
+    let o1 = run();
+    let o2 = run();
+    assert!(o1.status.success());
+    assert!(o2.status.success());
+    assert_eq!(
+        o1.stdout, o2.stdout,
+        "search symbols JSON must be byte-identical across runs"
+    );
+}
+
+#[test]
+fn search_references_include_strings_flag_works() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.py"), "foo()\nmsg = \"foo is here\"\n").unwrap();
+
+    let out = Command::new(bin())
+        .args(["search", "references", "foo", "--format", "json"])
+        .arg("--workspace")
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["count"], 1, "default skips string matches");
+
+    let out2 = Command::new(bin())
+        .args([
+            "search",
+            "references",
+            "foo",
+            "--include-strings",
+            "--format",
+            "json",
+        ])
+        .arg("--workspace")
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert!(out2.status.success());
+    let v2: serde_json::Value = serde_json::from_slice(&out2.stdout).unwrap();
+    assert_eq!(v2["count"], 2, "--include-strings keeps string matches");
+}
+
+// --- PR-3 regression tests (A1 / C1) ---
+
+#[test]
+fn search_symbols_help_mentions_positional_symbol() {
+    let out = Command::new(bin())
+        .args(["search", "symbols", "--help"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        s.contains("SYMBOL"),
+        "help should mention SYMBOL positional, got: {s}"
+    );
+    assert!(
+        s.contains("--name-pattern"),
+        "help should mention --name-pattern, got: {s}"
+    );
+    assert!(
+        s.contains("Exit codes:"),
+        "help should include the exit-code legend, got: {s}"
+    );
+}
+
+#[test]
+fn search_symbols_positional_symbol_exact() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("lib.rs"),
+        "fn cmd_scan() {}\nfn cmd_scan_all() {}\nfn other() {}\n",
+    )
+    .unwrap();
+    let out = Command::new(bin())
+        .args(["search", "symbols", "cmd_scan", "--format", "json"])
+        .arg("--workspace")
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let syms = v["symbols"].as_array().unwrap();
+    assert_eq!(syms.len(), 1, "exact match expected, got: {syms:?}");
+    assert_eq!(syms[0]["name"], "cmd_scan");
+}
+
+#[test]
+fn search_symbols_positional_symbol_with_path() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src/a.rs"), "fn target() {}\n").unwrap();
+    std::fs::write(dir.path().join("b.rs"), "fn target() {}\n").unwrap();
+    let out = Command::new(bin())
+        .args(["search", "symbols", "target", "src", "--format", "json"])
+        .arg("--workspace")
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let syms = v["symbols"].as_array().unwrap();
+    assert_eq!(syms.len(), 1);
+    assert_eq!(syms[0]["path"], "src/a.rs");
+}
+
+#[test]
+fn search_symbols_positional_ignored_with_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("lib.rs"), "fn foo() {}\nfn bar() {}\n").unwrap();
+    let out = Command::new(bin())
+        .args([
+            "search",
+            "symbols",
+            "foo",
+            "--name-pattern",
+            "^b",
+            "--format",
+            "json",
+        ])
+        .arg("--workspace")
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let syms = v["symbols"].as_array().unwrap();
+    assert_eq!(syms.len(), 1);
+    assert_eq!(syms[0]["name"], "bar");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("warning"),
+        "expected warning, got: {stderr}"
+    );
+    assert!(
+        stderr.contains("name-pattern"),
+        "expected 'name-pattern' in warning, got: {stderr}"
+    );
+    assert!(
+        stderr.contains("SYMBOL"),
+        "expected 'SYMBOL' in warning, got: {stderr}"
+    );
+}
+
+#[test]
+fn search_symbols_quiet_silences_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("lib.rs"), "fn foo() {}\n").unwrap();
+    let out = Command::new(bin())
+        .args([
+            "search",
+            "symbols",
+            "foo",
+            "--name-pattern",
+            "^f",
+            "--quiet",
+            "--format",
+            "json",
+        ])
+        .arg("--workspace")
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !stderr.contains("warning"),
+        "expected no warning under --quiet, got: {stderr}"
+    );
+}
+
+// --- PR-5 (B4/E1/E2): help snapshots + arg-parsing fuzz ---
+
+/// Snapshot the `--help` output of a leaf subcommand.
+///
+/// - Missing file → bootstrap (create the snapshot and pass).
+/// - File present, matches → pass.
+/// - File present, differs → fail with the exact regen command.
+///
+/// Regenerate all snapshots with:
+///
+/// ```text
+/// RTOOLS_UPDATE_SNAPSHOTS=1 cargo test -p rtools --test cli_dispatcher
+/// ```
+fn assert_help_snapshot(test_name: &str, args: &[&str]) {
+    let out = Command::new(bin())
+        .args(args)
+        .arg("--help")
+        .env("COLUMNS", "100")
+        .output()
+        .expect("spawn rtools --help");
+    assert!(
+        out.status.success(),
+        "`rtools {} --help` exited non-zero\nstderr: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let actual = String::from_utf8_lossy(&out.stdout).into_owned();
+
+    let snapdir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("snapshots");
+    let path = snapdir.join(format!("{test_name}.txt"));
+    let update = std::env::var_os("RTOOLS_UPDATE_SNAPSHOTS").is_some();
+    let existing = std::fs::read_to_string(&path).ok();
+
+    match existing {
+        Some(expected) if !update => {
+            if expected != actual {
+                panic!(
+                    "help snapshot mismatch for `{test_name}` ({args:?})\n\
+                     snapshot: {}\n\
+                     regenerate with:\n  \
+                     RTOOLS_UPDATE_SNAPSHOTS=1 cargo test -p rtools --test cli_dispatcher\n\n\
+                     --- expected ---\n{expected}\n--- actual ---\n{actual}",
+                    path.display(),
+                );
+            }
+        }
+        _ => {
+            std::fs::create_dir_all(&snapdir).expect("create snapshots dir");
+            std::fs::write(&path, &actual).expect("write snapshot");
+            eprintln!("created help snapshot: {}", path.display());
+        }
+    }
+}
+
+macro_rules! snapshot_help {
+    ($name:ident, [$($arg:expr),* $(,)?]) => {
+        #[test]
+        fn $name() {
+            assert_help_snapshot(stringify!($name), &[$($arg),*]);
+        }
+    };
+}
+
+snapshot_help!(help_fs_read, ["fs", "read"]);
+snapshot_help!(help_fs_list, ["fs", "list"]);
+snapshot_help!(help_fs_write, ["fs", "write"]);
+snapshot_help!(help_fs_patch, ["fs", "patch"]);
+snapshot_help!(help_fs_delete, ["fs", "delete"]);
+
+snapshot_help!(help_search_text, ["search", "text"]);
+snapshot_help!(help_search_files, ["search", "files"]);
+snapshot_help!(help_search_symbols, ["search", "symbols"]);
+snapshot_help!(help_search_references, ["search", "references"]);
+
+snapshot_help!(help_code_diff, ["code", "diff"]);
+snapshot_help!(help_code_analyze, ["code", "analyze"]);
+snapshot_help!(help_code_lint, ["code", "lint"]);
+snapshot_help!(help_code_format, ["code", "format"]);
+
+snapshot_help!(help_exec_command, ["exec", "command"]);
+snapshot_help!(help_exec_build, ["exec", "build"]);
+snapshot_help!(help_exec_test, ["exec", "test"]);
+snapshot_help!(help_exec_check, ["exec", "check"]);
+
+snapshot_help!(help_git_status, ["git", "status"]);
+snapshot_help!(help_git_diff, ["git", "diff"]);
+snapshot_help!(help_git_log, ["git", "log"]);
+snapshot_help!(help_git_blame, ["git", "blame"]);
+snapshot_help!(help_git_branch, ["git", "branch"]);
+snapshot_help!(help_git_changes, ["git", "changes"]);
+snapshot_help!(help_git_commit, ["git", "commit"]);
+
+snapshot_help!(help_project_scan, ["project", "scan"]);
+snapshot_help!(help_project_stats, ["project", "stats"]);
+snapshot_help!(help_project_anomalies, ["project", "anomalies"]);
+snapshot_help!(help_project_detect, ["project", "detect"]);
+snapshot_help!(help_project_structure, ["project", "structure"]);
+snapshot_help!(help_project_dependencies, ["project", "dependencies"]);
+
+snapshot_help!(help_diagnostics_errors, ["diagnostics", "errors"]);
+snapshot_help!(help_diagnostics_explain, ["diagnostics", "explain"]);
+snapshot_help!(help_diagnostics_health, ["diagnostics", "health"]);
+
+#[test]
+fn arg_parsing_fuzz_usage_errors() {
+    // E2: every case must be a usage error (exit 2) with the expected
+    // fragment on stderr — never a panic, never a runtime exit 1.
+    let cases: &[(&[&str], Option<&str>)] = &[
+        (&["tree", ".", "--format", "yaml"], Some("invalid --format")),
+        (&["tree", ".", "--format", ""], Some("invalid --format")),
+        (&["tree", ".", "--pretty"], Some("--pretty")),
+        (
+            &["tree", ".", "--summary", "--depth", "1"],
+            Some("--summary"),
+        ),
+        (&["tree", ".", "--nope"], Some("unexpected argument")),
+        (&["fs", "read"], None),
+        (
+            &["fs", "read", "x", "--max-bytes", "not-a-size"],
+            Some("--max-bytes"),
+        ),
+        (&["fs", "read", "x", "--pretty"], Some("--pretty")),
+        (&["search", "references"], None),
+        (&["git", "commit", "."], None),
+        (&["git", "blame"], None),
+        (
+            &["project", "scan", ".", "--tokenizer", "bogus"],
+            Some("--tokenizer"),
+        ),
+        (
+            &["project", "dependencies", ".", "--kind", "bogus"],
+            Some("invalid --kind"),
+        ),
+        (
+            &["code", "diff", "x", "--max-bytes", "!!"],
+            Some("--max-bytes"),
+        ),
+    ];
+    for (args, frag) in cases {
+        let out = Command::new(bin()).args(*args).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "args={args:?} expected exit 2, got {:?}\nstderr: {}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        if let Some(f) = frag {
+            let s = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                s.contains(f),
+                "args={args:?} expected {f:?} in stderr, got: {s}"
+            );
+        }
+    }
+}
+
+#[test]
+fn arg_parsing_fuzz_unsupported_format() {
+    // E2: all `fs *` leaves must reject `--format csv|ndjson` with a
+    // subcommand-specific message; the file must remain untouched.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "hi\n").unwrap();
+    let ws = dir.path().to_str().unwrap();
+    let cases: &[(&[&str], &str)] = &[
+        (&["fs", "read", "a.txt", "--format", "csv"], "fs read"),
+        (&["fs", "read", "a.txt", "--format", "ndjson"], "fs read"),
+        (&["fs", "list", "--format", "csv"], "fs list"),
+        (&["fs", "list", "--format", "ndjson"], "fs list"),
+        (
+            &["fs", "write", "a.txt", "--content", "x", "--format", "csv"],
+            "fs write",
+        ),
+        (
+            &[
+                "fs",
+                "patch",
+                "a.txt",
+                "--old-string",
+                "hi",
+                "--new-string",
+                "bye",
+                "--format",
+                "csv",
+            ],
+            "fs patch",
+        ),
+        (&["fs", "delete", "a.txt", "--format", "csv"], "fs delete"),
+    ];
+    for (args, sub) in cases {
+        let out = Command::new(bin())
+            .args(*args)
+            .arg("--workspace")
+            .arg(ws)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "args={args:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(&format!("not supported for `{sub}`")),
+            "args={args:?} expected subcommand-specific msg, got: {stderr}"
+        );
+    }
+    // Ensure no `fs *` case touched the file.
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("a.txt")).unwrap(),
+        "hi\n",
+        "file must be untouched after --format rejection"
+    );
 }

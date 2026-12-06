@@ -1,0 +1,31 @@
+Build the project (cargo / npm / make)
+
+Usage: rtools exec build [OPTIONS]
+
+Options:
+      --allow-cmd <BIN>
+          
+      --path <PATH>
+          [default: .]
+      --kind <KIND>
+          [default: auto]
+      --target <TARGET>
+          
+      --release
+          
+      --feature <FEATURE>
+          
+      --timeout-seconds <TIMEOUT_SECONDS>
+          [default: 300]
+      --env <KEY=VALUE>
+          
+      --workspace <WORKSPACE>
+          Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>
+          Output format: text | json [default: text]
+      --pretty
+          Pretty JSON (only with --format json)
+      --quiet
+          Suppress diagnostics on stderr
+  -h, --help
+          Print help

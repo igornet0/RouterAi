@@ -1,21 +1,19 @@
 # `rtools project` — исследование проекта
 
-**Статус:** library готова в P3; agent-tool (`project.*`) и CLI (`rtools project <sub>`) подключаются сейчас (см. §«Следующий шаг P3»).
-
 | Tool | Permissions | Library | `AgentTool` | CLI |
 |---|---|---|---|---|
-| `project.scan` | `FsRead` | ✅ | ⏳ | ⏳ |
-| `project.stats` | `FsRead` | ✅ | ⏳ | ⏳ |
-| `project.anomalies` | `FsRead` | ✅ | ⏳ | ⏳ |
-| `project.detect` | `FsRead` | ✅ | ⏳ | ⏳ |
-| `project.structure` | `FsRead` | ✅ | ⏳ | ⏳ |
-| `project.dependencies` | `FsRead` | ✅ | ⏳ | ⏳ |
+| `project.scan` | `FsRead` | ✅ | ✅ | ✅ |
+| `project.stats` | `FsRead` | ✅ | ✅ | ✅ |
+| `project.anomalies` | `FsRead` | ✅ | ✅ | ✅ |
+| `project.detect` | `FsRead` | ✅ | ✅ | ✅ |
+| `project.structure` | `FsRead` | ✅ | ✅ | ✅ |
+| `project.dependencies` | `FsRead` | ✅ | ✅ | ✅ |
 
 Все `project.*` — read-only (`Permissions::read()`), используют `WorkspaceSecurity::resolve_existing`; путь вне workspace → `OutsideWorkspace`. `anyhow` в публичный API не протекает — только `ProjectError`.
 
 ## `project.scan`
 
-Лёгкий скан: `TreeReport` без `children` (top-level dirs + агрегаты). Оборачивает `filesystem.tree::scan` с `summary=true` и `max_depth=Some(1)`.
+Лёгкий скан: `TreeReport` без `children` (top-level dirs + агрегаты). Оборачивает `filesystem.tree::scan` с `summary=true` и `max_depth=1` по умолчанию (`max_depth` / `--max-depth` переопределяет).
 
 **Input:** `path`, `exclude`, `include`, `max_depth`, `include_hidden`, `respect_gitignore`, `max_file_size`, `tokenizer`.
 
@@ -133,8 +131,8 @@
 
 ## Семантика
 
-- Каждый инструмент возвращает `XxxReport`; CLI и `AgentTool` используют один и тот же код (когда agent/CLI будут подключены).
-- `text | json | csv | ndjson` — где применимо; `--summary` — для агрегирующих инструментов.
+- Каждый инструмент возвращает `XxxReport`; CLI и `AgentTool` используют один и тот же код.
+- `text | json | csv | ndjson` — где применимо (`project.scan` поддерживает все четыре через `TreeReport`; остальные — `text | json`).
 - `counts` в `project.structure` — это `buckets[*].len()`, не число файлов внутри.
 
 ## Ограничения
@@ -142,13 +140,6 @@
 - AST-разбор (syn для Rust, tree-sitter для JS/TS/Python) — P9.
 - Внешние зависимости (`Cargo.lock` / `package-lock.json` walking) — P9+.
 - `project.dependencies` — regex-парсинг манифестов; поддерживаются простые формы (TOML table `[dependencies]` + inline-таблицы `{ version = "..." }`).
-
-## Следующий шаг P3 (agent + CLI)
-
-1. `crates/rtools/src/project/agent.rs` — 6 × `impl AgentTool for *Tool` (`ScanTool`, `StatsTool`, `AnomaliesTool`, `DetectTool`, `StructureTool`, `DependenciesTool`), `category = Project`, `required_permissions = read()`.
-2. `crates/rtools/src/lib.rs::register_default_tools` — 6 новых `registry.register(...)`.
-3. `crates/rtools/src/cli/project.rs` — реальные `Args` для 6 подкоманд (заменить `StubArgs`); `run`-ветки вместо `not_implemented`.
-4. `tests/registry_full.rs` → 15 инструментов; `tests/cli_dispatcher.rs` → `rtools project <sub> --help` для 6 подкоманд.
 
 ## См. также
 

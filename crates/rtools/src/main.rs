@@ -9,8 +9,8 @@ use rtools::cli::{code, diagnostics, exec, fs, git, project, search};
     name = "rtools",
     version,
     about = "RouterAi developer tools",
-    long_about = "Developer tools for the RouterAi workspace.\n\n\
-                  See docs/Tools/Tree.md for the `tree` subcommand reference."
+    long_about = "Developer tools for the RouterAi workspace.",
+    after_help = rtools::cli::EXIT_CODE_HELP
 )]
 struct Cli {
     #[command(subcommand)]

@@ -1,0 +1,27 @@
+Create a commit (requires GitWrite)
+
+Usage: rtools git commit [OPTIONS] --message <MESSAGE> [PATH]
+
+Arguments:
+  [PATH]  [default: .]
+
+Options:
+  -m, --message <MESSAGE>      Commit message (required)
+      --files <FILE>           Restrict the commit to already-staged files (repeatable)
+      --dry-run                Preview the commit without mutating the repository
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help
+
+MESSAGE: --message / -m <S> (required).
+FILES: --files <P>… restricts the commit to already-staged paths.
+DRY RUN: --dry-run previews without mutating the repository.
+PERMISSIONS: this subcommand requires the `git_write` permission in a
+  non-trusted `ToolContext`; the CLI enables it automatically.
+
+Exit codes:
+  0  success
+  1  runtime error (io, parse, domain error)
+  2  invalid arguments / unsupported format (incl. deprecated features)

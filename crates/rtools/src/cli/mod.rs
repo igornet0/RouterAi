@@ -14,6 +14,25 @@ use clap::Args;
 
 use crate::common::format::ReportFormat;
 
+/// Exit-code legend embedded in `after_help` of the CLI.
+pub const EXIT_CODE_HELP: &str = "\
+Exit codes:\n  0  success\n  1  runtime error (io, parse, domain error)\n  2  invalid arguments / unsupported format (incl. deprecated features)";
+
+/// Reject `--format csv|ndjson` consistently with a message that names
+/// the subcommand. Only call for `Csv`/`Ndjson`; returns `SUCCESS`
+/// otherwise so the contract is hard to misuse.
+pub fn reject_unsupported_format(sub: &str, fmt: ReportFormat, quiet: bool) -> ExitCode {
+    let name = match fmt {
+        ReportFormat::Csv => "csv",
+        ReportFormat::Ndjson => "ndjson",
+        ReportFormat::Text | ReportFormat::Json => return ExitCode::SUCCESS,
+    };
+    if !quiet {
+        eprintln!("error: --format {name} is not supported for `{sub}` yet");
+    }
+    ExitCode::from(2)
+}
+
 /// Common flags shared by every per-subcommand `run` handler.
 #[derive(Debug, Args, Clone)]
 pub struct CommonArgs {

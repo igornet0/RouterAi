@@ -1,0 +1,20 @@
+Lightweight scan: aggregates + top-level dirs
+
+Usage: rtools project scan [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]  [default: .]
+
+Options:
+      --include <GLOBS>        
+  -I, --exclude <REGEX>        
+      --max-depth <MAX_DEPTH>  
+      --hidden                 
+      --no-ignore              
+      --max-file-size <SIZE>   [default: 2M]
+      --tokenizer <NAME>       [default: cl100k_base]
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help

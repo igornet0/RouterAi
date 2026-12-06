@@ -1,0 +1,28 @@
+Commit history
+
+Usage: rtools git log [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]  [default: .]
+
+Options:
+      --limit <LIMIT>
+          [default: 50]
+      --since <SINCE>
+          
+      --until <UNTIL>
+          
+      --author <AUTHOR>
+          
+      --message-pattern <MESSAGE_PATTERN>
+          
+      --workspace <WORKSPACE>
+          Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>
+          Output format: text | json [default: text]
+      --pretty
+          Pretty JSON (only with --format json)
+      --quiet
+          Suppress diagnostics on stderr
+  -h, --help
+          Print help

@@ -1,0 +1,22 @@
+List files and directories
+
+Usage: rtools fs list [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]  [default: .]
+
+Options:
+      --recursive                  
+      --max-depth <MAX_DEPTH>      
+      --include <GLOBS>            
+  -I, --exclude <REGEX>            
+      --max-entries <MAX_ENTRIES>  [default: 10000]
+      --hidden                     
+      --no-ignore                  
+      --no-default-excludes        
+      --with-metadata              
+      --workspace <WORKSPACE>      Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>            Output format: text | json [default: text]
+      --pretty                     Pretty JSON (only with --format json)
+      --quiet                      Suppress diagnostics on stderr
+  -h, --help                       Print help

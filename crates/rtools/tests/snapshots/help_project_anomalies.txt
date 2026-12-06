@@ -1,0 +1,15 @@
+Empty files, duplicates, long lines, TODO comments, missing final NL
+
+Usage: rtools project anomalies [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]  [default: .]
+
+Options:
+      --max-depth <MAX_DEPTH>  
+      --hidden                 
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help

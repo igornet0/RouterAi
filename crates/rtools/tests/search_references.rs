@@ -247,7 +247,8 @@ fn references_gitignored_files_skipped() {
 }
 
 #[test]
-fn references_non_directory_path_errors() {
+fn references_file_path_works() {
+    // PR-2: `path` may be a file.
     let dir = TempDir::new().unwrap();
     fs::write(dir.path().join("file.txt"), "foo();\n").unwrap();
     let ctx = ToolContext::new(dir.path()).unwrap();
@@ -256,7 +257,48 @@ fn references_non_directory_path_errors() {
         path: "file.txt".to_string(),
         ..SearchReferencesOptions::default()
     };
-    assert!(search_references(&ctx, opts).is_err());
+    let report = search_references(&ctx, opts).unwrap();
+    assert_eq!(report.count, 1);
+    assert_eq!(report.references[0].path, "file.txt");
+    assert_eq!(report.references[0].kind, "call");
+}
+
+#[test]
+fn references_rust_file_path_works() {
+    let dir = TempDir::new().unwrap();
+    // `foo();` must live inside a function body — a module-scope expression
+    // is not valid Rust and would force the regex fallback path.
+    fs::write(
+        dir.path().join("main.rs"),
+        "fn foo() {}\nfn main() { foo(); }\n",
+    )
+    .unwrap();
+    let ctx = ToolContext::new(dir.path()).unwrap();
+    let opts = SearchReferencesOptions {
+        symbol: "foo".to_string(),
+        path: "main.rs".to_string(),
+        ..SearchReferencesOptions::default()
+    };
+    let report = search_references(&ctx, opts).unwrap();
+    assert_eq!(report.method, "ast");
+    assert!(report.references.iter().any(|r| r.kind == "call"));
+}
+
+#[test]
+fn references_file_path_ignores_include_with_warning() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("a.rs"), "foo();\n").unwrap();
+    let ctx = ToolContext::new(dir.path()).unwrap();
+    let opts = SearchReferencesOptions {
+        symbol: "foo".to_string(),
+        path: "a.rs".to_string(),
+        include: vec!["*.py".to_string()],
+        ..SearchReferencesOptions::default()
+    };
+    let report = search_references(&ctx, opts).unwrap();
+    assert!(report.count >= 1);
+    assert!(!report.warnings.is_empty());
+    assert!(report.warnings.iter().any(|w| w.contains("--include")));
 }
 
 #[test]
@@ -398,4 +440,78 @@ fn references_handles_escaped_quotes_in_strings() {
     let report = search_references(&ctx, opts).unwrap();
     assert_eq!(report.count, 1);
     assert_eq!(report.references[0].line, 2);
+}
+
+// --- PR-7 (D5): `--exclude` ---
+
+#[test]
+fn references_exclude_filters() {
+    let dir = TempDir::new().unwrap();
+    fs::create_dir(dir.path().join("vendor")).unwrap();
+    fs::write(dir.path().join("vendor/lib.rs"), "fn main() { foo(); }\n").unwrap();
+    fs::write(dir.path().join("main.rs"), "fn main() { foo(); }\n").unwrap();
+    let ctx = ToolContext::new(dir.path()).unwrap();
+    let opts = SearchReferencesOptions {
+        symbol: "foo".to_string(),
+        exclude: vec!["vendor".to_string()],
+        ..SearchReferencesOptions::default()
+    };
+    let report = search_references(&ctx, opts).unwrap();
+    assert_eq!(report.count, 1);
+    assert_eq!(report.references[0].path, "main.rs");
+}
+
+#[test]
+fn references_file_path_ignores_exclude_with_warning() {
+    let dir = TempDir::new().unwrap();
+    fs::write(
+        dir.path().join("a.rs"),
+        "fn foo() {}\nfn main() { foo(); }\n",
+    )
+    .unwrap();
+    let ctx = ToolContext::new(dir.path()).unwrap();
+    let opts = SearchReferencesOptions {
+        symbol: "foo".to_string(),
+        path: "a.rs".to_string(),
+        exclude: vec!["a\\.rs".to_string()],
+        ..SearchReferencesOptions::default()
+    };
+    let report = search_references(&ctx, opts).unwrap();
+    assert!(report.count >= 1);
+    assert!(!report.warnings.is_empty());
+    assert!(report.warnings.iter().any(|w| w.contains("--exclude")));
+}
+
+// --- PR-4 (D4): `--include-strings` ---
+
+#[test]
+fn references_include_strings_regex_path_keeps_string_matches() {
+    let dir = TempDir::new().unwrap();
+    // Non-Rust file → regex path (AST only applies to `.rs`).
+    fs::write(dir.path().join("a.py"), "foo()\nmsg = \"foo is here\"\n").unwrap();
+    let ctx = ToolContext::new(dir.path()).unwrap();
+
+    let r_default = search_references(
+        &ctx,
+        SearchReferencesOptions {
+            symbol: "foo".to_string(),
+            ..SearchReferencesOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(r_default.count, 1, "default skips string matches");
+
+    let r_strings = search_references(
+        &ctx,
+        SearchReferencesOptions {
+            symbol: "foo".to_string(),
+            include_strings: true,
+            ..SearchReferencesOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        r_strings.count, 2,
+        "--include-strings keeps matches inside string literals"
+    );
 }

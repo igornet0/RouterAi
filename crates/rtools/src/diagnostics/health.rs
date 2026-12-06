@@ -44,6 +44,10 @@ pub struct LastChecks {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiagHealthReport {
     pub config_files: serde_json::Value,
+    /// Supported `--format` values per subcommand (e.g. `tree` → text/json/csv/ndjson).
+    /// Additive; `#[serde(default)]` keeps existing consumers working.
+    #[serde(default)]
+    pub formats: serde_json::Value,
     pub structure_ok: bool,
     pub git: GitHealth,
     pub has_tests: bool,
@@ -68,6 +72,7 @@ pub fn diag_health(
         "Cargo.toml",
         "package.json",
         "pyproject.toml",
+        "setup.py",
         "rustfmt.toml",
         "clippy.toml",
         "Makefile",
@@ -81,7 +86,8 @@ pub fn diag_health(
 
     let structure_ok = (root.join("Cargo.toml").is_file() && root.join("src").is_dir())
         || root.join("package.json").is_file()
-        || root.join("pyproject.toml").is_file();
+        || root.join("pyproject.toml").is_file()
+        || root.join("setup.py").is_file();
 
     let has_tests = root.join("tests").is_dir()
         || root.join("test").is_dir()
@@ -130,6 +136,7 @@ pub fn diag_health(
 
     Ok(DiagHealthReport {
         config_files,
+        formats: supported_formats(),
         structure_ok,
         git,
         has_tests,
@@ -146,6 +153,53 @@ pub fn diag_health(
     })
 }
 
+/// Static table of supported `--format` values per subcommand.
+/// Kept in sync manually with `cli::validate_format` (text|json|csv|ndjson).
+/// Agent-side consumers use this to discover what a given subcommand will accept.
+fn supported_formats() -> serde_json::Value {
+    let entries: &[(&str, &[&str])] = &[
+        ("tree", &["text", "json", "csv", "ndjson"]),
+        ("project scan", &["text", "json", "csv", "ndjson"]),
+        ("fs read", &["text", "json"]),
+        ("fs list", &["text", "json"]),
+        ("fs write", &["text", "json"]),
+        ("fs patch", &["text", "json"]),
+        ("fs delete", &["text", "json"]),
+        ("search text", &["text", "json"]),
+        ("search files", &["text", "json"]),
+        ("search symbols", &["text", "json"]),
+        ("search references", &["text", "json"]),
+        ("code diff", &["text", "json"]),
+        ("code analyze", &["text", "json"]),
+        ("code lint", &["text", "json"]),
+        ("code format", &["text", "json"]),
+        ("exec command", &["text", "json"]),
+        ("exec build", &["text", "json"]),
+        ("exec test", &["text", "json"]),
+        ("exec check", &["text", "json"]),
+        ("git status", &["text", "json"]),
+        ("git diff", &["text", "json"]),
+        ("git log", &["text", "json"]),
+        ("git blame", &["text", "json"]),
+        ("git branch", &["text", "json"]),
+        ("git changes", &["text", "json"]),
+        ("git commit", &["text", "json"]),
+        ("project stats", &["text", "json"]),
+        ("project anomalies", &["text", "json"]),
+        ("project detect", &["text", "json"]),
+        ("project structure", &["text", "json"]),
+        ("project dependencies", &["text", "json"]),
+        ("diagnostics errors", &["text", "json"]),
+        ("diagnostics explain", &["text", "json"]),
+        ("diagnostics health", &["text", "json"]),
+    ];
+    let mut map = serde_json::Map::with_capacity(entries.len());
+    for (sub, fmts) in entries {
+        map.insert(sub.to_string(), serde_json::json!(fmts));
+    }
+    serde_json::Value::Object(map)
+}
+
 pub fn format_text(report: &DiagHealthReport) -> String {
     let mut out = String::new();
     out.push_str(&format!("structure_ok: {}\n", report.structure_ok));
@@ -154,6 +208,8 @@ pub fn format_text(report: &DiagHealthReport) -> String {
     out.push_str(&format!("git.is_repo: {}\n", report.git.is_repo));
     out.push_str(&format!("git.clean: {}\n", report.git.clean));
     out.push_str(&format!("deps.count: {}\n", report.dependencies.count));
+    let formats_count = report.formats.as_object().map(|m| m.len()).unwrap_or(0);
+    out.push_str(&format!("formats.domains: {formats_count}\n"));
     out
 }
 

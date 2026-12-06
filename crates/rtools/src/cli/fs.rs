@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
 
-use crate::cli::{not_implemented, parse_size, validate_format, CommonArgs, StubArgs};
+use crate::cli::{parse_size, reject_unsupported_format, validate_format, CommonArgs};
 use crate::common::format::ReportFormat;
 use crate::context::ToolContext;
 use crate::filesystem::delete::{delete_path, FsDeleteOptions};
@@ -17,6 +17,9 @@ use crate::filesystem::tree::report::TreeOptions;
 use crate::filesystem::write::{write_file, FsWriteOptions, WriteMode};
 
 #[derive(Debug, Subcommand)]
+#[command(
+    after_help = "hint: tree scanning is available as `rtools tree` (or `rtools project tree`).\n\nExit codes:\n  0  success\n  1  runtime error (io, parse, domain error)\n  2  invalid arguments / unsupported format (incl. deprecated features)"
+)]
 pub enum FsCmd {
     /// Read a file (whole / by line range / by byte range).
     Read(FsReadArgs),
@@ -29,7 +32,15 @@ pub enum FsCmd {
     /// Delete a file or directory.
     Delete(FsDeleteArgs),
     /// Deprecated: use `rtools search text` instead.
-    Search(StubArgs),
+    Search(FsSearchArgs),
+}
+
+/// Args for the deprecated `fs search` stub (D1).
+#[derive(Debug, Args)]
+#[command(after_help = "Deprecated: use `rtools search text` instead.")]
+pub struct FsSearchArgs {
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    pub rest: Vec<String>,
 }
 
 pub fn run(cmd: FsCmd) -> ExitCode {
@@ -39,11 +50,17 @@ pub fn run(cmd: FsCmd) -> ExitCode {
         FsCmd::Write(a) => write_cmd(a),
         FsCmd::Patch(a) => patch_cmd(a),
         FsCmd::Delete(a) => delete_cmd(a),
-        FsCmd::Search(_) => not_implemented("fs", "search (use `rtools search text`)"),
+        FsCmd::Search(_) => {
+            eprintln!("warning: `rtools fs search` is deprecated; use `rtools search text`");
+            ExitCode::SUCCESS
+        }
     }
 }
 
 #[derive(Debug, Args)]
+#[command(
+    after_help = "PATH: relative to --workspace (default `.`).\nSIZE: --max-bytes accepts K/M/G suffix (`2M` = 2 MiB).\nJSON: --format json returns {path, content, start_line, end_line, total_lines, …}.\n\nExit codes:\n  0  success\n  1  runtime error (io, parse, domain error)\n  2  invalid arguments / unsupported format (incl. deprecated features)"
+)]
 pub struct FsReadArgs {
     /// File to read (relative to workspace).
     pub path: String,
@@ -73,6 +90,9 @@ fn read_cmd(args: FsReadArgs) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if matches!(fmt, ReportFormat::Csv | ReportFormat::Ndjson) {
+        return reject_unsupported_format("fs read", fmt, args.common.quiet);
+    }
     let max_bytes = match parse_size(&args.max_bytes) {
         Ok(n) => n,
         Err(e) => {
@@ -136,17 +156,8 @@ fn read_cmd(args: FsReadArgs) -> ExitCode {
                 }
             }
         }
-        ReportFormat::Csv => {
-            if !args.common.quiet {
-                eprintln!("error: --format csv is not supported for `fs read`");
-            }
-            ExitCode::from(2)
-        }
-        ReportFormat::Ndjson => {
-            if !args.common.quiet {
-                eprintln!("error: --format ndjson is not supported for `fs read`");
-            }
-            ExitCode::from(2)
+        ReportFormat::Csv | ReportFormat::Ndjson => {
+            reject_unsupported_format("fs read", fmt, args.common.quiet)
         }
     }
 }
@@ -187,6 +198,9 @@ fn list_cmd(args: FsListArgs) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if matches!(fmt, ReportFormat::Csv | ReportFormat::Ndjson) {
+        return reject_unsupported_format("fs list", fmt, args.common.quiet);
+    }
     let ctx = match ToolContext::new(&args.common.workspace) {
         Ok(c) => c,
         Err(e) => {
@@ -259,22 +273,16 @@ fn list_cmd(args: FsListArgs) -> ExitCode {
                 }
             }
         }
-        ReportFormat::Csv => {
-            if !args.common.quiet {
-                eprintln!("error: --format csv is not supported for `fs list` yet");
-            }
-            ExitCode::from(2)
-        }
-        ReportFormat::Ndjson => {
-            if !args.common.quiet {
-                eprintln!("error: --format ndjson is not supported for `fs list`");
-            }
-            ExitCode::from(2)
+        ReportFormat::Csv | ReportFormat::Ndjson => {
+            reject_unsupported_format("fs list", fmt, args.common.quiet)
         }
     }
 }
 
 #[derive(Debug, Args)]
+#[command(
+    after_help = "PATH: relative to --workspace.\nMODE: create (default; fails if exists) | overwrite (atomic) | append.\nDIRS: --create-dirs creates missing parent directories.\nATOMIC: overwrites are atomic; no `.tmp.*` leftovers on success.\n\nExit codes:\n  0  success\n  1  runtime error (io, parse, domain error)\n  2  invalid arguments / unsupported format (incl. deprecated features)"
+)]
 pub struct FsWriteArgs {
     pub path: String,
     #[arg(long)]
@@ -297,6 +305,9 @@ fn write_cmd(args: FsWriteArgs) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if matches!(fmt, ReportFormat::Csv | ReportFormat::Ndjson) {
+        return reject_unsupported_format("fs write", fmt, args.common.quiet);
+    }
     let ctx = match ToolContext::new(&args.common.workspace) {
         Ok(c) => c,
         Err(e) => {
@@ -321,7 +332,7 @@ fn write_cmd(args: FsWriteArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    emit_fs_simple(fmt, &args.common, &report, || {
+    emit_fs_simple("fs write", fmt, &args.common, &report, || {
         format!(
             "wrote {} bytes to {} ({})",
             report.bytes_written,
@@ -336,6 +347,9 @@ fn write_cmd(args: FsWriteArgs) -> ExitCode {
 }
 
 #[derive(Debug, Args)]
+#[command(
+    after_help = "MODES:\n  replace    --old-string <S> --new-string <S> [--replace-all]\n  line_range --start-line <N> --end-line <N> --new-content <S>\n  insert     --anchor <S> | --line <N>  (--position before|after)  --new-content <S>\n  delete     --start-line <N> --end-line <N>\nGUARD: --expected-content <S> aborts if the file no longer contains <S>.\n\nExit codes:\n  0  success\n  1  runtime error (io, parse, domain error)\n  2  invalid arguments / unsupported format (incl. deprecated features)"
+)]
 pub struct FsPatchArgs {
     pub path: String,
     #[arg(long, value_enum, default_value = "replace")]
@@ -374,6 +388,9 @@ fn patch_cmd(args: FsPatchArgs) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if matches!(fmt, ReportFormat::Csv | ReportFormat::Ndjson) {
+        return reject_unsupported_format("fs patch", fmt, args.common.quiet);
+    }
     let ctx = match ToolContext::new(&args.common.workspace) {
         Ok(c) => c,
         Err(e) => {
@@ -406,7 +423,7 @@ fn patch_cmd(args: FsPatchArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    emit_fs_simple(fmt, &args.common, &report, || {
+    emit_fs_simple("fs patch", fmt, &args.common, &report, || {
         format!(
             "patched {} ({} mode, {} -> {} bytes)",
             report.path,
@@ -423,6 +440,9 @@ fn patch_cmd(args: FsPatchArgs) -> ExitCode {
 }
 
 #[derive(Debug, Args)]
+#[command(
+    after_help = "PATH: relative to --workspace.\nRECURSE: --recursive required to remove a non-empty directory.\nPREVIEW: --preview prints what would be deleted; nothing is removed.\nSAFETY: --missing-ok treats `not found` as success (exit 0).\n\nExit codes:\n  0  success\n  1  runtime error (io, parse, domain error)\n  2  invalid arguments / unsupported format (incl. deprecated features)"
+)]
 pub struct FsDeleteArgs {
     pub path: String,
     #[arg(long)]
@@ -445,6 +465,9 @@ fn delete_cmd(args: FsDeleteArgs) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if matches!(fmt, ReportFormat::Csv | ReportFormat::Ndjson) {
+        return reject_unsupported_format("fs delete", fmt, args.common.quiet);
+    }
     let ctx = match ToolContext::new(&args.common.workspace) {
         Ok(c) => c,
         Err(e) => {
@@ -469,7 +492,7 @@ fn delete_cmd(args: FsDeleteArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    emit_fs_simple(fmt, &args.common, &report, || {
+    emit_fs_simple("fs delete", fmt, &args.common, &report, || {
         if report.deleted {
             format!("deleted {}", report.path)
         } else if let Some(p) = &report.preview {
@@ -485,6 +508,7 @@ fn delete_cmd(args: FsDeleteArgs) -> ExitCode {
 
 /// Common tail for `fs.write`/`fs.patch`/`fs.delete` output.
 fn emit_fs_simple<T: serde::Serialize>(
+    sub: &str,
     fmt: ReportFormat,
     common: &CommonArgs,
     report: &T,
@@ -514,17 +538,8 @@ fn emit_fs_simple<T: serde::Serialize>(
                 }
             }
         }
-        ReportFormat::Csv => {
-            if !common.quiet {
-                eprintln!("error: --format csv is not supported here yet");
-            }
-            ExitCode::from(2)
-        }
-        ReportFormat::Ndjson => {
-            if !common.quiet {
-                eprintln!("error: --format ndjson is not supported here yet");
-            }
-            ExitCode::from(2)
+        ReportFormat::Csv | ReportFormat::Ndjson => {
+            reject_unsupported_format(sub, fmt, common.quiet)
         }
     }
 }

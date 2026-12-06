@@ -1,0 +1,46 @@
+Search files by name / extension / size / mtime
+
+Usage: rtools search files [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]  [default: .]
+
+Options:
+      --name <NAME>
+          
+      --extension <EXTENSION>
+          
+      --min-size <MIN_SIZE>
+          
+      --max-size <MAX_SIZE>
+          
+      --modified-after-ms <MODIFIED_AFTER_MS>
+          
+      --modified-before-ms <MODIFIED_BEFORE_MS>
+          
+      --hidden
+          
+      --no-ignore
+          
+  -I, --exclude <REGEX>
+          
+      --max-results <MAX_RESULTS>
+          [default: 10000]
+      --workspace <WORKSPACE>
+          Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>
+          Output format: text | json [default: text]
+      --pretty
+          Pretty JSON (only with --format json)
+      --quiet
+          Suppress diagnostics on stderr
+  -h, --help
+          Print help
+
+FILTERS: combine `--name <GLOB>`, `--extension <EXT>`, `--min-size`, `--max-size`, `--modified-after-ms`, `--modified-before-ms`. No implicit include filter — pass `--name` / `--extension` to scope results.
+EXCLUDE: `-I/--exclude <REGEX>` restricts further.
+
+Exit codes:
+  0  success
+  1  runtime error (io, parse, domain error)
+  2  invalid arguments / unsupported format (incl. deprecated features)

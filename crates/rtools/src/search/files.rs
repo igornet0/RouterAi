@@ -5,6 +5,7 @@ use ignore::WalkBuilder;
 use serde::{Deserialize, Serialize};
 
 use crate::context::ToolContext;
+use crate::filesystem::tree::filters::FileFilters;
 use crate::security::WorkspaceSecurity;
 
 use super::error::SearchError;
@@ -23,6 +24,10 @@ pub struct SearchFilesOptions {
     pub modified_before_ms: Option<i64>,
     pub include_hidden: bool,
     pub respect_gitignore: bool,
+    /// Exclude regexes, matched against the relative path or any component
+    /// (same semantics as `search text --exclude`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude: Vec<String>,
     pub max_results: u64,
 }
 
@@ -38,6 +43,7 @@ impl Default for SearchFilesOptions {
             modified_before_ms: None,
             include_hidden: false,
             respect_gitignore: true,
+            exclude: Vec::new(),
             max_results: 10_000,
         }
     }
@@ -55,6 +61,10 @@ pub struct SearchFilesReport {
     pub files: Vec<SearchFileHit>,
     pub count: u64,
     pub truncated: bool,
+    /// Non-fatal notices (e.g. `--exclude` ignored for single-file roots).
+    /// Skipped in JSON when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 pub fn search_files(
@@ -62,9 +72,24 @@ pub fn search_files(
     options: SearchFilesOptions,
 ) -> Result<SearchFilesReport, SearchError> {
     let root = WorkspaceSecurity::resolve_existing(ctx, &options.path)?;
-    if !root.is_dir() {
+    let single = root.is_file();
+    let mut warnings: Vec<String> = Vec::new();
+    if single {
+        if !options.exclude.is_empty() {
+            warnings.push("`--exclude` is ignored when `path` is a file".into());
+        }
+    } else if !root.is_dir() {
         return Err(SearchError::NotADirectory(options.path.clone()));
     }
+
+    let filters: Option<FileFilters> = if single || options.exclude.is_empty() {
+        None
+    } else {
+        Some(
+            FileFilters::new(&options.exclude, &[])
+                .map_err(|e| SearchError::InvalidArgument(format!("exclude filters: {e}")))?,
+        )
+    };
 
     let name_glob: Option<GlobSet> = match options.name.as_deref() {
         Some(pat) if !pat.is_empty() => {
@@ -79,28 +104,22 @@ pub fn search_files(
     };
     let ext_lower = options.extension.as_deref().map(|e| e.to_ascii_lowercase());
 
-    let mut walker = WalkBuilder::new(&root);
-    walker
-        .threads(1)
-        .hidden(!options.include_hidden)
-        .git_ignore(options.respect_gitignore)
-        .git_global(options.respect_gitignore)
-        .git_exclude(options.respect_gitignore);
-
     let mut files: Vec<SearchFileHit> = Vec::new();
     let limit = options.max_results;
 
-    'outer: for entry in walker.build().filter_map(Result::ok) {
-        let path = entry.path();
-        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
-            continue;
-        }
+    let mut check_and_push = |path: &std::path::Path| -> bool {
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
+            return false;
         };
+        let rel = rel_path(ctx, path);
+        if let Some(filters) = &filters {
+            if filters.is_excluded_path(std::path::Path::new(&rel)) {
+                return false;
+            }
+        }
         if let Some(gs) = &name_glob {
             if !gs.is_match(name) {
-                continue;
+                return false;
             }
         }
         if let Some(want_ext) = &ext_lower {
@@ -109,22 +128,22 @@ pub fn search_files(
                 .and_then(|e| e.to_str())
                 .map(|e| e.to_ascii_lowercase());
             if got_ext.as_deref() != Some(want_ext.as_str()) {
-                continue;
+                return false;
             }
         }
         let meta = match std::fs::metadata(path) {
             Ok(m) => m,
-            Err(_) => continue,
+            Err(_) => return false,
         };
         let size = meta.len();
         if let Some(min) = options.min_size {
             if size < min {
-                continue;
+                return false;
             }
         }
         if let Some(max) = options.max_size {
             if size > max {
-                continue;
+                return false;
             }
         }
         let mtime_ms = meta
@@ -135,21 +154,41 @@ pub fn search_files(
 
         if let Some(after) = options.modified_after_ms {
             if mtime_ms.is_none_or(|m| m < after) {
-                continue;
+                return false;
             }
         }
         if let Some(before) = options.modified_before_ms {
             if mtime_ms.is_none_or(|m| m > before) {
-                continue;
+                return false;
             }
         }
         files.push(SearchFileHit {
-            path: rel_path(ctx, path),
+            path: rel,
             size,
             mtime_ms,
         });
-        if limit > 0 && files.len() as u64 >= limit {
-            break 'outer;
+        limit > 0 && files.len() as u64 >= limit
+    };
+
+    if single {
+        check_and_push(&root);
+    } else {
+        let mut walker = WalkBuilder::new(&root);
+        walker
+            .threads(1)
+            .hidden(!options.include_hidden)
+            .git_ignore(options.respect_gitignore)
+            .git_global(options.respect_gitignore)
+            .git_exclude(options.respect_gitignore);
+
+        'outer: for entry in walker.build().filter_map(Result::ok) {
+            let path = entry.path();
+            if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+                continue;
+            }
+            if check_and_push(path) {
+                break 'outer;
+            }
         }
     }
 
@@ -164,6 +203,7 @@ pub fn search_files(
         files,
         count,
         truncated,
+        warnings,
     })
 }
 

@@ -1,0 +1,26 @@
+Dependency list; optional graph and cycles
+
+Usage: rtools project dependencies [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]  [default: .]
+
+Options:
+      --kind <KIND>            [default: auto]
+      --with-graph             
+      --with-cycles            
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help
+
+KIND: --kind auto (default) | rust | node | python.
+  `auto` detects the manifest in PATH (`Cargo.toml`, `package.json`,
+  `pyproject.toml`). Pass a kind explicitly to disambiguate.
+GRAPH: --with-graph adds a node/edge map; --with-cycles adds cycle list.
+
+Exit codes:
+  0  success
+  1  runtime error (io, parse, domain error)
+  2  invalid arguments / unsupported format (incl. deprecated features)

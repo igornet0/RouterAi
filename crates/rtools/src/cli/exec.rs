@@ -49,7 +49,13 @@ fn parse_env_pairs(pairs: &[String]) -> Result<BTreeMap<String, String>, String>
     Ok(m)
 }
 
+/// Verbose help for `exec command` — documents ShellPolicy behavior
+/// (D3) plus exit codes without leaking secrets.
+const EXEC_COMMAND_AFTER_HELP: &str = "\
+ShellPolicy — which commands are allowed:\n  * allowlist: pass --allow-cmd <BIN> (repeatable), or set RTOOLS_ALLOW_CMDS\n    env (comma-separated). Empty allowlist denies every binary.\n  * denylist: argv joined with spaces is rejected if it contains dangerous\n    substrings (e.g. `rm -rf /`, `sudo`, `mkfs`, `dd of=/dev/`).\n  * workspace confinement: --cwd must resolve inside --workspace.\n  * env sanitization: keys matching AWS_, AZURE_, GOOGLE_, SSH_, *_TOKEN,\n    *_KEY, *_SECRET or known secret names (GITHUB_TOKEN, OPENAI_API_KEY,\n    ANTHROPIC_API_KEY, ROUTERAI_SECRETS_KEY) are stripped.\n\nFor file/read/search operations, prefer the dedicated subcommands\n(`rtools fs read`, `rtools search text`, …) over shelling out.\n\nExit codes:\n  0  success\n  1  runtime error (io, parse, domain error)\n  2  invalid arguments / unsupported format (incl. deprecated features)";
+
 #[derive(Debug, Args)]
+#[command(after_help = EXEC_COMMAND_AFTER_HELP)]
 pub struct ExecCommandArgs {
     /// Allowed binaries (repeatable). If empty, uses RTOOLS_ALLOW_CMDS env.
     #[arg(long = "allow-cmd", value_name = "BIN")]
@@ -149,11 +155,8 @@ fn print_command(result: &CommandResult, fmt: ReportFormat, pretty: bool, quiet:
                 ExitCode::from(1)
             }
         },
-        _ => {
-            if !quiet {
-                eprintln!("error: --format not supported for `exec command`");
-            }
-            ExitCode::from(2)
+        ReportFormat::Csv | ReportFormat::Ndjson => {
+            crate::cli::reject_unsupported_format("exec command", fmt, quiet)
         }
     }
 }
@@ -251,11 +254,8 @@ fn build_cmd(args: ExecBuildArgs) -> ExitCode {
                 }
             }
         }
-        _ => {
-            if !args.common.quiet {
-                eprintln!("error: --format not supported for `exec build`");
-            }
-            ExitCode::from(2)
+        ReportFormat::Csv | ReportFormat::Ndjson => {
+            crate::cli::reject_unsupported_format("exec build", fmt, args.common.quiet)
         }
     }
 }
@@ -347,11 +347,8 @@ fn test_cmd(args: ExecTestArgs) -> ExitCode {
                 }
             }
         }
-        _ => {
-            if !args.common.quiet {
-                eprintln!("error: --format not supported for `exec test`");
-            }
-            ExitCode::from(2)
+        ReportFormat::Csv | ReportFormat::Ndjson => {
+            crate::cli::reject_unsupported_format("exec test", fmt, args.common.quiet)
         }
     }
 }
@@ -436,11 +433,8 @@ fn check_cmd(args: ExecCheckArgs) -> ExitCode {
                 }
             }
         }
-        _ => {
-            if !args.common.quiet {
-                eprintln!("error: --format not supported for `exec check`");
-            }
-            ExitCode::from(2)
+        ReportFormat::Csv | ReportFormat::Ndjson => {
+            crate::cli::reject_unsupported_format("exec check", fmt, args.common.quiet)
         }
     };
     code

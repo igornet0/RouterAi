@@ -86,3 +86,52 @@ fn invalid_regex_is_usage_error() {
     let out = run(dir.path(), &["(["]);
     assert_eq!(out.status.code(), Some(1));
 }
+
+// --- PR-2 (A2): `path` may be a file ---
+
+#[test]
+fn accepts_file_path() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "hit\nmiss\nhit\n").unwrap();
+    std::fs::write(dir.path().join("b.txt"), "hit\n").unwrap();
+    let out = run(dir.path(), &["hit", "a.txt", "--format", "json"]);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["count"], 2, "only a.txt should be searched");
+    for m in v["matches"].as_array().unwrap() {
+        assert_eq!(m["path"], "a.txt");
+    }
+}
+
+#[test]
+fn file_path_ignores_include_with_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "hit\n").unwrap();
+    let out = run(dir.path(), &["hit", "a.txt", "--include", "*.rs"]);
+    assert!(out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("warning"),
+        "expected warning, got: {stderr}"
+    );
+    assert!(
+        stderr.contains("--include"),
+        "expected --include in warning, got: {stderr}"
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("a.txt:1:1:hit"),
+        "expected match in a.txt, got: {stdout}"
+    );
+}
+
+#[test]
+fn file_path_outside_workspace_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run(dir.path(), &["hit", "../escape.txt"]);
+    assert_eq!(out.status.code(), Some(1));
+}

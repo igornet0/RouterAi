@@ -113,3 +113,13 @@ jobs:
           key: msrv-${{ runner.os }}-${{ env.MSRV }}-${{ hashFiles('Cargo.lock') }}
       - name: cargo test
         run: cargo test --workspace --all-features --locked
+
+  docs-lint:
+    name: docs-lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Non-strict: errors are fatal, warnings are printed but do not fail.
+      # Enable --strict once the flags allowlist has matured.
+      - name: Run docs-lint
+        run: bash scripts/docs-lint.sh

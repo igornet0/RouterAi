@@ -1,0 +1,28 @@
+Search file contents with a regex
+
+Usage: rtools search text [OPTIONS] <PATTERN> [PATH]
+
+Arguments:
+  <PATTERN>  Regex pattern
+  [PATH]     [default: .]
+
+Options:
+      --include <GLOBS>                  
+  -I, --exclude <REGEX>                  
+  -i, --case-insensitive                 
+      --max-results <MAX_RESULTS>        [default: 1000]
+      --context-before <CONTEXT_BEFORE>  [default: 0]
+      --context-after <CONTEXT_AFTER>    [default: 0]
+      --workspace <WORKSPACE>            Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>                  Output format: text | json [default: text]
+      --pretty                           Pretty JSON (only with --format json)
+      --quiet                            Suppress diagnostics on stderr
+  -h, --help                             Print help
+
+INCLUDE: no default file filter — pass `--include <GLOBS>` to restrict (e.g. `*.rs`).
+EXCLUDE: `-I/--exclude <REGEX>` restricts further.
+
+Exit codes:
+  0  success
+  1  runtime error (io, parse, domain error)
+  2  invalid arguments / unsupported format (incl. deprecated features)

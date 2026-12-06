@@ -112,7 +112,7 @@ Secrets are stored in `secrets.enc` (AES-256-GCM, owner-only). A legacy
 `secrets.bin` (XOR-obfuscated, written by older versions) is imported and deleted
 on startup — rotate those keys if the old file may have been copied.
 
-## Web Console (P11–P13)
+## Web Console
 
 Proves: **create → test → publish → webhook → run → sink → trace**.
 
@@ -122,7 +122,7 @@ Proves: **create → test → publish → webhook → run → sink → trace**.
 - Webhook EventSource/Sink (`curl` ingress + callback targets)
 - Runs + live SSE, audit log, kill switch
 
-See [docs/P11_WEB_CONSOLE.md](docs/P11_WEB_CONSOLE.md), [docs/P12_PRODUCTION_LIFECYCLE.md](docs/P12_PRODUCTION_LIFECYCLE.md), [docs/P13_WEBHOOK.md](docs/P13_WEBHOOK.md).
+See [docs/WEB_CONSOLE.md](docs/WEB_CONSOLE.md), [docs/LIFECYCLE.md](docs/LIFECYCLE.md), [docs/WEBHOOK.md](docs/WEBHOOK.md).
 
 ## Quick lifecycle (runtime)
 
@@ -302,20 +302,20 @@ Server API (read-only): `GET /api/v1/plugins`, `GET /api/v1/skills`,
 
 See [docs/PLUGIN_SYSTEM.md](docs/PLUGIN_SYSTEM.md),
 [docs/SKILL_SYSTEM.md](docs/SKILL_SYSTEM.md) and the
-[audit & backlog](docs/EXTENSIONS_AUDIT.md).
+[audit & backlog](docs/archive/EXTENSIONS_AUDIT_2026-11.md).
 
 ## Docs
 
-- [docs/ROUTERAI_ARCHITECTURE.md](docs/ROUTERAI_ARCHITECTURE.md)
-- [docs/EXTENSIONS_AUDIT.md](docs/EXTENSIONS_AUDIT.md)
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- [docs/archive/EXTENSIONS_AUDIT_2026-11.md](docs/archive/EXTENSIONS_AUDIT_2026-11.md)
 - [docs/PLUGIN_SYSTEM.md](docs/PLUGIN_SYSTEM.md)
 - [docs/SKILL_SYSTEM.md](docs/SKILL_SYSTEM.md)
-- [docs/ROUTERAI_TZ.md](docs/ROUTERAI_TZ.md)
-- [docs/P11_WEB_CONSOLE.md](docs/P11_WEB_CONSOLE.md)
-- [docs/P12_PRODUCTION_LIFECYCLE.md](docs/P12_PRODUCTION_LIFECYCLE.md)
-- [docs/P13_WEBHOOK.md](docs/P13_WEBHOOK.md)
-- [ARCHITECTURE.md](ARCHITECTURE.md) — universal-ai
-- [SECURITY.md](SECURITY.md)
+- [docs/archive/ROUTERAI_TZ_2026.md](docs/archive/ROUTERAI_TZ_2026.md)
+- [docs/WEB_CONSOLE.md](docs/WEB_CONSOLE.md)
+- [docs/LIFECYCLE.md](docs/LIFECYCLE.md)
+- [docs/WEBHOOK.md](docs/WEBHOOK.md)
+- [crates/universal-ai/docs/ARCHITECTURE.md](crates/universal-ai/docs/ARCHITECTURE.md) — universal-ai (model layer)
+- [docs/SECURITY.md](docs/SECURITY.md)
 
 ## Not an n8n clone
 

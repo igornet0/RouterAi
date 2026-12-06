@@ -1,0 +1,44 @@
+Run a subprocess under ShellPolicy
+
+Usage: rtools exec command [OPTIONS] <COMMAND>...
+
+Arguments:
+  <COMMAND>...  argv (everything after `--`)
+
+Options:
+      --allow-cmd <BIN>
+          Allowed binaries (repeatable). If empty, uses RTOOLS_ALLOW_CMDS env
+      --cwd <CWD>
+          [default: .]
+      --timeout-seconds <TIMEOUT_SECONDS>
+          [default: 60]
+      --env <KEY=VALUE>
+          Environment variable overrides (KEY=VALUE, repeatable)
+      --workspace <WORKSPACE>
+          Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>
+          Output format: text | json [default: text]
+      --pretty
+          Pretty JSON (only with --format json)
+      --quiet
+          Suppress diagnostics on stderr
+  -h, --help
+          Print help
+
+ShellPolicy — which commands are allowed:
+  * allowlist: pass --allow-cmd <BIN> (repeatable), or set RTOOLS_ALLOW_CMDS
+    env (comma-separated). Empty allowlist denies every binary.
+  * denylist: argv joined with spaces is rejected if it contains dangerous
+    substrings (e.g. `rm -rf /`, `sudo`, `mkfs`, `dd of=/dev/`).
+  * workspace confinement: --cwd must resolve inside --workspace.
+  * env sanitization: keys matching AWS_, AZURE_, GOOGLE_, SSH_, *_TOKEN,
+    *_KEY, *_SECRET or known secret names (GITHUB_TOKEN, OPENAI_API_KEY,
+    ANTHROPIC_API_KEY, ROUTERAI_SECRETS_KEY) are stripped.
+
+For file/read/search operations, prefer the dedicated subcommands
+(`rtools fs read`, `rtools search text`, …) over shelling out.
+
+Exit codes:
+  0  success
+  1  runtime error (io, parse, domain error)
+  2  invalid arguments / unsupported format (incl. deprecated features)

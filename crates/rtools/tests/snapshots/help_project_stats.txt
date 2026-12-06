@@ -1,0 +1,28 @@
+Language distribution, empty dirs, large files, high LOC
+
+Usage: rtools project stats [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]  [default: .]
+
+Options:
+      --max-depth <MAX_DEPTH>
+          
+      --hidden
+          
+      --no-ignore
+          
+      --large-file-threshold <LARGE_FILE_THRESHOLD>
+          [default: 1048576]
+      --high-loc-threshold <HIGH_LOC_THRESHOLD>
+          [default: 1000]
+      --workspace <WORKSPACE>
+          Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>
+          Output format: text | json [default: text]
+      --pretty
+          Pretty JSON (only with --format json)
+      --quiet
+          Suppress diagnostics on stderr
+  -h, --help
+          Print help

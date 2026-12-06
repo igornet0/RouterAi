@@ -190,6 +190,9 @@ fn lint_cmd(args: CodeLintArgs) -> ExitCode {
 }
 
 #[derive(Debug, Args)]
+#[command(
+    after_help = "DEFAULT: check-only. Exits 1 when formatting would change any file.\nWRITE: --write applies formatting in place (mutates files).\nKIND: --kind auto (default) | rust | python | node.\n\nExit codes:\n  0  success\n  1  runtime error (io, parse, domain error)\n  2  invalid arguments / unsupported format (incl. deprecated features)"
+)]
 pub struct CodeFormatArgs {
     #[arg(value_name = "PATH")]
     pub paths: Vec<String>,

@@ -1,0 +1,26 @@
+Write a file (atomic create/overwrite/append)
+
+Usage: rtools fs write [OPTIONS] --content <CONTENT> <PATH>
+
+Arguments:
+  <PATH>  
+
+Options:
+      --content <CONTENT>      
+      --mode <MODE>            [default: create] [possible values: create, overwrite, append]
+      --create-dirs            
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help
+
+PATH: relative to --workspace.
+MODE: create (default; fails if exists) | overwrite (atomic) | append.
+DIRS: --create-dirs creates missing parent directories.
+ATOMIC: overwrites are atomic; no `.tmp.*` leftovers on success.
+
+Exit codes:
+  0  success
+  1  runtime error (io, parse, domain error)
+  2  invalid arguments / unsupported format (incl. deprecated features)

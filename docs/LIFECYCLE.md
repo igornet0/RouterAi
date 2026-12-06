@@ -1,4 +1,4 @@
-# P12 — Production Agent Lifecycle
+# Production Agent Lifecycle
 
 Prove one full console path without new large subsystems:
 
@@ -67,4 +67,4 @@ Runs keep structured steps (`event`, `llm`, `tool`, `observe`, `result`, `error`
 - P14 Telegram adapter
 - Templates, multi-agent, autonomous loops, vector DB
 
-P13 Webhook: see [P13_WEBHOOK.md](P13_WEBHOOK.md).
+Webhook: see [WEBHOOK.md](WEBHOOK.md).
