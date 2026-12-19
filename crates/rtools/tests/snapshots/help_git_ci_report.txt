@@ -1,0 +1,16 @@
+Show the report of one recorded run
+
+Usage: rtools git ci report [OPTIONS] <RUN_ID>
+
+Arguments:
+  <RUN_ID>  Run id as shown by `rtools git ci history`
+
+Options:
+      --repo <OWNER/REPO>      Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+      --verbose                Show stage stdout/stderr for every stage
+      --json                   Shorthand for `--format json`
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help

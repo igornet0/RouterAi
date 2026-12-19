@@ -1,0 +1,13 @@
+Write a default `.github/ci.toml`
+
+Usage: rtools git ci init [OPTIONS]
+
+Options:
+      --force                  Overwrite an existing `.github/ci.toml`
+      --repo <OWNER/REPO>      Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+      --json                   Shorthand for `--format json`
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help

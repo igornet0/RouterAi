@@ -66,6 +66,8 @@ pub enum GitCmd {
     /// Local merge of `<source>` into the checked-out `<target>` branch with
     /// target-policy validation and reconciliation.
     Merge(GitMergeArgs),
+    /// Local CI engine: stages, plan, run, history, reports.
+    Ci(GitCiArgs),
     /// GitHub API diagnostics (`check`).
     #[command(subcommand)]
     Github(crate::cli::github::GithubCmd),
@@ -106,6 +108,7 @@ pub fn run(args: GitArgs) -> ExitCode {
         GitCmd::Changes(a) => changes_cmd(a),
         GitCmd::Commit(a) => commit_cmd(a),
         GitCmd::Merge(a) => merge_cmd(a),
+        GitCmd::Ci(a) => ci_cmd(a),
         GitCmd::Github(c) => crate::cli::github::run_github(c, global_repo),
         GitCmd::Repo(c) => crate::cli::github::run_repo(c, global_repo),
         GitCmd::Issue(c) => crate::cli::github::run(c, global_repo),
@@ -607,13 +610,17 @@ pub struct BranchConfigShowArgs {
 
 #[derive(Debug, Args)]
 #[command(
-    after_help = "EXAMPLES:\n  rtools git merge dev main\n  rtools git merge dev main --apply\n  rtools git merge dev main --apply --commit --yes\n\nSAFETY: the target policy is read from the target's Git tree (never from the\nworking tree) and validated before anything is touched. The plan is always\ncomputed first and printed; the merge is performed only after explicit\nconfirmation (type 'yes' in a TTY, or pass --yes). Conflicts are never\nresolved automatically: the merge is aborted and the branch is left unchanged.\nAfter a clean merge the actual result is checked against the target policy and\nforbidden tracked files are removed from the index and working tree (backed up\nunder <git-common-dir>/rtools-branch-backups/); untracked files and local\nmodifications are never touched. The merge is never committed or pushed\nwithout `--commit` and a second confirmation (or `--yes`).\n\nExit codes:\n  0  success\n  1  runtime error (io, git, domain error)\n  2  invalid arguments / policy error / dirty tree / merge conflict"
+    after_help = "EXAMPLES:\n  rtools git merge dev main\n  rtools git merge dev main --apply\n  rtools git merge dev main --apply --commit --yes\n\nSAFETY: the target policy is read from the target's Git tree (never from the\nworking tree) and validated before anything is touched. The plan is always\ncomputed first and printed; the merge is performed only after explicit\nconfirmation (type 'yes' in a TTY, or pass --yes). Conflicts are never\nresolved automatically: the merge is aborted and the branch is left unchanged.\nAfter a clean merge the actual result is checked against the target policy and\nforbidden tracked files are removed from the index and working tree (backed up\nunder <git-common-dir>/rtools-branch-backups/); untracked files and local\nmodifications are never touched. The merge is never committed or pushed\nwithout `--commit` and a second confirmation (or `--yes`).\n\nLOCAL CI (--ci): after reconciliation and before any merge commit the local CI\nengine (`rtools git ci`) runs on the uncommitted merge result. If CI fails the\nmerge is never committed: `--ci-on-fail=keep` (default) leaves the reconciled\nmerge uncommitted for fixing (exit 2), `--ci-on-fail=abort` aborts the merge\nand leaves the branch unchanged (exit 2). A failed CI is never treated as an\nimplicit reason to discard or keep the merge: the policy is explicit.\n`rtools git merge --abort` aborts an in-progress uncommitted merge.\n\nExit codes:\n  0  success\n  1  runtime error (io, git, domain error)\n  2  invalid arguments / policy error / dirty tree / merge conflict / CI failed"
 )]
 pub struct GitMergeArgs {
-    /// Branch whose content is merged (read from its Git tree).
-    pub source: String,
+    /// Branch whose content is merged (read from its Git tree). Not needed
+    /// with `--abort`.
+    #[arg(required_unless_present = "abort")]
+    pub source: Option<String>,
     /// Target branch (must be checked out; its policy decides the result).
-    pub target: String,
+    /// Not needed with `--abort`.
+    #[arg(required_unless_present = "abort")]
+    pub target: Option<String>,
     /// Compute and print the plan only (default).
     #[arg(long)]
     pub dry_run: bool,
@@ -630,6 +637,18 @@ pub struct GitMergeArgs {
     /// Shorthand for `--format json`.
     #[arg(long)]
     pub json: bool,
+    /// Run the local CI (`.github/ci.toml`, built-in defaults when absent) on
+    /// the reconciled merge result before any merge commit is created.
+    #[arg(long)]
+    pub ci: bool,
+    /// What to do with the uncommitted merge when `--ci` fails: `keep` leaves
+    /// the reconciled merge uncommitted for fixing (default); `abort` aborts
+    /// the merge and leaves the branch unchanged.
+    #[arg(long, value_name = "keep|abort", default_value = "keep")]
+    pub ci_on_fail: String,
+    /// Abort an in-progress uncommitted merge (restores the pre-merge state).
+    #[arg(long)]
+    pub abort: bool,
     #[command(flatten)]
     pub common: CommonArgs,
 }
@@ -1510,7 +1529,40 @@ fn merge_cmd(args: GitMergeArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let report = match crate::git::branch_ops::merge_plan(&ctx, ".", &args.source, &args.target) {
+    let ci_on_fail = match crate::git::branch::merge::CiOnFail::parse(&args.ci_on_fail) {
+        Ok(p) => p,
+        Err(e) => {
+            if !common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(2);
+        }
+    };
+    if args.abort {
+        // Abort an in-progress uncommitted merge: restore the branch.
+        match crate::git::branch_ops::abort_merge(&ctx, ".") {
+            Ok(true) => {
+                if fmt == ReportFormat::Text {
+                    println!("Merge aborted: the branch was restored to its pre-merge state.");
+                }
+                return ExitCode::SUCCESS;
+            }
+            Ok(false) => {
+                if !common.quiet {
+                    eprintln!("error: no merge is in progress");
+                }
+                return ExitCode::from(2);
+            }
+            Err(e) => return fail_common(&common, &e, 1),
+        }
+    }
+    let (Some(source), Some(target)) = (args.source.as_deref(), args.target.as_deref()) else {
+        if !common.quiet {
+            eprintln!("error: <SOURCE> and <TARGET> are required");
+        }
+        return ExitCode::from(2);
+    };
+    let report = match crate::git::branch_ops::merge_plan(&ctx, ".", source, target) {
         Ok(r) => r,
         Err(e) => return fail_common(&common, &e, 1),
     };
@@ -1542,7 +1594,7 @@ fn merge_cmd(args: GitMergeArgs) -> ExitCode {
     }
     if report.analysis == "missing-source" {
         if !common.quiet {
-            eprintln!("error: source branch not found: {}", args.source);
+            eprintln!("error: source branch not found: {}", source);
         }
         return ExitCode::from(2);
     }
@@ -1557,8 +1609,7 @@ fn merge_cmd(args: GitMergeArgs) -> ExitCode {
     // is not a dirty working tree: `--commit` finalizes it (the apply path
     // re-checks the policy and never commits over user changes). Any other
     // merge in progress or user change refuses to start.
-    let merge_pending =
-        crate::git::branch_ops::merge_pending(&ctx, ".", &args.source, &args.target);
+    let merge_pending = crate::git::branch_ops::merge_pending(&ctx, ".", source, target);
     if report.dirty && (!report.staged.is_empty() || !report.unstaged.is_empty()) && !merge_pending
     {
         if fmt == ReportFormat::Text {
@@ -1580,7 +1631,7 @@ fn merge_cmd(args: GitMergeArgs) -> ExitCode {
             if !common.quiet {
                 eprintln!(
                     "error: target branch {} is not checked out; check it out before merging",
-                    args.target
+                    target
                 );
             }
         }
@@ -1590,7 +1641,7 @@ fn merge_cmd(args: GitMergeArgs) -> ExitCode {
     // The plan above was computed from the Git trees; re-check the policy on
     // the target Git tree right before asking for confirmation so a stale
     // plan can never drive a destructive apply.
-    match crate::git::branch_ops::merge_plan(&ctx, ".", &args.source, &args.target) {
+    match crate::git::branch_ops::merge_plan(&ctx, ".", source, target) {
         Ok(r) if r.policy_valid && r.policy_errors.is_empty() => {}
         Ok(r) => {
             if fmt == ReportFormat::Text {
@@ -1623,7 +1674,7 @@ fn merge_cmd(args: GitMergeArgs) -> ExitCode {
         &common,
         args.yes,
         &summary,
-        &format!("merge {} into {}", args.source, args.target),
+        &format!("merge {} into {}", source, target),
     ) {
         Ok(true) => {}
         Ok(false) => return ExitCode::SUCCESS,
@@ -1642,12 +1693,13 @@ fn merge_cmd(args: GitMergeArgs) -> ExitCode {
         }
     }
 
-    let result = match crate::git::branch_ops::apply_merge(
+    let result = match crate::git::branch_ops::apply_merge_with_ci(
         &ctx,
         ".",
-        &args.source,
-        &args.target,
+        source,
+        target,
         args.commit,
+        if args.ci { Some(ci_on_fail) } else { None },
     ) {
         Ok(r) => r,
         Err(crate::git::error::GitError::InvalidArgument(msg)) => {
@@ -1662,12 +1714,524 @@ fn merge_cmd(args: GitMergeArgs) -> ExitCode {
         Err(e) => return fail_common(&common, &e, 1),
     };
     let text = crate::git::branch::merge::merge_text(&result);
-    let exit = branch_emit(&result, text, &common, fmt);
-    if result.conflicted || !result.reconciliation_complete {
-        ExitCode::from(2)
-    } else {
-        exit
+    let ci_failed = result.ci_requested
+        && result
+            .ci_status
+            .as_deref()
+            .map(|s| s != crate::git::ci::RUN_PASSED)
+            .unwrap_or(false);
+    // The failure explanation goes to stderr for text and JSON output alike
+    // (stdout stays valid JSON with --json).
+    if ci_failed && !common.quiet {
+        eprintln!(
+            "error: local CI failed (run {}); {}",
+            result.ci_run_id.as_deref().unwrap_or("?"),
+            match result.ci_action.as_deref() {
+                Some("aborted") => "the merge was aborted and the branch was left unchanged",
+                Some("kept-uncommitted") => {
+                    "the reconciled merge was left uncommitted for fixing"
+                }
+                _ => "the merge was not committed",
+            }
+        );
     }
+    let exit = branch_emit(&result, text, &common, fmt);
+    if result.conflicted || !result.reconciliation_complete || ci_failed {
+        return ExitCode::from(2);
+    }
+    exit
+}
+
+#[derive(Debug, Args)]
+#[command(
+    after_help = "Local CI engine. Stages are defined in `.github/ci.toml` (built-in\nstages: format, check, clippy (after check), test, docs, security (disabled\nby default, skipped when cargo-audit is not installed); user stages such as\n`custom` are added under [stages.<name>] with a required command).\n\nEverything is local: no GitHub API, no auto-commit, no push. Run history is\nstored under `.rtools/ci/runs/<run_id>/` (run.json + per-stage logs).\n\nSAFETY: stage commands are shell commands. A `.github/ci.toml` that differs\nfrom the version committed on the checked-out branch (modified or untracked\nin the working tree, brought in by a merge from another branch, or used on a\ndetached HEAD) is untrusted: `run` refuses to execute it unless you consent\nwith `--yes` (this invocation only), `--trust` (also records a persistent\ngrant bound to the exact config content under `.rtools/ci/trust/`) or an\ninteractive TTY confirmation. `list` and `plan` never execute anything and\nwork without consent.\n\nEXAMPLES:\n  rtools git ci\n  rtools git ci run test\n  rtools git ci run format,check,clippy\n  rtools git ci plan\n  rtools git ci --offline --verbose\n  rtools git ci --format json\n  rtools git ci history --limit 10\n  rtools git ci report <RUN_ID>\n\nExit codes:\n  0  success / all selected stages passed\n  1  a stage failed (CI FAIL)\n  2  invalid arguments / invalid configuration / untrusted config without consent / unknown run id"
+)]
+pub struct GitCiArgs {
+    /// Repository path (defaults to the workspace root).
+    #[arg(default_value = ".")]
+    pub path: String,
+    /// Force offline mode (Cargo: CARGO_NET_OFFLINE=true). Without a
+    /// subcommand: same as `run --offline`.
+    #[arg(long)]
+    pub offline: bool,
+    /// Verbose diagnostics. Without a subcommand: same as `run --verbose`.
+    #[arg(long)]
+    pub verbose: bool,
+    /// Shorthand for `--format json`.
+    #[arg(long)]
+    pub json: bool,
+    #[command(flatten)]
+    pub common: CommonArgs,
+    #[command(subcommand)]
+    pub command: Option<CiCmd>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CiCmd {
+    /// List the configured stages (read-only).
+    List(CiListArgs),
+    /// Run the selected stages (or every enabled stage without arguments).
+    Run(CiRunArgs),
+    /// Show the execution plan without running anything (read-only).
+    Plan(CiPlanArgs),
+    /// List recorded runs (newest first).
+    History(CiHistoryArgs),
+    /// Show the report of one recorded run.
+    Report(CiReportArgs),
+    /// Write a default `.github/ci.toml`.
+    Init(CiInitArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct CiListArgs {
+    /// Shorthand for `--format json`.
+    #[arg(long)]
+    pub json: bool,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+#[derive(Debug, Args)]
+#[command(
+    after_help = "Runs the selected stages (plus their transitive dependencies) or every\nenabled stage when no stage is given. Stages are executed with `sh -c` in the\nrepository root with RTOOLS_CI=1, RTOOLS_CI_STAGE and RTOOLS_CI_RUN_ID set.\nIndependent stages run in parallel up to `--jobs`; `clippy` runs after\n`check`. A failed dependency blocks its dependents. With `--fail-fast` no new\nstages are started after the first failure.\n\nEXAMPLES:\n  rtools git ci run\n  rtools git ci run test\n  rtools git ci run format,check,clippy --jobs 2\n  rtools git ci run --offline --verbose\n  rtools git ci run --dry-run\n  rtools git ci run --yes        # consent to an untrusted .github/ci.toml\n  rtools git ci run --trust      # consent and remember this exact config"
+)]
+pub struct CiRunArgs {
+    /// Stages to run (comma-separated; dependencies are added). Empty — every enabled stage.
+    #[arg(value_delimiter = ',')]
+    pub stages: Vec<String>,
+    /// Also select stages by name (repeatable, comma-separated).
+    #[arg(long = "stage", value_name = "STAGE")]
+    pub stage: Vec<String>,
+    /// Select more stages (comma-separated or repeated).
+    #[arg(long = "stages", value_delimiter = ',', value_name = "STAGE")]
+    pub stages_opt: Vec<String>,
+    /// Maximum number of stages running concurrently (default: CPUs, capped at 8).
+    #[arg(long, value_name = "N")]
+    pub jobs: Option<usize>,
+    /// Stop scheduling new stages after the first failure.
+    #[arg(long)]
+    pub fail_fast: bool,
+    /// Force offline mode (Cargo: CARGO_NET_OFFLINE=true).
+    #[arg(long)]
+    pub offline: bool,
+    /// Verbose diagnostics (stage progress on stderr, full output tails).
+    #[arg(long)]
+    pub verbose: bool,
+    /// Show the plan without executing anything (no history is written).
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Consent to execute an untrusted `.github/ci.toml` for this invocation only.
+    #[arg(long)]
+    pub yes: bool,
+    /// Consent to execute an untrusted `.github/ci.toml` and record a
+    /// persistent grant bound to the exact config content.
+    #[arg(long)]
+    pub trust: bool,
+    /// Optional label stored with the run in the history.
+    #[arg(long, value_name = "TEXT")]
+    pub label: Option<String>,
+    /// Shorthand for `--format json`.
+    #[arg(long)]
+    pub json: bool,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct CiPlanArgs {
+    /// Stages to plan (comma-separated; dependencies are added). Empty — every enabled stage.
+    #[arg(value_delimiter = ',')]
+    pub stages: Vec<String>,
+    /// Also select stages by name (repeatable, comma-separated).
+    #[arg(long = "stage", value_name = "STAGE")]
+    pub stage: Vec<String>,
+    /// Select more stages (comma-separated or repeated).
+    #[arg(long = "stages", value_delimiter = ',', value_name = "STAGE")]
+    pub stages_opt: Vec<String>,
+    /// Maximum number of stages running concurrently.
+    #[arg(long, value_name = "N")]
+    pub jobs: Option<usize>,
+    /// Plan with fail-fast enabled.
+    #[arg(long)]
+    pub fail_fast: bool,
+    /// Plan with offline mode enabled.
+    #[arg(long)]
+    pub offline: bool,
+    /// Shorthand for `--format json`.
+    #[arg(long)]
+    pub json: bool,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct CiHistoryArgs {
+    /// Maximum number of runs to show (0 — all).
+    #[arg(long, default_value_t = 20, value_name = "N")]
+    pub limit: usize,
+    /// Shorthand for `--format json`.
+    #[arg(long)]
+    pub json: bool,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct CiReportArgs {
+    /// Run id as shown by `rtools git ci history`.
+    pub run_id: String,
+    /// Show stage stdout/stderr for every stage.
+    #[arg(long)]
+    pub verbose: bool,
+    /// Shorthand for `--format json`.
+    #[arg(long)]
+    pub json: bool,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct CiInitArgs {
+    /// Overwrite an existing `.github/ci.toml`.
+    #[arg(long)]
+    pub force: bool,
+    /// Shorthand for `--format json`.
+    #[arg(long)]
+    pub json: bool,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+fn ci_emit<T: serde::Serialize>(
+    report: &T,
+    text: String,
+    common: &CommonArgs,
+    fmt: ReportFormat,
+) -> ExitCode {
+    match fmt {
+        ReportFormat::Text => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        ReportFormat::Json => {
+            let json = if common.pretty {
+                serde_json::to_string_pretty(report)
+            } else {
+                serde_json::to_string(report)
+            };
+            match json {
+                Ok(s) => {
+                    println!("{s}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    if !common.quiet {
+                        eprintln!("error: {e}");
+                    }
+                    ExitCode::from(1)
+                }
+            }
+        }
+        _ => {
+            if !common.quiet {
+                eprintln!("error: --format not supported for `git ci` (expected text|json)");
+            }
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn ci_setup(
+    common: &CommonArgs,
+    path: &str,
+    json: bool,
+) -> Result<(CommonArgs, ReportFormat, ToolContext), ExitCode> {
+    let mut effective = common.clone();
+    if json {
+        effective.format = "json".to_string();
+    }
+    let fmt = match validate_format(&effective.format, effective.pretty) {
+        Ok(f) => f,
+        Err(e) => {
+            if !effective.quiet {
+                eprintln!("error: {e}");
+            }
+            return Err(ExitCode::from(2));
+        }
+    };
+    if !matches!(fmt, ReportFormat::Text | ReportFormat::Json) {
+        if !effective.quiet {
+            eprintln!("error: --format not supported for `git ci` (expected text|json)");
+        }
+        return Err(ExitCode::from(2));
+    }
+    let ctx = match ToolContext::new(&effective.workspace) {
+        Ok(c) => c,
+        Err(e) => {
+            if !effective.quiet {
+                eprintln!("error: {e}");
+            }
+            return Err(ExitCode::from(1));
+        }
+    };
+    let _ = path;
+    Ok((effective, fmt, ctx))
+}
+
+fn ci_selectors(positional: &[String], flags: &[String], opt: &[String]) -> Vec<String> {
+    let mut raw: Vec<String> = Vec::new();
+    raw.extend(positional.iter().cloned());
+    raw.extend(flags.iter().cloned());
+    raw.extend(opt.iter().cloned());
+    crate::git::ci::parse_stage_selectors(&raw)
+}
+
+fn ci_cmd(args: GitCiArgs) -> ExitCode {
+    let path = args.path.as_str();
+    match args.command {
+        None => ci_run_cmd(
+            path,
+            CiRunArgs {
+                stages: Vec::new(),
+                stage: Vec::new(),
+                stages_opt: Vec::new(),
+                jobs: None,
+                fail_fast: false,
+                offline: args.offline,
+                verbose: args.verbose,
+                dry_run: false,
+                yes: false,
+                trust: false,
+                label: None,
+                json: args.json,
+                common: args.common,
+            },
+        ),
+        Some(CiCmd::List(a)) => ci_list_cmd(path, a),
+        Some(CiCmd::Run(a)) => ci_run_cmd(path, a),
+        Some(CiCmd::Plan(a)) => ci_plan_cmd(path, a),
+        Some(CiCmd::History(a)) => ci_history_cmd(path, a),
+        Some(CiCmd::Report(a)) => ci_report_cmd(path, a),
+        Some(CiCmd::Init(a)) => ci_init_cmd(path, a),
+    }
+}
+
+fn ci_list_cmd(path: &str, args: CiListArgs) -> ExitCode {
+    let (common, fmt, ctx) = match ci_setup(&args.common, path, args.json) {
+        Ok(v) => v,
+        Err(c) => return c,
+    };
+    let (report, trust) = match crate::git::branch_ops::ci_list(&ctx, path) {
+        Ok(r) => r,
+        Err(e) => return fail_common(&common, &e, 1),
+    };
+    let text = crate::git::ci::list_text(&report, Some(&trust));
+    let exit = ci_emit(&report, text, &common, fmt);
+    if !report.config_valid {
+        if fmt == ReportFormat::Text && !common.quiet {
+            eprintln!(
+                "error: invalid {}: {}",
+                report.config_path,
+                report.config_errors.join("; ")
+            );
+        }
+        return ExitCode::from(2);
+    }
+    exit
+}
+
+fn ci_plan_cmd(path: &str, args: CiPlanArgs) -> ExitCode {
+    let (common, fmt, ctx) = match ci_setup(&args.common, path, args.json) {
+        Ok(v) => v,
+        Err(c) => return c,
+    };
+    let requested = ci_selectors(&args.stages, &args.stage, &args.stages_opt);
+    let options = crate::git::ci::RunOptions {
+        stages: if requested.is_empty() {
+            None
+        } else {
+            Some(requested)
+        },
+        jobs: args.jobs.unwrap_or_else(crate::git::ci::default_jobs),
+        fail_fast: if args.fail_fast { Some(true) } else { None },
+        offline: if args.offline { Some(true) } else { None },
+        dry_run: true,
+        ..Default::default()
+    };
+    let selected = options.stages.clone().unwrap_or_default();
+    let (report, trust) = match crate::git::branch_ops::ci_plan(&ctx, path, &selected, &options) {
+        Ok(r) => r,
+        Err(e) => return fail_common(&common, &e, 1),
+    };
+    let text = crate::git::ci::plan_text(&report, Some(&trust));
+    ci_emit(&report, text, &common, fmt)
+}
+
+fn ci_run_cmd(path: &str, args: CiRunArgs) -> ExitCode {
+    let (common, fmt, ctx) = match ci_setup(&args.common, path, args.json) {
+        Ok(v) => v,
+        Err(c) => return c,
+    };
+    if let Some(jobs) = args.jobs {
+        if jobs == 0 {
+            if !common.quiet {
+                eprintln!("error: --jobs must be at least 1");
+            }
+            return ExitCode::from(2);
+        }
+    }
+    let requested = ci_selectors(&args.stages, &args.stage, &args.stages_opt);
+    let options = crate::git::ci::RunOptions {
+        stages: if requested.is_empty() {
+            None
+        } else {
+            Some(requested)
+        },
+        jobs: args.jobs.unwrap_or_else(crate::git::ci::default_jobs),
+        fail_fast: if args.fail_fast { Some(true) } else { None },
+        offline: if args.offline { Some(true) } else { None },
+        dry_run: args.dry_run,
+        verbose: args.verbose,
+        label: args.label.clone(),
+        ..Default::default()
+    };
+
+    if !args.dry_run {
+        let loaded = match crate::git::branch_ops::ci_loaded_config(&ctx, path) {
+            Ok(l) => l,
+            Err(e) => return fail_common(&common, &e, 1),
+        };
+        if !loaded.valid {
+            if !common.quiet {
+                eprintln!(
+                    "error: invalid {}: {}",
+                    crate::git::ci::GITHUB_CI_CONFIG_PATH,
+                    loaded.errors.join("; ")
+                );
+            }
+            return ExitCode::from(2);
+        }
+        if let Some(stages) = &options.stages {
+            if let Err(e) = crate::git::ci::validate_selection(&loaded.config, stages) {
+                return fail_common(&common, &e, 2);
+            }
+        }
+        let trust = match crate::git::branch_ops::ci_trust(&ctx, path) {
+            Ok(t) => t,
+            Err(e) => return fail_common(&common, &e, 1),
+        };
+        if trust.state == crate::git::ci::TrustState::Untrusted && !args.yes && !args.trust {
+            // Interactive TTY: show the commands of the untrusted config and
+            // ask for an explicit confirmation; non-TTY: refuse (exit 2) with
+            // the consent options.
+            if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                if !common.quiet {
+                    eprintln!(
+                        "error: {} is not trusted: {}",
+                        crate::git::ci::GITHUB_CI_CONFIG_PATH,
+                        crate::git::ci::sanitize_ci_text(&trust.reason)
+                    );
+                    eprintln!(
+                        "re-run with --yes (this invocation only) or --trust (remember this exact config content)"
+                    );
+                }
+                return ExitCode::from(2);
+            }
+            let mut summary = format!(
+                "{} is not trusted: {}\nStages that will be executed:\n",
+                crate::git::ci::GITHUB_CI_CONFIG_PATH,
+                crate::git::ci::sanitize_ci_text(&trust.reason)
+            );
+            for st in &loaded.config.stages {
+                if st.enabled {
+                    summary.push_str(&format!(
+                        "  {}: {}\n",
+                        st.name,
+                        crate::git::ci::sanitize_ci_text(&st.command)
+                    ));
+                }
+            }
+            match crate::cli::actions::confirm_action(
+                &common,
+                false,
+                &summary,
+                "execute the untrusted CI configuration",
+            ) {
+                Ok(true) => {}
+                Ok(false) => return ExitCode::SUCCESS,
+                Err(code) => return code,
+            }
+        }
+    }
+
+    let report = match crate::git::branch_ops::ci_run(
+        &ctx,
+        path,
+        &options,
+        args.yes || args.trust,
+        args.trust,
+    ) {
+        Ok(r) => r,
+        Err(e) => return fail_common(&common, &e, 1),
+    };
+    let text = crate::git::ci::run_text(&report, args.verbose);
+    let exit = ci_emit(&report, text, &common, fmt);
+    if report.status != crate::git::ci::RUN_PASSED {
+        if fmt == ReportFormat::Text && !common.quiet {
+            eprintln!("CI FAIL (run {})", report.run_id);
+        }
+        return ExitCode::from(1);
+    }
+    exit
+}
+
+fn ci_history_cmd(path: &str, args: CiHistoryArgs) -> ExitCode {
+    let (common, fmt, ctx) = match ci_setup(&args.common, path, args.json) {
+        Ok(v) => v,
+        Err(c) => return c,
+    };
+    let report = match crate::git::branch_ops::ci_history(&ctx, path, args.limit) {
+        Ok(r) => r,
+        Err(e) => return fail_common(&common, &e, 1),
+    };
+    let text = crate::git::ci::history_text(&report);
+    ci_emit(&report, text, &common, fmt)
+}
+
+fn ci_report_cmd(path: &str, args: CiReportArgs) -> ExitCode {
+    let (common, fmt, ctx) = match ci_setup(&args.common, path, args.json) {
+        Ok(v) => v,
+        Err(c) => return c,
+    };
+    let report = match crate::git::branch_ops::ci_report(&ctx, path, &args.run_id) {
+        Ok(r) => r,
+        Err(e) => return fail_common(&common, &e, 1),
+    };
+    let text = crate::git::ci::report_text(&report, args.verbose);
+    let exit = ci_emit(&report, text, &common, fmt);
+    if report.status != crate::git::ci::RUN_PASSED {
+        return ExitCode::from(1);
+    }
+    exit
+}
+
+fn ci_init_cmd(path: &str, args: CiInitArgs) -> ExitCode {
+    let (common, fmt, ctx) = match ci_setup(&args.common, path, args.json) {
+        Ok(v) => v,
+        Err(c) => return c,
+    };
+    let report = match crate::git::branch_ops::ci_init(&ctx, path, args.force) {
+        Ok(r) => r,
+        Err(e) => return fail_common(&common, &e, 1),
+    };
+    let text = crate::git::ci::init_text(&report);
+    let exit = ci_emit(&report, text, &common, fmt);
+    // An existing invalid config that was left untouched is reported, not
+    // overwritten; only a write that produced an invalid file is an error.
+    if report.written && !report.valid {
+        return ExitCode::from(2);
+    }
+    exit
 }
 
 fn branch_validate_cmd(path: &str, args: BranchValidateArgs) -> ExitCode {

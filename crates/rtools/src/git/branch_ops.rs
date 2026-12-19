@@ -443,9 +443,187 @@ pub fn apply_merge(
     crate::git::branch::merge::apply_merge(&repo, source, target, commit)
 }
 
+/// `rtools git merge --apply --ci`: perform the merge with the optional local
+/// CI (`on_fail` — what to do with the uncommitted merge when CI fails).
+pub fn apply_merge_with_ci(
+    ctx: &ToolContext,
+    path: &str,
+    source: &str,
+    target: &str,
+    commit: bool,
+    on_fail: Option<crate::git::branch::merge::CiOnFail>,
+) -> Result<crate::git::branch::merge::MergeReport, GitError> {
+    check_branch(source)?;
+    check_branch(target)?;
+    let repo = handle(ctx, path)?;
+    crate::git::branch::merge::apply_merge_with_ci(&repo, source, target, commit, on_fail)
+}
+
+/// `rtools git merge --abort`: abort an in-progress uncommitted merge. Returns
+/// `true` when a merge was aborted, `false` when no merge was in progress.
+pub fn abort_merge(ctx: &ToolContext, path: &str) -> Result<bool, GitError> {
+    let repo = handle(ctx, path)?;
+    crate::git::branch::merge::abort_merge(&repo)
+}
+
 /// Resolve a path relative to the repository toplevel for the CLI.
 pub fn toplevel_of(ctx: &ToolContext, path: &str) -> Result<std::path::PathBuf, GitError> {
     Ok(handle(ctx, path)?.toplevel)
+}
+
+// ---------------------------------------------------------------------------
+// `rtools git ci` — local CI engine (stages, plan, run, history, report, init)
+// ---------------------------------------------------------------------------
+
+/// The loaded `.github/ci.toml` of the repository (built-in defaults when the
+/// file is absent; parse errors are reported in `valid`/`errors`).
+pub fn ci_loaded_config(
+    ctx: &ToolContext,
+    path: &str,
+) -> Result<crate::git::ci::LoadedCiConfig, GitError> {
+    let repo = handle(ctx, path)?;
+    Ok(crate::git::ci::load_config(&repo))
+}
+
+/// `rtools git ci list`: the stages of the configuration plus their trust
+/// state (read-only, nothing is executed).
+pub fn ci_list(
+    ctx: &ToolContext,
+    path: &str,
+) -> Result<(crate::git::ci::CiListReport, crate::git::ci::TrustCheck), GitError> {
+    let repo = handle(ctx, path)?;
+    let loaded = crate::git::ci::load_config(&repo);
+    let trust = crate::git::ci::check_trust(&repo, &loaded);
+    let report = crate::git::ci::list_report(&repo, &loaded);
+    Ok((report, trust))
+}
+
+/// `rtools git ci plan [stages...]`: the read-only execution plan (nothing is
+/// executed, no history is written).
+pub fn ci_plan(
+    ctx: &ToolContext,
+    path: &str,
+    requested: &[String],
+    options: &crate::git::ci::RunOptions,
+) -> Result<(crate::git::ci::CiPlanReport, crate::git::ci::TrustCheck), GitError> {
+    let repo = handle(ctx, path)?;
+    let loaded = crate::git::ci::load_config(&repo);
+    if !loaded.valid {
+        return Err(GitError::InvalidArgument(format!(
+            "invalid {}: {}",
+            crate::git::ci::GITHUB_CI_CONFIG_PATH,
+            loaded.errors.join("; ")
+        )));
+    }
+    let trust = crate::git::ci::check_trust(&repo, &loaded);
+    let report = crate::git::ci::plan_report(&repo, &loaded, requested, options)?;
+    Ok((report, trust))
+}
+
+/// `rtools git ci run [stages...]`: execute the selected stages.
+///
+/// `consent` — the user explicitly agreed to run an untrusted `.github/ci.toml`
+/// (`--yes` or an interactive confirmation); `record` — persist the consent as
+/// a grant bound to the exact config content (`--trust`). Without consent an
+/// untrusted config is refused with `PermissionDenied` (exit 2).
+#[allow(clippy::too_many_arguments)]
+pub fn ci_run(
+    ctx: &ToolContext,
+    path: &str,
+    options: &crate::git::ci::RunOptions,
+    consent: bool,
+    record: bool,
+) -> Result<crate::git::ci::CiRunReport, GitError> {
+    let repo = handle(ctx, path)?;
+    let loaded = crate::git::ci::load_config(&repo);
+    if !loaded.valid {
+        return Err(GitError::InvalidArgument(format!(
+            "invalid {}: {}",
+            crate::git::ci::GITHUB_CI_CONFIG_PATH,
+            loaded.errors.join("; ")
+        )));
+    }
+    let trust = crate::git::ci::check_trust(&repo, &loaded);
+    // Validate the selection before asking for consent (a typo must not be
+    // reported as a trust problem).
+    if let Some(stages) = &options.stages {
+        crate::git::ci::validate_selection(&loaded.config, stages)?;
+    }
+    if !options.dry_run {
+        crate::git::ci::ensure_execution_allowed(&repo, &trust, consent, record)?;
+    }
+    crate::git::ci::run_ci(&repo, &loaded, options)
+}
+
+/// Trust state of the `.github/ci.toml` of the repository (read-only).
+pub fn ci_trust(ctx: &ToolContext, path: &str) -> Result<crate::git::ci::TrustCheck, GitError> {
+    let repo = handle(ctx, path)?;
+    let loaded = crate::git::ci::load_config(&repo);
+    Ok(crate::git::ci::check_trust(&repo, &loaded))
+}
+
+/// `rtools git ci history [--limit N]`: recorded runs, newest first.
+pub fn ci_history(
+    ctx: &ToolContext,
+    path: &str,
+    limit: usize,
+) -> Result<crate::git::ci::CiHistoryReport, GitError> {
+    let repo = handle(ctx, path)?;
+    Ok(crate::git::ci::history(&repo, limit))
+}
+
+/// `rtools git ci report <RUN_ID>`: one recorded run.
+pub fn ci_report(
+    ctx: &ToolContext,
+    path: &str,
+    run_id: &str,
+) -> Result<crate::git::ci::CiRunReport, GitError> {
+    let repo = handle(ctx, path)?;
+    crate::git::ci::load_run(&repo, run_id)
+}
+
+/// `rtools git ci init [--force]`: write a default `.github/ci.toml`.
+pub fn ci_init(
+    ctx: &ToolContext,
+    path: &str,
+    force: bool,
+) -> Result<crate::git::ci::CiInitReport, GitError> {
+    let repo = handle(ctx, path)?;
+    let target = repo.toplevel.join(crate::git::ci::GITHUB_CI_CONFIG_PATH);
+    let content = crate::git::ci::CiConfig::builtin().to_toml();
+    let path_str = crate::git::ci::GITHUB_CI_CONFIG_PATH.to_string();
+    if target.exists() && !force {
+        let existing = std::fs::read_to_string(&target).unwrap_or_default();
+        let (valid, errors, warnings) =
+            match crate::git::ci::CiConfig::parse_with_warnings(&existing) {
+                Ok((_, w)) => (true, Vec::new(), w),
+                Err(e) => (false, vec![e.to_string()], Vec::new()),
+            };
+        return Ok(crate::git::ci::CiInitReport {
+            path: path_str,
+            written: false,
+            content: existing,
+            valid,
+            errors,
+            warnings,
+        });
+    }
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&target, &content)?;
+    let (valid, errors, warnings) = match crate::git::ci::CiConfig::parse_with_warnings(&content) {
+        Ok((_, w)) => (true, Vec::new(), w),
+        Err(e) => (false, vec![e.to_string()], Vec::new()),
+    };
+    Ok(crate::git::ci::CiInitReport {
+        path: path_str,
+        written: true,
+        content,
+        valid,
+        errors,
+        warnings,
+    })
 }
 
 #[allow(dead_code)]

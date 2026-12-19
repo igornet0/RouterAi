@@ -1,23 +1,26 @@
 Local merge of `<source>` into the checked-out `<target>` branch with target-policy validation and reconciliation
 
-Usage: rtools git merge [OPTIONS] <SOURCE> <TARGET>
+Usage: rtools git merge [OPTIONS] [SOURCE] [TARGET]
 
 Arguments:
-  <SOURCE>  Branch whose content is merged (read from its Git tree)
-  <TARGET>  Target branch (must be checked out; its policy decides the result)
+  [SOURCE]  Branch whose content is merged (read from its Git tree). Not needed with `--abort`
+  [TARGET]  Target branch (must be checked out; its policy decides the result). Not needed with `--abort`
 
 Options:
-      --dry-run                Compute and print the plan only (default)
-      --repo <OWNER/REPO>      Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
-      --apply                  Perform the merge after explicit confirmation
-      --commit                 Create the merge commit after a successful policy check (requires an extra confirmation; never pushes)
-      --yes                    Skip the interactive confirmation prompts (for scripts)
-      --json                   Shorthand for `--format json`
-      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
-      --format <FORMAT>        Output format: text | json [default: text]
-      --pretty                 Pretty JSON (only with --format json)
-      --quiet                  Suppress diagnostics on stderr
-  -h, --help                   Print help
+      --dry-run                  Compute and print the plan only (default)
+      --repo <OWNER/REPO>        Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+      --apply                    Perform the merge after explicit confirmation
+      --commit                   Create the merge commit after a successful policy check (requires an extra confirmation; never pushes)
+      --yes                      Skip the interactive confirmation prompts (for scripts)
+      --json                     Shorthand for `--format json`
+      --ci                       Run the local CI (`.github/ci.toml`, built-in defaults when absent) on the reconciled merge result before any merge commit is created
+      --ci-on-fail <keep|abort>  What to do with the uncommitted merge when `--ci` fails: `keep` leaves the reconciled merge uncommitted for fixing (default); `abort` aborts the merge and leaves the branch unchanged [default: keep]
+      --abort                    Abort an in-progress uncommitted merge (restores the pre-merge state)
+      --workspace <WORKSPACE>    Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>          Output format: text | json [default: text]
+      --pretty                   Pretty JSON (only with --format json)
+      --quiet                    Suppress diagnostics on stderr
+  -h, --help                     Print help
 
 EXAMPLES:
   rtools git merge dev main
@@ -35,7 +38,15 @@ under <git-common-dir>/rtools-branch-backups/); untracked files and local
 modifications are never touched. The merge is never committed or pushed
 without `--commit` and a second confirmation (or `--yes`).
 
+LOCAL CI (--ci): after reconciliation and before any merge commit the local CI
+engine (`rtools git ci`) runs on the uncommitted merge result. If CI fails the
+merge is never committed: `--ci-on-fail=keep` (default) leaves the reconciled
+merge uncommitted for fixing (exit 2), `--ci-on-fail=abort` aborts the merge
+and leaves the branch unchanged (exit 2). A failed CI is never treated as an
+implicit reason to discard or keep the merge: the policy is explicit.
+`rtools git merge --abort` aborts an in-progress uncommitted merge.
+
 Exit codes:
   0  success
   1  runtime error (io, git, domain error)
-  2  invalid arguments / policy error / dirty tree / merge conflict
+  2  invalid arguments / policy error / dirty tree / merge conflict / CI failed

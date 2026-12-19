@@ -11,6 +11,7 @@ Commands:
   changes    Aggregated change report for commit-message generation
   commit     Create a commit (requires GitWrite)
   merge      Local merge of `<source>` into the checked-out `<target>` branch with target-policy validation and reconciliation
+  ci         Local CI engine: stages, plan, run, history, reports
   github     GitHub API diagnostics (`check`)
   repo       GitHub repository information (`info`, `url`)
   issue      GitHub Issues management (list/view/create/edit/close/reopen/search/comment/label/assign)

@@ -123,6 +123,24 @@ pub struct MergeReport {
     /// reconciled, uncommitted merge in progress; `--commit` finalizes it
     /// without re-running the merge.
     pub pending_merge: bool,
+    // ---- optional local CI (`--ci`) ----
+    /// Whether the local CI was requested for this merge.
+    pub ci_requested: bool,
+    /// `passed` | `failed` | `error` when CI ran; `None` otherwise.
+    pub ci_status: Option<String>,
+    /// Run id of the CI run in `.rtools/ci/runs/<run_id>/`.
+    pub ci_run_id: Option<String>,
+    /// Exit code of the CI run (0 — passed, 1 — failed).
+    pub ci_exit_code: Option<i32>,
+    /// Policy applied when CI failed: `keep` (leave the reconciled merge
+    /// uncommitted for fixing) or `abort` (abort the merge and leave the
+    /// branch unchanged).
+    pub ci_on_fail: Option<String>,
+    /// What actually happened to the merge after a failed CI:
+    /// `kept-uncommitted` | `aborted` | `kept` (not committed, not aborted).
+    pub ci_action: Option<String>,
+    /// The CI run report (stages, logs, durations, errors).
+    pub ci_report: Option<crate::git::ci::CiRunReport>,
 }
 
 impl MergeReport {
@@ -165,6 +183,13 @@ impl MergeReport {
             commit_oid: None,
             merge_state_cleaned: false,
             pending_merge: false,
+            ci_requested: false,
+            ci_status: None,
+            ci_run_id: None,
+            ci_exit_code: None,
+            ci_on_fail: None,
+            ci_action: None,
+            ci_report: None,
         }
     }
 }
@@ -696,6 +721,36 @@ fn cleanup_merge_state(backend: &Backend, toplevel: &Path) -> Result<(), GitErro
     }
 }
 
+/// Abort an in-progress merge and restore the index and the working tree to
+/// `HEAD` (the pre-merge state of the checked-out branch).
+///
+/// `cleanup_merge_state` only drops the merge state (`MERGE_HEAD`,
+/// `MERGE_MSG`, ...); libgit2 leaves the merged/conflicted index and the
+/// working tree in place, so the branch would still carry the other branch's
+/// files. A hard reset to `HEAD` restores the branch; untracked files are
+/// not touched.
+fn abort_merge_state(backend: &Backend, toplevel: &Path) -> Result<(), GitError> {
+    let was_merging = merge_in_progress(backend, toplevel);
+    cleanup_merge_state(backend, toplevel)?;
+    match backend {
+        Backend::Libgit2(repo) => {
+            if was_merging || repo.state() != git2::RepositoryState::Clean {
+                let head = repo.head()?.peel(git2::ObjectType::Commit)?;
+                repo.reset(&head, git2::ResetType::Hard, None)?;
+            }
+            Ok(())
+        }
+        Backend::Cli { toplevel } => {
+            // `git merge --abort` already restored the branch when a merge was
+            // in progress; a leftover merge state is cleaned up here.
+            if !was_merging && merge_in_progress(backend, toplevel) {
+                let _ = run_git(toplevel, &["merge", "--abort"]);
+            }
+            Ok(())
+        }
+    }
+}
+
 /// Run the Git merge without committing. `Ok(Ok(()))` means a clean
 /// uncommitted merge result; `Ok(Err(conflicts))` means the merge hit
 /// conflicts (never auto-resolved): the merge state was cleaned up and the
@@ -718,20 +773,16 @@ fn perform_merge(repo: &RepoHandle, source: &str) -> Result<Result<(), Vec<Strin
             let result = r.merge(&[&annotated], Some(&mut opts), Some(&mut checkout));
             let conflicts = index_has_conflicts(&repo.backend, &repo.toplevel);
             if !conflicts.is_empty() {
-                cleanup_merge_state(&repo.backend, &repo.toplevel)?;
                 // `cleanup_state` drops MERGE_HEAD/MERGE_MSG but keeps the
-                // conflicted index and working tree: reset hard to HEAD so
+                // conflicted index and working tree: abort restores HEAD so
                 // the branch is back at its pre-merge tree.
-                let head = r.head()?.peel(git2::ObjectType::Commit)?;
-                r.reset(&head, git2::ResetType::Hard, None)?;
+                abort_merge_state(&repo.backend, &repo.toplevel)?;
                 return Ok(Err(conflicts));
             }
             match result {
                 Ok(()) => Ok(Ok(())),
                 Err(e) => {
-                    cleanup_merge_state(&repo.backend, &repo.toplevel)?;
-                    let head = r.head()?.peel(git2::ObjectType::Commit)?;
-                    r.reset(&head, git2::ResetType::Hard, None)?;
+                    abort_merge_state(&repo.backend, &repo.toplevel)?;
                     Err(GitError::Git(e))
                 }
             }
@@ -835,6 +886,62 @@ pub(crate) fn apply_merge(
     target: &str,
     commit: bool,
 ) -> Result<MergeReport, GitError> {
+    apply_merge_with_ci(repo, source, target, commit, None)
+}
+
+/// What to do with the uncommitted merge when the optional local CI fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CiOnFail {
+    /// Leave the reconciled merge uncommitted so the user can fix the
+    /// failure and commit (or abort) it manually.
+    Keep,
+    /// Abort the merge (`git merge --abort`) and leave the branch unchanged.
+    Abort,
+}
+
+impl CiOnFail {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CiOnFail::Keep => "keep",
+            CiOnFail::Abort => "abort",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self, GitError> {
+        match s {
+            "keep" => Ok(CiOnFail::Keep),
+            "abort" => Ok(CiOnFail::Abort),
+            other => Err(GitError::InvalidArgument(format!(
+                "invalid --ci-on-fail value {other:?}: expected keep or abort"
+            ))),
+        }
+    }
+}
+
+/// `rtools git merge --apply --ci`: perform the merge, reconcile the result
+/// against the target policy, run the local CI on the reconciled result and
+/// only then decide about the merge commit.
+///
+/// * `ci_on_fail = None` — no CI (the previous behaviour).
+/// * `Some(policy)` — CI runs after reconciliation, before any commit.
+///   - CI passed → the merge is finalized as requested (`commit` → merge
+///     commit; otherwise the uncommitted, reconciled merge is left for
+///     review).
+///   - CI failed → the merge is **not** committed. With [`CiOnFail::Keep`]
+///     the reconciled merge stays uncommitted (and is marked as pending) so
+///     the user can fix the failure and commit it manually or re-run
+///     `--commit --yes`; with [`CiOnFail::Abort`] the merge is aborted and
+///     the branch is left unchanged. The failure is reported in the
+///     `ci_*` fields and is never treated as a reason to silently discard
+///     or keep the merge: the caller decides via `--ci-on-fail`.
+pub(crate) fn apply_merge_with_ci(
+    repo: &RepoHandle,
+    source: &str,
+    target: &str,
+    commit: bool,
+    ci_on_fail: Option<CiOnFail>,
+) -> Result<MergeReport, GitError> {
     validate_branch_name(source)?;
     validate_branch_name(target)?;
     if source == target {
@@ -885,9 +992,9 @@ pub(crate) fn apply_merge(
                     "merge {source} into {target} is already in progress and uncommitted; re-run with --commit --yes to create the merge commit or finish/abort it manually"
                 )));
             }
-            let mut report = finalize_pending_merge(repo, source, target)?;
+            let mut report = finalize_pending_merge(repo, source, target, ci_on_fail)?;
             report.applied = true;
-            report.merge_performed = true;
+            report.merge_performed = report.ci_action.as_deref() != Some("aborted");
             return Ok(report);
         }
         return Err(GitError::InvalidArgument(
@@ -1091,6 +1198,51 @@ pub(crate) fn apply_merge(
         );
         return Ok(report);
     }
+
+    // 4. Optional local CI on the reconciled (uncommitted) merge result,
+    //    before anything is committed.
+    if let Some(on_fail) = ci_on_fail {
+        report.ci_requested = true;
+        report.ci_on_fail = Some(on_fail.as_str().to_string());
+        let ci = run_merge_ci(repo, source, target)?;
+        let ci_failed = ci.status != crate::git::ci::RUN_PASSED;
+        report.ci_status = Some(ci.status.clone());
+        report.ci_run_id = Some(ci.run_id.clone());
+        report.ci_exit_code = Some(ci.exit_code);
+        report.ci_report = Some(ci);
+        if ci_failed {
+            // A failed CI never commits and never silently discards the
+            // merge: the policy decides what happens to the merge state.
+            report.warnings.push(format!(
+                "local CI failed (run {}): the merge was not committed",
+                report.ci_run_id.as_deref().unwrap_or("?")
+            ));
+            match on_fail {
+                CiOnFail::Keep => {
+                    write_pending_marker(backend, toplevel, source, target);
+                    report.ci_action = Some("kept-uncommitted".into());
+                    report.warnings.push(
+                        "the reconciled merge was left uncommitted (--ci-on-fail=keep): fix the failure and commit it manually, or abort with `rtools git merge --abort`"
+                            .into(),
+                    );
+                }
+                CiOnFail::Abort => {
+                    abort_merge_state(backend, toplevel)?;
+                    report.ci_action = Some("aborted".into());
+                    report.merge_state_cleaned = true;
+                    report.merge_performed = false;
+                    report.applied = false;
+                    report.committed = false;
+                    report.warnings.push(
+                        "the merge was aborted (--ci-on-fail=abort): the branch was left unchanged"
+                            .into(),
+                    );
+                }
+            }
+            return Ok(report);
+        }
+    }
+
     if commit {
         commit_merge(repo, source, target, &mut report)?;
     } else {
@@ -1103,12 +1255,41 @@ pub(crate) fn apply_merge(
     Ok(report)
 }
 
+/// Run the local CI (`.github/ci.toml`, built-in defaults when absent) on the
+/// working tree of `repo` (the uncommitted, reconciled merge result).
+///
+/// The merge does not require interactive consent for the merged config: the
+/// merge itself was already confirmed (`--yes` or the TTY prompt), and
+/// `--ci-on-fail` defines the failure policy. The CI run is labelled with the
+/// merge (`merge <source>-><target>`) and recorded in `.rtools/ci/runs/`.
+fn run_merge_ci(
+    repo: &RepoHandle,
+    source: &str,
+    target: &str,
+) -> Result<crate::git::ci::CiRunReport, GitError> {
+    use crate::git::ci::{engine, RunOptions};
+    let loaded = engine::load_config(repo);
+    if !loaded.valid {
+        return Err(GitError::InvalidArgument(format!(
+            "invalid {}: {}",
+            crate::git::ci::GITHUB_CI_CONFIG_PATH,
+            loaded.errors.join("; ")
+        )));
+    }
+    let options = RunOptions {
+        label: Some(format!("merge {source}->{target}")),
+        ..RunOptions::default()
+    };
+    engine::run_ci(repo, &loaded, &options)
+}
+
 /// Build the report for a merge that `--apply` already performed and
 /// reconciled (uncommitted, `MERGE_HEAD` present), then create its commit.
 fn finalize_pending_merge(
     repo: &RepoHandle,
     source: &str,
     target: &str,
+    ci_on_fail: Option<CiOnFail>,
 ) -> Result<MergeReport, GitError> {
     let backend = &repo.backend;
     let toplevel = &repo.toplevel;
@@ -1223,6 +1404,47 @@ fn finalize_pending_merge(
             }
         }
     }
+    // Optional local CI on the pending (reconciled, uncommitted) merge
+    // result before the merge commit is created.
+    if let Some(on_fail) = ci_on_fail {
+        report.ci_requested = true;
+        report.ci_on_fail = Some(on_fail.as_str().to_string());
+        let ci = run_merge_ci(repo, source, target)?;
+        let ci_failed = ci.status != crate::git::ci::RUN_PASSED;
+        report.ci_status = Some(ci.status.clone());
+        report.ci_run_id = Some(ci.run_id.clone());
+        report.ci_exit_code = Some(ci.exit_code);
+        report.ci_report = Some(ci);
+        if ci_failed {
+            report.warnings.push(format!(
+                "local CI failed (run {}): the merge was not committed",
+                report.ci_run_id.as_deref().unwrap_or("?")
+            ));
+            match on_fail {
+                CiOnFail::Keep => {
+                    report.ci_action = Some("kept-uncommitted".into());
+                    report.warnings.push(
+                        "the reconciled merge was left uncommitted (--ci-on-fail=keep): fix the failure and commit it manually, or abort with `rtools git merge --abort`"
+                            .into(),
+                    );
+                }
+                CiOnFail::Abort => {
+                    abort_merge_state(&repo.backend, &repo.toplevel)?;
+                    report.ci_action = Some("aborted".into());
+                    report.merge_state_cleaned = true;
+                    report.merge_performed = false;
+                    report.applied = false;
+                    report.committed = false;
+                    report.warnings.push(
+                        "the merge was aborted (--ci-on-fail=abort): the branch was left unchanged"
+                            .into(),
+                    );
+                }
+            }
+            return Ok(report);
+        }
+    }
+
     commit_merge(repo, source, target, &mut report)?;
     Ok(report)
 }
@@ -1402,10 +1624,58 @@ pub fn merge_text(report: &MergeReport) -> String {
             );
         }
     }
+    if report.ci_requested {
+        out.push_str(&format!(
+            "Local CI: {}\n",
+            report.ci_status.as_deref().unwrap_or("not run")
+        ));
+        if let Some(run_id) = &report.ci_run_id {
+            out.push_str(&format!(
+                "  run: {} (exit {})\n",
+                sanitize_terminal_text(run_id),
+                report.ci_exit_code.unwrap_or(1)
+            ));
+        }
+        if let Some(rep) = &report.ci_report {
+            for st in &rep.stages {
+                out.push_str(&format!(
+                    "  stage {:<10} {:<8} {} ms\n",
+                    sanitize_terminal_text(&st.name),
+                    st.status,
+                    st.duration_ms
+                ));
+            }
+        }
+        if let Some(action) = &report.ci_action {
+            match action.as_str() {
+                "kept-uncommitted" => {
+                    out.push_str(
+                        "CI failed (--ci-on-fail=keep): the reconciled merge was left uncommitted for fixing; commit it manually or abort it.\n",
+                    )
+                }
+                "aborted" => out.push_str(
+                    "CI failed (--ci-on-fail=abort): the merge was aborted and the branch was left unchanged.\n",
+                ),
+                other => out.push_str(&format!("CI action: {other}\n")),
+            }
+        }
+    }
     for w in &report.warnings {
         out.push_str(&format!("[WARN] {}\n", sanitize_terminal_text(w)));
     }
     out
+}
+
+/// Abort an in-progress, uncommitted merge (used by `rtools git merge --abort`
+/// and after a failed CI with `--ci-on-fail=abort`). The branch is restored to
+/// its pre-merge commit and the pending-merge marker is removed.
+pub(crate) fn abort_merge(repo: &RepoHandle) -> Result<bool, GitError> {
+    if !merge_in_progress(&repo.backend, &repo.toplevel) {
+        clear_pending_marker(&repo.backend, &repo.toplevel);
+        return Ok(false);
+    }
+    abort_merge_state(&repo.backend, &repo.toplevel)?;
+    Ok(true)
 }
 
 // Keep `BranchConfig`/`BranchMatcher` referenced for type-level docs.

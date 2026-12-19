@@ -76,6 +76,15 @@ ALLOWLIST_FLAGS='
 --edition
 --check
 --features
+# Flags of cargo commands in the built-in stages of `.github/ci.toml` (`rtools git ci`):
+# --all:         cargo fmt --all -- --check (format stage)
+# --all-targets: cargo check/clippy --workspace --all-targets (check, clippy stages)
+# --no-deps:     cargo doc --workspace --no-deps (docs stage)
+# --no-fail-fast: cargo test --workspace --no-fail-fast (test stage)
+--all
+--all-targets
+--no-deps
+--no-fail-fast
 # Flags of the git CLI invoked internally (not rtools CLI flags):
 # --stdin/--root/--no-renames: git diff-tree in branch discovery history
 # --no-ff/--no-commit:         git merge in `rtools git merge`

@@ -360,10 +360,68 @@ fn git_merge_help_ok() {
         .unwrap();
     assert!(out.status.success());
     let s = String::from_utf8_lossy(&out.stdout);
-    for flag in ["--apply", "--commit", "--yes", "--dry-run", "--json"] {
+    for flag in [
+        "--apply",
+        "--commit",
+        "--yes",
+        "--dry-run",
+        "--json",
+        "--ci",
+        "--ci-on-fail",
+        "--abort",
+    ] {
         assert!(
             s.contains(flag),
             "flag {flag} missing in `git merge --help`"
+        );
+    }
+}
+
+#[test]
+fn git_ci_help_ok() {
+    let out = Command::new(bin())
+        .args(["git", "ci", "--help"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let s = String::from_utf8_lossy(&out.stdout);
+    for needle in [
+        "list",
+        "run",
+        "plan",
+        "history",
+        "report",
+        "init",
+        "--yes",
+        "--trust",
+        "--format",
+        "--json",
+        "--workspace",
+    ] {
+        assert!(s.contains(needle), "{needle:?} missing in `git ci --help`");
+    }
+    let run_help = Command::new(bin())
+        .args(["git", "ci", "run", "--help"])
+        .output()
+        .unwrap();
+    assert!(run_help.status.success());
+    let s = String::from_utf8_lossy(&run_help.stdout);
+    for flag in [
+        "--jobs",
+        "--fail-fast",
+        "--offline",
+        "--verbose",
+        "--dry-run",
+        "--yes",
+        "--trust",
+        "--stage",
+        "--stages",
+        "--label",
+        "--json",
+    ] {
+        assert!(
+            s.contains(flag),
+            "flag {flag} missing in `git ci run --help`"
         );
     }
 }
@@ -1275,6 +1333,13 @@ snapshot_help!(help_git_branch_sync, ["git", "branch", "sync"]);
 snapshot_help!(help_git_branch_restore, ["git", "branch", "restore"]);
 snapshot_help!(help_git_branch_backups, ["git", "branch", "backups"]);
 snapshot_help!(help_git_merge, ["git", "merge"]);
+snapshot_help!(help_git_ci, ["git", "ci"]);
+snapshot_help!(help_git_ci_list, ["git", "ci", "list"]);
+snapshot_help!(help_git_ci_run, ["git", "ci", "run"]);
+snapshot_help!(help_git_ci_plan, ["git", "ci", "plan"]);
+snapshot_help!(help_git_ci_history, ["git", "ci", "history"]);
+snapshot_help!(help_git_ci_report, ["git", "ci", "report"]);
+snapshot_help!(help_git_ci_init, ["git", "ci", "init"]);
 snapshot_help!(help_git_changes, ["git", "changes"]);
 snapshot_help!(help_git_commit, ["git", "commit"]);
 snapshot_help!(help_git_github, ["git", "github"]);

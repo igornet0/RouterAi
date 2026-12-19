@@ -417,6 +417,43 @@ rtools git merge dev main --json --pretty
 rtools git merge dev main --apply --yes
 ```
 
+## `rtools git ci` (local CI engine)
+
+`rtools git ci` is a fully local CI engine (no GitHub API, no auto-commit, no push):
+
+- `.github/ci.toml` — `[ci] version = 1`, `fail_fast`, `[ci.environment] offline`, and
+  `[stages.<name>]` with `enabled`, `command` and optional `depends_on`. Built-in stages:
+  `format`, `check`, `clippy` (after `check`), `test`, `docs`, `security` (disabled by
+  default; skipped when `cargo-audit` is missing); user stages such as `custom` are added
+  under `[stages.<name>]`.
+- `rtools git ci [list|run|plan|history|report|init]` — `run` executes the selected stages
+  (or every enabled stage) with `sh -c` in the repository root, in parallel up to `--jobs`,
+  with `--offline`, `--verbose`, `--fail-fast`, `--dry-run`, `--format json`/`--json`;
+  `plan`/`list` are read-only; history and per-stage logs live in `.rtools/ci/runs/`.
+- Safety: a `.github/ci.toml` that differs from the blob committed on the checked-out
+  branch (modified, untracked, brought in by a merge, or on a detached HEAD) is untrusted
+  and its commands are not executed without explicit consent (`--yes` for one invocation,
+  `--trust` to record a persistent grant bound to the exact config content, or an
+  interactive TTY confirmation).
+- `rtools git merge <source> <target> --ci [--ci-on-fail keep|abort]` runs the local CI on
+  the reconciled, uncommitted merge result before any merge commit: on failure the merge is
+  never committed (exit 2) — `keep` (default) leaves it uncommitted for fixing, `abort`
+  restores the branch; `rtools git merge --abort` cancels an uncommitted merge.
+
+See [docs/Tools/git/ci.md](docs/Tools/git/ci.md) and the
+[implementation audit](docs/audits/CI_ENGINE.md).
+
+```bash
+rtools git ci init
+rtools git ci list
+rtools git ci plan
+rtools git ci run test
+rtools git ci run format,check,clippy --jobs 2 --offline
+rtools git ci history --limit 10
+rtools git ci report <RUN_ID>
+rtools git merge dev main --apply --yes --ci --ci-on-fail abort
+```
+
 ## Docs
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)

@@ -3,6 +3,7 @@ pub mod blame;
 pub mod branch;
 pub mod branch_ops;
 pub mod changes;
+pub mod ci;
 pub mod commit;
 pub mod diff;
 pub mod error;

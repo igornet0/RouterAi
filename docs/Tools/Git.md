@@ -12,7 +12,8 @@ GitHub CLI; индекс — в [`git/README.md`](./git/README.md).
 | `git.blame` | `FsRead` | [`git/blame.md`](./git/blame.md) |
 | `git.branch` (legacy `list`) | `FsRead` | [`git/branch.md`](./git/branch.md) |
 | `rtools git branch` — Local Branch Management v1.2 + v1.3 (`list/view/config/validate/diff/sync/restore/backups`, `config discover/generate/import-legacy/check/show`) | локально | [`git/branch-policy.md`](./git/branch-policy.md) |
-| `rtools git merge <source> <target>` — merge с политикой `target` из Git-дерева `target` (план, подтверждение, reconciliation, без auto-commit/push) | локально | [`git/branch-policy.md`](./git/branch-policy.md) |
+| `rtools git merge <source> <target>` — merge с политикой `target` из Git-дерева `target` (план, подтверждение, reconciliation, без auto-commit/push; опционально `--ci`/`--ci-on-fail`/`--abort`) | локально | [`git/branch-policy.md`](./git/branch-policy.md) |
+| `rtools git ci` — локальный CI-движок (`.github/ci.toml`, этапы, `list/run/plan/history/report/init`, история в `.rtools/ci/runs/`, доверие к конфигу) | локально (shell-команды этапов) | [`git/ci.md`](./git/ci.md) |
 | `git.changes` | `FsRead` | [`git/changes.md`](./git/changes.md) |
 | `git.commit` | `GitWrite` (mutating) | [`git/commit.md`](./git/commit.md) |
 | `rtools git github` | GitHub PAT (optional) | [`git/github.md`](./git/github.md) |
@@ -86,6 +87,40 @@ Local Branch Management (`rtools git branch <sub>`) — полностью ло�
   проверки политики; push не выполняется. Подробности, JSON-схемы и exit codes — в
   [`git/branch-policy.md`](./git/branch-policy.md).
 - Аудит реализации: [`docs/audits/BRANCH_POLICY_DISCOVERY.md`](../audits/BRANCH_POLICY_DISCOVERY.md).
+
+### Local CI (`rtools git ci`)
+
+- **`.github/ci.toml`:** `[ci] version = 1`, `fail_fast = false`, `[ci.environment] offline = false`,
+  `[stages.<name>]` с `enabled`/`command` (+ опционально `depends_on`). Встроенные этапы:
+  `format` (`cargo fmt --all -- --check`), `check` (`cargo check --workspace --all-targets`),
+  `clippy` (`cargo clippy --workspace --all-targets -- -D warnings`, после `check`), `test`
+  (`cargo test --workspace --no-fail-fast`), `docs` (`cargo doc --workspace --no-deps`),
+  `security` (`cargo audit`, disabled по умолчанию, `skipped` без `cargo-audit`), плюс
+  пользовательские этапы (`custom` и др.). Неизвестные поля — предупреждения `unknown field`.
+- **CLI:** `rtools git ci` (= `ci run`), `ci list`, `ci run [STAGES]...` (`--stage`,
+  `--stages`, `--jobs N`, `--fail-fast`, `--offline`, `--verbose`, `--dry-run`, `--yes`,
+  `--trust`, `--label`), `ci plan`, `ci history [--limit N]`, `ci report <RUN_ID> [--verbose]`,
+  `ci init [--force]`; везде `--format json`/`--json`, `--pretty`, `--quiet`, `--workspace`.
+- **Выполнение:** команды этапов — `sh -c` в корне репозитория с `RTOOLS_CI=1`,
+  `RTOOLS_CI_STAGE`, `RTOOLS_CI_RUN_ID`; при offline — `CARGO_NET_OFFLINE=true`; Cargo
+  target — `<repo>/target` (если существует) или `.rtools/ci/target`. Независимые этапы
+  параллельны до `--jobs` (по умолчанию CPU, 1..8); `clippy` после `check`; упавшая
+  зависимость → `blocked`; `--fail-fast` → `skipped` (`fail-fast: a previous stage failed`).
+  История: `.rtools/ci/runs/<run_id>/run.json` + `<stage>.log` (атомарная запись).
+- **Безопасность:** `.github/ci.toml`, отличающийся от blob-а в `HEAD` (изменён/untracked/
+  принесён merge-ем/detached HEAD), — `untrusted`: `run` отказывает (exit 2) без `--yes`
+  (один запуск), `--trust` (персистентный грант `.rtools/ci/trust/<sha256>.json` для точного
+  содержимого) или TTY-подтверждения. `list`/`plan`/`--dry-run` ничего не выполняют и
+  согласия не требуют. Изменение конфига инвалидирует грант.
+- **Merge-интеграция:** `rtools git merge <source> <target> --ci [--ci-on-fail keep|abort]` —
+  CI запускается после reconciliation и до merge-коммита; при FAIL коммит не создаётся
+  (exit 2): `keep` (по умолчанию) оставляет согласованный merge незакоммиченным
+  (`ci_action = kept-uncommitted`), `abort` откатывает ветку (`ci_action = aborted`).
+  `rtools git merge --abort` отменяет незакоммиченный merge (без `SOURCE`/`TARGET`).
+- **Exit codes:** `0` — успех; `1` — этап упал (CI FAIL); `2` — невалидные аргументы/конфиг,
+  недоверенный конфиг без согласия, неизвестный `RUN_ID`, merge с FAIL CI.
+- Подробности — [`git/ci.md`](./git/ci.md), аудит —
+  [`docs/audits/CI_ENGINE.md`](../audits/CI_ENGINE.md).
 
 - [`git/README.md`](./git/README.md) — индекс всех `docs/Tools/git/*.md`.
 - [`README.md`](./README.md) — индекс всех инструментов `rtools`.

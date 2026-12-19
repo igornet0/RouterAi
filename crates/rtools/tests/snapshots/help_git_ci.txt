@@ -1,0 +1,58 @@
+Local CI engine: stages, plan, run, history, reports
+
+Usage: rtools git ci [OPTIONS] [PATH] [COMMAND]
+
+Commands:
+  list     List the configured stages (read-only)
+  run      Run the selected stages (or every enabled stage without arguments)
+  plan     Show the execution plan without running anything (read-only)
+  history  List recorded runs (newest first)
+  report   Show the report of one recorded run
+  init     Write a default `.github/ci.toml`
+  help     Print this message or the help of the given subcommand(s)
+
+Arguments:
+  [PATH]  Repository path (defaults to the workspace root) [default: .]
+
+Options:
+      --offline                Force offline mode (Cargo: CARGO_NET_OFFLINE=true). Without a subcommand: same as `run --offline`
+      --repo <OWNER/REPO>      Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+      --verbose                Verbose diagnostics. Without a subcommand: same as `run --verbose`
+      --json                   Shorthand for `--format json`
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help
+
+Local CI engine. Stages are defined in `.github/ci.toml` (built-in
+stages: format, check, clippy (after check), test, docs, security (disabled
+by default, skipped when cargo-audit is not installed); user stages such as
+`custom` are added under [stages.<name>] with a required command).
+
+Everything is local: no GitHub API, no auto-commit, no push. Run history is
+stored under `.rtools/ci/runs/<run_id>/` (run.json + per-stage logs).
+
+SAFETY: stage commands are shell commands. A `.github/ci.toml` that differs
+from the version committed on the checked-out branch (modified or untracked
+in the working tree, brought in by a merge from another branch, or used on a
+detached HEAD) is untrusted: `run` refuses to execute it unless you consent
+with `--yes` (this invocation only), `--trust` (also records a persistent
+grant bound to the exact config content under `.rtools/ci/trust/`) or an
+interactive TTY confirmation. `list` and `plan` never execute anything and
+work without consent.
+
+EXAMPLES:
+  rtools git ci
+  rtools git ci run test
+  rtools git ci run format,check,clippy
+  rtools git ci plan
+  rtools git ci --offline --verbose
+  rtools git ci --format json
+  rtools git ci history --limit 10
+  rtools git ci report <RUN_ID>
+
+Exit codes:
+  0  success / all selected stages passed
+  1  a stage failed (CI FAIL)
+  2  invalid arguments / invalid configuration / untrusted config without consent / unknown run id

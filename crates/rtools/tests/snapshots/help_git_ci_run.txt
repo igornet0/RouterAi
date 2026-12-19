@@ -1,0 +1,41 @@
+Run the selected stages (or every enabled stage without arguments)
+
+Usage: rtools git ci run [OPTIONS] [STAGES]...
+
+Arguments:
+  [STAGES]...  Stages to run (comma-separated; dependencies are added). Empty — every enabled stage
+
+Options:
+      --repo <OWNER/REPO>      Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+      --stage <STAGE>          Also select stages by name (repeatable, comma-separated)
+      --stages <STAGE>         Select more stages (comma-separated or repeated)
+      --jobs <N>               Maximum number of stages running concurrently (default: CPUs, capped at 8)
+      --fail-fast              Stop scheduling new stages after the first failure
+      --offline                Force offline mode (Cargo: CARGO_NET_OFFLINE=true)
+      --verbose                Verbose diagnostics (stage progress on stderr, full output tails)
+      --dry-run                Show the plan without executing anything (no history is written)
+      --yes                    Consent to execute an untrusted `.github/ci.toml` for this invocation only
+      --trust                  Consent to execute an untrusted `.github/ci.toml` and record a persistent grant bound to the exact config content
+      --label <TEXT>           Optional label stored with the run in the history
+      --json                   Shorthand for `--format json`
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help
+
+Runs the selected stages (plus their transitive dependencies) or every
+enabled stage when no stage is given. Stages are executed with `sh -c` in the
+repository root with RTOOLS_CI=1, RTOOLS_CI_STAGE and RTOOLS_CI_RUN_ID set.
+Independent stages run in parallel up to `--jobs`; `clippy` runs after
+`check`. A failed dependency blocks its dependents. With `--fail-fast` no new
+stages are started after the first failure.
+
+EXAMPLES:
+  rtools git ci run
+  rtools git ci run test
+  rtools git ci run format,check,clippy --jobs 2
+  rtools git ci run --offline --verbose
+  rtools git ci run --dry-run
+  rtools git ci run --yes        # consent to an untrusted .github/ci.toml
+  rtools git ci run --trust      # consent and remember this exact config
