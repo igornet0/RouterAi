@@ -33,9 +33,8 @@ enum Command {
     /// Execution tools (command/build/test/check).
     #[command(subcommand)]
     Exec(exec::ExecCmd),
-    /// Git tools (status/diff/log/blame/branch/commit).
-    #[command(subcommand)]
-    Git(git::GitCmd),
+    /// Git tools (status/diff/log/blame/branch/commit, GitHub issue/pr/milestone/label/repo/check).
+    Git(Box<git::GitArgs>),
     /// Project tools (scan/stats/anomalies/detect/structure/dependencies).
     #[command(subcommand)]
     Project(project::ProjectCmd),
@@ -52,7 +51,7 @@ fn main() -> ExitCode {
         Command::Search(cmd) => search::run(cmd),
         Command::Code(cmd) => code::run(cmd),
         Command::Exec(cmd) => exec::run(cmd),
-        Command::Git(cmd) => git::run(cmd),
+        Command::Git(cmd) => git::run(*cmd),
         Command::Project(cmd) => project::run(cmd),
         Command::Diagnostics(cmd) => diagnostics::run(cmd),
     }

@@ -1,0 +1,38 @@
+Git tools (status/diff/log/blame/branch/commit, GitHub issue/pr/milestone/label/repo/check)
+
+Usage: rtools git [OPTIONS] <COMMAND>
+
+Commands:
+  status     Working-tree status
+  diff       Unified diff
+  log        Commit history
+  blame      Per-line authorship
+  branch     List branches
+  changes    Aggregated change report for commit-message generation
+  commit     Create a commit (requires GitWrite)
+  merge      Local merge of `<source>` into the checked-out `<target>` branch with target-policy validation and reconciliation
+  github     GitHub API diagnostics (`check`)
+  repo       GitHub repository information (`info`, `url`)
+  issue      GitHub Issues management (list/view/create/edit/close/reopen/search/comment/label/assign)
+  milestone  GitHub milestone CRUD (list/view/create/edit/delete)
+  label      GitHub repository label CRUD (list/view/create/edit/delete)
+  pr         GitHub Pull Request management (list/view/diff/commits/files/create/edit/close/reopen/ready/draft/reviews/review/checks/status/merge)
+  actions    GitHub Actions management (workflows/runs/jobs/logs/secrets/variables/diagnose)
+  tag        GitHub tag management (list/view/create/delete)
+  release    GitHub Releases management (list/latest/view/create/edit/delete/assets/upload/download/asset/notes/validate)
+  help       Print this message or the help of the given subcommand(s)
+
+Options:
+      --repo <OWNER/REPO>  Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+  -h, --help               Print help
+
+GITHUB: --repo <OWNER/REPO> may be given before or after the subcommand name
+  (e.g. `rtools git --repo o/r issue list` or `rtools git issue list --repo o/r`);
+  the subcommand-level --repo wins when both are set. It is ignored by the
+  local git commands (status/diff/log/blame/branch/changes/commit/merge).
+  GitHub families: issue (issues, comments, assignees), milestone (milestone CRUD),
+  label (repository label CRUD), repo (info/url), github (check),
+  pr (pull requests: list/view/diff/commits/files/create/edit/close/reopen/ready/draft/reviews/review/checks/status/merge),
+  actions (GitHub Actions: workflows/workflow, runs/run, jobs/job, secrets, variables, diagnose),
+  tag (tags: list/view/create/delete),
+  release (GitHub Releases: list/latest/view/create/edit/delete/assets/upload/download/asset/notes/validate).

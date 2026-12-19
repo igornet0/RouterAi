@@ -1,0 +1,14 @@
+GitHub tag management (list/view/create/delete)
+
+Usage: rtools git tag [OPTIONS] <COMMAND>
+
+Commands:
+  list    List repository tags (newest first as returned by GitHub)
+  view    Show a single tag: commit SHA, kind, tagger, message and target commit
+  create  Create a lightweight or annotated tag at a branch, tag or commit SHA
+  delete  Delete a tag (asks for explicit confirmation)
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --repo <OWNER/REPO>  Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+  -h, --help               Print help

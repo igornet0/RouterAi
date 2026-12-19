@@ -1,0 +1,12 @@
+Print the repository web URL
+
+Usage: rtools git repo url [OPTIONS]
+
+Options:
+      --json                   Shorthand for `--format json`
+      --format <FORMAT>        [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --repo <OWNER/REPO>      Target repository as `owner/repo` (defaults to the Git remote)
+      --workspace <WORKSPACE>  Workspace root used to discover the git remote (default `.`) [default: .]
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help

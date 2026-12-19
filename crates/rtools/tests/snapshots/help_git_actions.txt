@@ -1,0 +1,19 @@
+GitHub Actions management (workflows/runs/jobs/logs/secrets/variables/diagnose)
+
+Usage: rtools git actions [OPTIONS] <COMMAND>
+
+Commands:
+  workflows  List repository workflows (ID, name, YAML path, state, triggers, last activity)
+  workflow   Manage a single workflow: `list`, `view`, `enable`, `disable`
+  runs       List workflow runs with filters
+  run        Manage a workflow run: `view`, `rerun`, `rerun-failed`, `cancel`, `delete`, `trigger`
+  jobs       List the jobs of a workflow run
+  job        Inspect a single job: `view`, `logs`
+  secrets    Repository Actions secrets: `list`, `set`, `delete`
+  variables  Repository Actions variables: `list`, `set`, `delete`
+  diagnose   Deterministic CI failure diagnosis for a workflow run
+  help       Print this message or the help of the given subcommand(s)
+
+Options:
+      --repo <OWNER/REPO>  Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+  -h, --help               Print help

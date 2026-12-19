@@ -7,6 +7,7 @@ Arguments:
 
 Options:
   -m, --message <MESSAGE>      Commit message (required)
+      --repo <OWNER/REPO>      Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
       --files <FILE>           Restrict the commit to already-staged files (repeatable)
       --dry-run                Preview the commit without mutating the repository
       --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]

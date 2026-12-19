@@ -304,9 +304,124 @@ See [docs/PLUGIN_SYSTEM.md](docs/PLUGIN_SYSTEM.md),
 [docs/SKILL_SYSTEM.md](docs/SKILL_SYSTEM.md) and the
 [audit & backlog](docs/archive/EXTENSIONS_AUDIT_2026-11.md).
 
+## `rtools git issue` (GitHub CLI)
+
+Chapter `crates/rtools` includes a GitHub CLI via the GitHub REST API (by default
+`https://api.github.com`):
+
+- `rtools git github check` — API reachability, token validity and repository access;
+- `rtools git repo info` / `rtools git repo url` — repository metadata / web URL
+  (the URL form works offline from git remotes);
+- `rtools git issue ...` — issues and comments
+  (list with `--milestone`/`--creator`/`--mentioned`/`--sort`/`--direction`, view/create/edit with
+  additive `--add-label`/`--remove-label` and interactive selection, close/reopen,
+  search with `--type issue|pr` and `--reason`, comment/comments, labels, assignees, `--json`);
+- `rtools git pr ...` — pull requests
+  (list/view/diff/commits/files, create with an interactive wizard and no automatic push,
+  edit/close/reopen/ready/draft, reviews with inline comments, checks/status,
+  merge with explicit confirmation, `--method`, `--delete-branch` (remote only),
+  `--auto`/`--disable-auto`, `--json`);
+- `rtools git actions ...` — GitHub Actions
+  (workflows, runs with all GitHub Actions states, jobs/steps and logs with
+  paging/grep/save, rerun/rerun-failed/cancel/delete with explicit confirmation,
+  `workflow_dispatch` trigger with input validation, secrets/variables CRUD with
+  sealed secret writes and never echoing secret values, deterministic `diagnose`, `--json`);
+- `rtools git milestone ...` — milestone CRUD (list/view/create/edit/delete, `--json`);
+- `rtools git label ...` — label CRUD (list/view/create/edit/delete, `--json`);
+- `rtools git tag ...` — git tags (list/view/create/delete; lightweight and annotated
+  tags via Git Data API, explicit confirmation on delete, `--json`);
+- `rtools git release ...` — GitHub Releases (list/latest/view/create/edit/delete,
+  draft/prerelease/publish, auto-generated notes, streaming asset
+  upload/download with size and digest verification, `--clobber`,
+  deterministic changelog generation from merged PRs/commits, read-only
+  release validation, `--json`).
+
+Authentication uses a Personal Access Token from `GITHUB_TOKEN` or
+`~/.config/rtools/github.toml`; no token is ever logged. Public reads work without a
+token. See [docs/Tools/Git.md](docs/Tools/Git.md) for the full command/flag tables,
+configuration and JSON shapes.
+
+```bash
+export GITHUB_TOKEN=ghp_...
+rtools git --repo owner/repo github check
+rtools git repo info
+rtools git repo url
+rtools git issue list --state open --json
+rtools git issue view 42
+rtools git issue create --title "Crash on start" --body-file body.md --labels bug
+rtools git issue edit 15 --add-label bug --remove-label documentation
+rtools git issue list --milestone "v2.0" --sort updated --direction desc --json
+rtools git issue search "leak" --type pr --reason completed
+rtools git issue comments 42
+rtools git issue comment 42 --file reply.md
+rtools git pr list --state open --json
+rtools git pr view 42
+rtools git pr create --title "Add monitor" --head feature/monitor --base dev --draft
+rtools git pr review 42 --approve
+rtools git pr checks 42
+rtools git pr merge 42 --method squash --yes
+rtools git actions workflows
+rtools git actions runs --status failure --branch dev --workflow ci.yml
+rtools git actions run view 12345
+rtools git actions job logs 67890 --grep error
+rtools git actions diagnose 12345
+rtools git actions run trigger ci.yml --ref dev --input environment=staging --yes
+rtools git actions secrets list
+rtools git actions variables set ENVIRONMENT staging --yes
+rtools git milestone list --state all
+rtools git milestone create --title "v2.0"
+rtools git label create --name bug --color FF0000
+rtools git tag list --json
+rtools git tag create v2.5.0 --ref main --message "Release v2.5.0"
+rtools git release create --tag v2.5.0 --title "DataCode v2.5.0" --notes-file CHANGELOG.md
+rtools git release upload v2.5.0 ./target/release/datacode --clobber
+rtools git release download v2.5.0 --output ./downloads
+rtools git release notes generate --from v2.4.0 --to v2.5.0
+rtools git release validate v2.5.0 --expect-asset datacode --require-ci
+```
+
+Help snapshots live in `crates/rtools/tests/snapshots/` (regenerate with
+`RTOOLS_UPDATE_SNAPSHOTS=1 cargo test -p rtools --test cli_dispatcher`);
+see `crates/rtools/tests/snapshots/README.md`.
+
+## `rtools git branch` and `rtools git merge` (local branch policy)
+
+`rtools git branch` manages the file composition of Git branches locally (no GitHub API)
+with a **Branch Policy**:
+
+- `.github/branch.toml` (v1.3) — multi-branch policies: `[settings] version = 1`,
+  `default_policy`, and `[branches.<name>]` with `policy = "managed" | "unmanaged"`,
+  `include`, `exclude`. Legacy `.rtools/branch.toml` (v1.2, one branch) keeps working;
+  a `[branches.<name>]` entry takes precedence over the legacy file for that branch.
+- `rtools git branch config discover` — read-only discovery over local branch Git trees
+  and history (no checkout, no index/working tree changes): common, branch-specific,
+  modified files, shared/branch-specific directories, deleted paths and `uncertain`
+  paths. A missing file is never treated as forbidden; untracked data never enters a
+  policy.
+- `rtools git branch config generate` — dry-run by default; `--apply` writes
+  `.github/branch.toml` atomically after confirmation (interactive wizard in a TTY,
+  explicit flags in non-TTY). `config import-legacy`, `config check`, `config show`.
+- `rtools git merge <source> <target>` — merge where the `target` policy is read from
+  the target Git tree, validated before and after the merge, and forbidden tracked files
+  are reconciled with a backup. Dry-run plan by default; `--apply` leaves the merge
+  uncommitted; `--commit` creates the merge commit only after the policy check; conflicts
+  are never resolved automatically and nothing is pushed.
+
+See [docs/Tools/git/branch-policy.md](docs/Tools/git/branch-policy.md) and the
+[implementation audit](docs/audits/BRANCH_POLICY_DISCOVERY.md).
+
+```bash
+rtools git branch config discover --branches dev,main
+rtools git branch config generate --apply --yes
+rtools git merge dev main --json --pretty
+rtools git merge dev main --apply --yes
+```
+
 ## Docs
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- [docs/Tools/git/branch-policy.md](docs/Tools/git/branch-policy.md)
+- [docs/audits/BRANCH_POLICY_DISCOVERY.md](docs/audits/BRANCH_POLICY_DISCOVERY.md)
 - [docs/archive/EXTENSIONS_AUDIT_2026-11.md](docs/archive/EXTENSIONS_AUDIT_2026-11.md)
 - [docs/PLUGIN_SYSTEM.md](docs/PLUGIN_SYSTEM.md)
 - [docs/SKILL_SYSTEM.md](docs/SKILL_SYSTEM.md)

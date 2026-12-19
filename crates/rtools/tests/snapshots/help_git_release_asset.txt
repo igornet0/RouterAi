@@ -1,0 +1,11 @@
+Manage a single release asset: `delete`
+
+Usage: rtools git release asset [OPTIONS] <COMMAND>
+
+Commands:
+  delete  Delete one asset of a release by name (asks for explicit confirmation)
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --repo <OWNER/REPO>  Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+  -h, --help               Print help

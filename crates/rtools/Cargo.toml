@@ -13,13 +13,17 @@ path = "src/main.rs"
 [dev-dependencies]
 secrecy = { workspace = true }
 tempfile = "3"
+wiremock = { workspace = true }
 
 [dependencies]
 routerai-errors = { path = "../routerai-errors" }
 anyhow = "1.0.104"
 async-trait.workspace = true
+bytes.workspace = true
+chrono.workspace = true
 clap = { workspace = true, features = ["derive"] }
 csv = "1"
+futures = { workspace = true }
 git2 = "0.21.0"
 globset = "0.4.21"
 hex = "0.4.3"
@@ -27,7 +31,9 @@ ignore = "0.4.34"
 petgraph = "0.8.3"
 proc-macro2 = { version = "1", features = ["span-locations"] }
 regex = "1.13.1"
+reqwest = { workspace = true }
 schemars = "1.2.3"
+secrecy.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2 = "0.11.1"
@@ -36,7 +42,9 @@ syn = { version = "2", features = ["parsing", "full", "visit"] }
 thiserror.workspace = true
 tiktoken-rs = "0.12.1"
 tokio = { workspace = true, features = ["full"] }
+toml.workspace = true
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
 unicode-width = "0.2"
+url = "2"
 walkdir = "2.5.0"

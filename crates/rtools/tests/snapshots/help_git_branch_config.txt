@@ -1,0 +1,28 @@
+Show, initialize, or edit `.rtools/branch.toml` for a branch
+
+Usage: rtools git branch config [OPTIONS] [COMMAND]
+
+Commands:
+  discover       Analyse local branches and print the suggested `.github/branch.toml` policies without writing anything
+  generate       Analyse branches, render the suggested `.github/branch.toml` and (optionally, with --apply) write it after confirmation
+  import-legacy  Compose `.github/branch.toml` from legacy `.rtools/branch.toml` files found in branch trees (legacy files are never removed)
+  check          Validate `.github/branch.toml` and legacy `.rtools/branch.toml` and their precedence per branch
+  show           Show the effective policies per branch (source, policy, patterns)
+  help           Print this message or the help of the given subcommand(s)
+
+Options:
+      --branch <BRANCH>            Branch whose policy to edit (defaults to the checked-out branch)
+      --name <NAME>                Filter by branch name (shortcut for `rtools git branch list --name`)
+      --repo <OWNER/REPO>          Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+      --init                       Create a default `.rtools/branch.toml` for the branch
+      --include <INCLUDE>          Replace the include patterns (comma-separated or repeated)
+      --exclude <EXCLUDE>          Replace the exclude patterns (comma-separated or repeated)
+      --add-include <ADD_INCLUDE>  Add one or more include patterns
+      --add-exclude <ADD_EXCLUDE>  Add one or more exclude patterns
+      --dry-run                    Show the resulting config without writing it
+      --yes                        Skip the interactive confirmation prompt (for scripts)
+      --workspace <WORKSPACE>      Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>            Output format: text | json [default: text]
+      --pretty                     Pretty JSON (only with --format json)
+      --quiet                      Suppress diagnostics on stderr
+  -h, --help                       Print help

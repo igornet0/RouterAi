@@ -1,0 +1,16 @@
+Manage a workflow run: `view`, `rerun`, `rerun-failed`, `cancel`, `delete`, `trigger`
+
+Usage: rtools git actions run [OPTIONS] <COMMAND>
+
+Commands:
+  view          View a run with its jobs and steps
+  rerun         Re-run all jobs of a completed run (requires confirmation)
+  rerun-failed  Re-run only the failed jobs of a run (requires confirmation)
+  cancel        Cancel a queued or in-progress run (requires confirmation)
+  delete        Delete a workflow run and its logs (requires confirmation)
+  trigger       Trigger a `workflow_dispatch` workflow on an existing branch or tag
+  help          Print this message or the help of the given subcommand(s)
+
+Options:
+      --repo <OWNER/REPO>  Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+  -h, --help               Print help

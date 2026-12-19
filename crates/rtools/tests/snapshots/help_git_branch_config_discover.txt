@@ -1,0 +1,22 @@
+Analyse local branches and print the suggested `.github/branch.toml` policies without writing anything
+
+Usage: rtools git branch config discover [OPTIONS]
+
+Options:
+      --branches <BRANCHES>    Analyse only these branches (comma-separated or repeated)
+      --name <NAME>            Filter by branch name (shortcut for `rtools git branch list --name`)
+      --repo <OWNER/REPO>      Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+      --json                   Shorthand for `--format json`
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help
+
+Read-only: analyses the Git trees and history of local branches
+without checkout, index or working-tree access. Never writes files.
+
+EXAMPLES:
+  rtools git branch config discover
+  rtools git branch config discover --branches dev,main
+  rtools git branch config discover --json --pretty

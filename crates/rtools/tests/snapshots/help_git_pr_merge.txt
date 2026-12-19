@@ -1,0 +1,22 @@
+Merge a pull request (asks for explicit confirmation; can enable/disable auto-merge)
+
+Usage: rtools git pr merge [OPTIONS] <NUMBER>
+
+Arguments:
+  <NUMBER>  Pull request number
+
+Options:
+      --method <METHOD>        Merge strategy: merge | squash | rebase (default: merge) [default: merge]
+      --delete-branch          Delete the remote head branch after a successful merge (local branches are never touched)
+      --auto                   Enable auto-merge (GraphQL) instead of merging immediately
+      --disable-auto           Disable auto-merge (GraphQL)
+      --yes                    Skip the interactive confirmation prompt (for scripts; the merge is still explicit)
+      --json                   Shorthand for `--format json`
+      --repo <OWNER/REPO>      Target repository as `owner/repo` (defaults to the Git remote)
+      --api-url <URL>          Override the GitHub REST API base URL [env: GITHUB_API_URL=]
+      --no-color               Disable ANSI colors in text output
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help

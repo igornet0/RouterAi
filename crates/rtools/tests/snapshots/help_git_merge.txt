@@ -1,0 +1,41 @@
+Local merge of `<source>` into the checked-out `<target>` branch with target-policy validation and reconciliation
+
+Usage: rtools git merge [OPTIONS] <SOURCE> <TARGET>
+
+Arguments:
+  <SOURCE>  Branch whose content is merged (read from its Git tree)
+  <TARGET>  Target branch (must be checked out; its policy decides the result)
+
+Options:
+      --dry-run                Compute and print the plan only (default)
+      --repo <OWNER/REPO>      Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+      --apply                  Perform the merge after explicit confirmation
+      --commit                 Create the merge commit after a successful policy check (requires an extra confirmation; never pushes)
+      --yes                    Skip the interactive confirmation prompts (for scripts)
+      --json                   Shorthand for `--format json`
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help
+
+EXAMPLES:
+  rtools git merge dev main
+  rtools git merge dev main --apply
+  rtools git merge dev main --apply --commit --yes
+
+SAFETY: the target policy is read from the target's Git tree (never from the
+working tree) and validated before anything is touched. The plan is always
+computed first and printed; the merge is performed only after explicit
+confirmation (type 'yes' in a TTY, or pass --yes). Conflicts are never
+resolved automatically: the merge is aborted and the branch is left unchanged.
+After a clean merge the actual result is checked against the target policy and
+forbidden tracked files are removed from the index and working tree (backed up
+under <git-common-dir>/rtools-branch-backups/); untracked files and local
+modifications are never touched. The merge is never committed or pushed
+without `--commit` and a second confirmation (or `--yes`).
+
+Exit codes:
+  0  success
+  1  runtime error (io, git, domain error)
+  2  invalid arguments / policy error / dirty tree / merge conflict

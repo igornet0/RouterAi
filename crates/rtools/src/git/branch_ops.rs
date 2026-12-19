@@ -1,0 +1,452 @@
+//! Operations behind `rtools git branch list|view|config|validate|diff|sync`
+//! (Local Branch Management v1.2).
+//!
+//! Each function takes a `ToolContext` (workspace confinement) and returns a
+//! typed report; the CLI layer only parses arguments and renders output.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::context::ToolContext;
+use crate::git::backend::Backend;
+use crate::git::branch::comparison::{BranchComparator, BranchDiffReport, SyncPlan};
+use crate::git::branch::config::{
+    read_worktree_config, BranchConfig, BranchPolicy, BRANCH_CONFIG_PATH,
+};
+use crate::git::branch::discovery::{
+    list_branches, view_branch, BranchListReport, BranchViewReport,
+};
+use crate::git::branch::manifest::{is_safe_branch_name, load_manifest};
+use crate::git::branch::report::BranchReport;
+use crate::git::branch::safety::{BackupRecord, BranchSafety, DirtyState, RestoreReport};
+use crate::git::branch::synchronization::{ApplyOptions, BranchSynchronizer, SyncResult};
+use crate::git::branch::validation::{BranchValidator, ValidationReport};
+use crate::git::branch::{default_config_template, RepoHandle};
+use crate::git::error::GitError;
+
+fn handle(ctx: &ToolContext, path: &str) -> Result<RepoHandle, GitError> {
+    RepoHandle::open(ctx, path)
+}
+
+fn check_branch(name: &str) -> Result<(), GitError> {
+    if !is_safe_branch_name(name) {
+        return Err(GitError::InvalidArgument(format!(
+            "invalid branch name: {name:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// `rtools git branch list`
+pub fn list(
+    ctx: &ToolContext,
+    path: &str,
+    include_remote: bool,
+) -> Result<BranchListReport, GitError> {
+    let repo = handle(ctx, path)?;
+    list_branches(&repo.backend, include_remote)
+}
+
+/// `rtools git branch view <branch>`
+pub fn view(ctx: &ToolContext, path: &str, branch: &str) -> Result<BranchViewReport, GitError> {
+    check_branch(branch)?;
+    let repo = handle(ctx, path)?;
+    view_branch(&repo.backend, branch)
+}
+
+/// Outcome of `rtools git branch config`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConfigReport {
+    pub branch: String,
+    pub path: String,
+    pub config: BranchConfig,
+    pub created: bool,
+    pub written: bool,
+    pub valid: bool,
+    pub errors: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// `rtools git branch config` — show, initialize, or set a value in the
+/// policy of the checked-out branch (or an explicit branch).
+#[allow(clippy::too_many_arguments)]
+pub fn config_cmd(
+    ctx: &ToolContext,
+    path: &str,
+    branch: Option<&str>,
+    init: bool,
+    set_include: Option<&[String]>,
+    set_exclude: Option<&[String]>,
+    add_include: &[String],
+    add_exclude: &[String],
+    dry_run: bool,
+) -> Result<ConfigReport, GitError> {
+    let repo = handle(ctx, path)?;
+    let branch = match branch {
+        Some(b) => b.to_string(),
+        None => current_branch(&repo)?.ok_or_else(|| {
+            GitError::InvalidArgument(
+                "detached HEAD or unborn branch: pass the branch name explicitly".into(),
+            )
+        })?,
+    };
+    check_branch(&branch)?;
+
+    let worktree_text = read_worktree_config(&repo.toplevel)?;
+    let branch_manifest = load_manifest(&repo.backend, &branch)?;
+    let is_checked_out = current_branch(&repo)?.as_deref() == Some(branch.as_str());
+    let mut created = false;
+
+    let mut cfg: BranchConfig = match &branch_manifest.config {
+        Some(c) => c.clone(),
+        None => {
+            if let Some(err) = &branch_manifest.config_error {
+                return Err(GitError::InvalidArgument(format!(
+                    "branch {branch} has an invalid {BRANCH_CONFIG_PATH}: {err}"
+                )));
+            }
+            // A freshly initialized policy lives only in the working tree
+            // until it is committed; keep editing that file on the checked-out
+            // branch instead of treating the branch as unconfigured.
+            let worktree_cfg = if is_checked_out {
+                match &worktree_text {
+                    Some(text) => match BranchConfig::parse(text) {
+                        Ok(c) => Some(c),
+                        Err(err) => {
+                            return Err(GitError::InvalidArgument(format!(
+                                "branch {branch} has an invalid {BRANCH_CONFIG_PATH}: {err}"
+                            )));
+                        }
+                    },
+                    None => None,
+                }
+            } else {
+                None
+            };
+            if let Some(c) = worktree_cfg {
+                c
+            } else if init {
+                if !is_checked_out {
+                    return Err(GitError::InvalidArgument(format!(
+                        "cannot initialize a policy for branch {branch}: it is not checked out"
+                    )));
+                }
+                if worktree_text.is_some() {
+                    return Err(GitError::InvalidArgument(format!(
+                        "{BRANCH_CONFIG_PATH} already exists in the working tree"
+                    )));
+                }
+                created = true;
+                BranchConfig::parse(&default_config_template(&branch))?
+            } else {
+                return Err(GitError::NotFound(format!(
+                    "branch {branch} has no {BRANCH_CONFIG_PATH} (use --init to create one)"
+                )));
+            }
+        }
+    };
+
+    let mut modified = created;
+    if let Some(inc) = set_include {
+        cfg.paths.include = inc.to_vec();
+        modified = true;
+    }
+    if let Some(exc) = set_exclude {
+        cfg.paths.exclude = exc.to_vec();
+        modified = true;
+    }
+    for p in add_include {
+        if !cfg.paths.include.iter().any(|x| x == p) {
+            cfg.paths.include.push(p.clone());
+        }
+        modified = true;
+    }
+    for p in add_exclude {
+        if !cfg.paths.exclude.iter().any(|x| x == p) {
+            cfg.paths.exclude.push(p.clone());
+        }
+        modified = true;
+    }
+
+    // Validate before writing: an invalid edit must never overwrite a valid
+    // policy on disk.
+    let mut errors = Vec::new();
+    let mut warnings = Vec::new();
+    let valid = match cfg.compile() {
+        Ok(_) => true,
+        Err(e) => {
+            errors.push(e.to_string());
+            false
+        }
+    };
+    if valid && (modified || created) && !is_checked_out {
+        return Err(GitError::InvalidArgument(format!(
+            "branch {branch} is not checked out; check it out before editing its policy"
+        )));
+    }
+    if valid && !warnings.is_empty() {
+        warnings.clear();
+    }
+
+    let mut written = false;
+    if modified && valid && !dry_run {
+        let text = cfg.to_toml()?;
+        let dir = repo.toplevel.join(".rtools");
+        std::fs::create_dir_all(&dir)?;
+        let file = repo.toplevel.join(BRANCH_CONFIG_PATH);
+        std::fs::write(&file, text)?;
+        written = true;
+    }
+
+    Ok(ConfigReport {
+        branch: branch.clone(),
+        path: format!("{branch}/{BRANCH_CONFIG_PATH}"),
+        config: cfg,
+        created,
+        written,
+        valid,
+        errors,
+        warnings,
+    })
+}
+
+/// The currently checked-out branch (`None` for detached HEAD / unborn).
+pub fn checked_out_branch(ctx: &ToolContext, path: &str) -> Result<Option<String>, GitError> {
+    let repo = handle(ctx, path)?;
+    current_branch(&repo)
+}
+
+fn current_branch(repo: &RepoHandle) -> Result<Option<String>, GitError> {
+    match &repo.backend {
+        Backend::Libgit2(r) => Ok(r
+            .head()
+            .ok()
+            .filter(|h| h.is_branch())
+            .and_then(|h| h.shorthand().ok().map(|s| s.to_string()))),
+        Backend::Cli { toplevel } => {
+            let out =
+                crate::git::cli_backend::run_git(toplevel, &["symbolic-ref", "--short", "HEAD"])
+                    .unwrap_or_default();
+            let s = String::from_utf8_lossy(&out).trim().to_string();
+            Ok(if s.is_empty() { None } else { Some(s) })
+        }
+    }
+}
+
+/// `rtools git branch validate [branch]`
+pub fn validate(
+    ctx: &ToolContext,
+    path: &str,
+    branch: Option<&str>,
+) -> Result<ValidationReport, GitError> {
+    let repo = handle(ctx, path)?;
+    match branch {
+        Some(b) => {
+            check_branch(b)?;
+            BranchValidator::validate_branch(&repo.backend, b)
+        }
+        None => BranchValidator::validate_all(&repo.backend),
+    }
+}
+
+/// `rtools git branch diff <source> <target>`
+pub fn diff(
+    ctx: &ToolContext,
+    path: &str,
+    source: &str,
+    target: &str,
+) -> Result<BranchDiffReport, GitError> {
+    check_branch(source)?;
+    check_branch(target)?;
+    let repo = handle(ctx, path)?;
+    BranchComparator::diff(&repo.backend, source, target)
+}
+
+/// `rtools git branch sync <source> <target>` — build the plan.
+pub fn plan(
+    ctx: &ToolContext,
+    path: &str,
+    source: &str,
+    target: &str,
+) -> Result<(SyncPlan, DirtyState), GitError> {
+    check_branch(source)?;
+    check_branch(target)?;
+    let repo = handle(ctx, path)?;
+    let plan = BranchComparator::plan_with_effective_target(
+        &repo.backend,
+        &repo.toplevel,
+        source,
+        target,
+    )?;
+    let dirty = BranchSafety::dirty_state(&repo.backend, &repo.toplevel)?;
+    Ok((plan, dirty))
+}
+
+/// Apply a previously built plan (called only after confirmation).
+pub fn apply_plan(
+    ctx: &ToolContext,
+    path: &str,
+    source: &str,
+    target: &str,
+    force: bool,
+) -> Result<SyncResult, GitError> {
+    check_branch(source)?;
+    check_branch(target)?;
+    let repo = handle(ctx, path)?;
+    let plan = BranchComparator::plan_with_effective_target(
+        &repo.backend,
+        &repo.toplevel,
+        source,
+        target,
+    )?;
+    if !force && current_branch(&repo)?.as_deref() != Some(target) {
+        return Err(GitError::InvalidArgument(format!(
+            "target branch {target} is not checked out (current branch: {}); check it out before applying",
+            current_branch(&repo)?.as_deref().unwrap_or("detached HEAD")
+        )));
+    }
+    BranchSynchronizer::apply(
+        &repo.backend,
+        &repo.toplevel,
+        &plan,
+        &ApplyOptions { force },
+    )
+}
+
+/// `rtools git branch restore <backup-id>`
+pub fn restore(
+    ctx: &ToolContext,
+    path: &str,
+    backup_id: &str,
+    dry_run: bool,
+) -> Result<RestoreReport, GitError> {
+    let repo = handle(ctx, path)?;
+    BranchSynchronizer::restore(&repo.backend, &repo.toplevel, backup_id, dry_run)
+}
+
+/// `rtools git branch backups`
+pub fn backups(ctx: &ToolContext, path: &str) -> Result<Vec<BackupRecord>, GitError> {
+    let repo = handle(ctx, path)?;
+    BranchSafety::list_backups(&repo.backend, &repo.toplevel)
+}
+
+/// Format a sync plan for human output.
+pub fn plan_text(plan: &SyncPlan) -> String {
+    BranchReport::plan_text(plan)
+}
+
+/// Whether the target policy is managed (used by CLI to decide on exit codes).
+pub fn policy_is_managed(policy: BranchPolicy) -> bool {
+    policy == BranchPolicy::Managed
+}
+
+/// `rtools git branch config discover` — analyse branches without writing.
+pub fn discover(
+    ctx: &ToolContext,
+    path: &str,
+    branch_filter: Option<&[String]>,
+) -> Result<crate::git::branch::auto::DiscoveryReport, GitError> {
+    if let Some(names) = branch_filter {
+        for name in names {
+            check_branch(name)?;
+        }
+    }
+    let repo = handle(ctx, path)?;
+    crate::git::branch::auto::discover(&repo, branch_filter, true)
+}
+
+/// `rtools git branch config generate` — analyse + optionally write
+/// `.github/branch.toml`. `confirm` is called before writing when `apply` is
+/// set (and not `dry_run`) and the file content would change.
+#[allow(clippy::too_many_arguments)]
+pub fn generate(
+    ctx: &ToolContext,
+    path: &str,
+    branch_filter: Option<&[String]>,
+    output: &str,
+    apply: bool,
+    dry_run: bool,
+    confirm: &mut dyn FnMut(&str) -> Result<bool, GitError>,
+) -> Result<crate::git::branch::auto::GenerateReport, GitError> {
+    if let Some(names) = branch_filter {
+        for name in names {
+            check_branch(name)?;
+        }
+    }
+    crate::git::branch::auto::generate(ctx, path, branch_filter, output, apply, dry_run, confirm)
+}
+
+/// `rtools git branch config import-legacy` — compose `.github/branch.toml`
+/// from `.rtools/branch.toml` files found in branch trees.
+pub fn import_legacy(
+    ctx: &ToolContext,
+    path: &str,
+    output: &str,
+    apply: bool,
+    dry_run: bool,
+    confirm: &mut dyn FnMut(&str) -> Result<bool, GitError>,
+) -> Result<crate::git::branch::auto::ImportLegacyReport, GitError> {
+    crate::git::branch::auto::import_legacy(ctx, path, output, apply, dry_run, confirm)
+}
+
+/// `rtools git branch config check` — validate the configuration files.
+pub fn check(
+    ctx: &ToolContext,
+    path: &str,
+) -> Result<crate::git::branch::auto::CheckReport, GitError> {
+    crate::git::branch::auto::check(ctx, path)
+}
+
+/// `rtools git branch config show` — show the effective configuration.
+pub fn show(
+    ctx: &ToolContext,
+    path: &str,
+) -> Result<crate::git::branch::auto::ShowReport, GitError> {
+    crate::git::branch::auto::show(ctx, path)
+}
+
+/// `rtools git merge <source> <target>` — read-only pre-merge plan.
+pub fn merge_plan(
+    ctx: &ToolContext,
+    path: &str,
+    source: &str,
+    target: &str,
+) -> Result<crate::git::branch::merge::MergeReport, GitError> {
+    check_branch(source)?;
+    check_branch(target)?;
+    let repo = handle(ctx, path)?;
+    crate::git::branch::merge::plan_merge(&repo, source, target)
+}
+
+/// True when an uncommitted, already reconciled merge of `source` into
+/// `target` is pending (left by an earlier `rtools git merge --apply`).
+pub fn merge_pending(ctx: &ToolContext, path: &str, source: &str, target: &str) -> bool {
+    match handle(ctx, path) {
+        Ok(repo) => crate::git::branch::merge::pending_merge_for(&repo, source, target),
+        Err(_) => false,
+    }
+}
+
+/// `rtools git merge <source> <target> --apply` — perform the merge (called
+/// only after explicit confirmation).
+pub fn apply_merge(
+    ctx: &ToolContext,
+    path: &str,
+    source: &str,
+    target: &str,
+    commit: bool,
+) -> Result<crate::git::branch::merge::MergeReport, GitError> {
+    check_branch(source)?;
+    check_branch(target)?;
+    let repo = handle(ctx, path)?;
+    crate::git::branch::merge::apply_merge(&repo, source, target, commit)
+}
+
+/// Resolve a path relative to the repository toplevel for the CLI.
+pub fn toplevel_of(ctx: &ToolContext, path: &str) -> Result<std::path::PathBuf, GitError> {
+    Ok(handle(ctx, path)?.toplevel)
+}
+
+#[allow(dead_code)]
+fn _assert_path(_: &Path) {}

@@ -1,0 +1,23 @@
+Download, slice and optionally save a job's log
+
+Usage: rtools git actions job logs [OPTIONS] <JOB_ID>
+
+Arguments:
+  <JOB_ID>  Job ID
+
+Options:
+      --max-bytes <MAX_BYTES>  Maximum bytes of log text to return (0 = unlimited) [default: 2097152]
+      --line <LINE>            First line to return (1-based) [default: 1]
+      --lines <LINES>          Maximum number of lines to return (0 = all) [default: 0]
+      --grep <TEXT>            Only return lines containing this text (case-insensitive)
+  -o, --output <FILE>          Save the returned slice to a file
+      --line-numbers           Prefix each returned line with its line number
+      --json                   Shorthand for `--format json`
+      --repo <OWNER/REPO>      Target GitHub repository as `owner/repo` (overrides the global `--repo` and the git remote)
+      --api-url <URL>          Override the GitHub API base URL (for GitHub Enterprise / tests)
+      --no-color               Disable ANSI colors in text output
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help

@@ -1,0 +1,11 @@
+GitHub API diagnostics (`check`)
+
+Usage: rtools git github [OPTIONS] <COMMAND>
+
+Commands:
+  check  Check API reachability, token validity and repository accessibility
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --repo <OWNER/REPO>  Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+  -h, --help               Print help

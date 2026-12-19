@@ -1,0 +1,20 @@
+Edit a label
+
+Usage: rtools git label edit [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  Current label name
+
+Options:
+      --name-new <NAME_NEW>        New label name (renames the label)
+      --color <COLOR>              New color: 6-digit hex
+      --description <DESCRIPTION>  New description
+      --json                       Shorthand for `--format json`
+      --repo <OWNER/REPO>          Target repository as `owner/repo` (defaults to the Git remote)
+      --api-url <URL>              Override the GitHub REST API base URL [env: GITHUB_API_URL=]
+      --no-color                   Disable ANSI colors in text output
+      --workspace <WORKSPACE>      Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>            Output format: text | json [default: text]
+      --pretty                     Pretty JSON (only with --format json)
+      --quiet                      Suppress diagnostics on stderr
+  -h, --help                       Print help

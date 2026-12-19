@@ -16,10 +16,21 @@
 | `project` | `project.detect/scan/stats/anomalies/structure/dependencies` | `rtools project <sub>` | ✅ | **стабильно** (P3) |
 | `git` | `git.status/diff/log/blame/branch/changes` | `rtools git <sub>` | ✅ | **стабильно** (P5, read-only) |
 | `git` | `git.commit` | `rtools git commit` | ✅ | **стабильно** (P6, `GitWrite`) |
+| `git` | `git.issue.*` (GitHub Issues: list/view/create/edit/close/reopen/search/comment/comments/labels/assignees) | `rtools git issue <sub>` | — (CLI) | **стабильно** (REST API, PAT) |
+| `git` | `git.pr.*` (GitHub Pull Requests: list/view/diff/commits/files/create/edit/close/reopen/ready/draft/reviews/review/checks/status/merge) | `rtools git pr <sub>` | — (CLI) | **стабильно** (REST API + GraphQL для ready/draft/auto-merge, PAT) |
+| `git` | `git.actions.*` (GitHub Actions: workflows/workflow, runs/run, jobs/job, job logs, run trigger, secrets, variables, diagnose) | `rtools git actions <sub>` | — (CLI) | **стабильно** (REST API, PAT; секреты шифруются публичным ключом GitHub) |
+| `git` | `git.milestone.*` (GitHub Milestones: list/view/create/edit/delete) | `rtools git milestone <sub>` | — (CLI) | **стабильно** (REST API, PAT) |
+| `git` | `git.label.*` (GitHub Labels: list/view/create/edit/delete) | `rtools git label <sub>` | — (CLI) | **стабильно** (REST API, PAT) |
+| `git` | `git.tag.*` (GitHub Tags: list/view/create/delete, lightweight и annotated) | `rtools git tag <sub>` | — (CLI) | **стабильно** (REST API, PAT) |
+| `git` | `git.release.*` (GitHub Releases: list/latest/view/create/edit/delete/assets/upload/download/asset delete/notes generate/validate) | `rtools git release <sub>` | — (CLI) | **стабильно** (REST API, PAT; потоковые upload/download) |
+| `git` | `git github check` (API reachability, token validity, repository access) | `rtools git github check` | — (CLI) | **стабильно** (REST API, PAT опционален) |
+| `git` | `git repo info/url` (repository metadata / web URL) | `rtools git repo <sub>` | — (CLI) | **стабильно** (`info` — REST API; `url` — без сети) |
+| `git` | `branch` subcommands (Local Branch Management v1.2 + v1.3: list/view/config/validate/diff/sync/restore/backups, `config discover/generate/import-legacy/check/show`) | `rtools git branch <sub>` | — (CLI) | **стабильно** (полностью локально, `.github/branch.toml` + legacy `.rtools/branch.toml`, без GitHub API) |
+| `git` | `merge <source> <target>` (merge с политикой target из Git-дерева target: план, reconciliation, `--commit` только после подтверждения) | `rtools git merge <source> <target>` | — (CLI) | **стабильно** (полностью локально, без GitHub API, без auto-commit/push) |
 | `exec` | `exec.command/build/test/check` | `rtools exec <sub>` | ✅ | **стабильно** (P7) |
 | `diagnostics` | `diagnostics.errors/explain/health` | `rtools diagnostics <sub>` | ✅ | **стабильно** (P8) |
 
-Итого — **34 инструмента**.
+Итого — **34 инструмента** `AgentTool` + CLI-команды `rtools git issue` / `rtools git pr` / `rtools git actions` / `rtools git milestone` / `rtools git label` / `rtools git tag` / `rtools git release` / `rtools git github` / `rtools git repo` / `rtools git branch <sub>` / `rtools git merge` (не `AgentTool`).
 
 Подробная спека — в доменных документах ниже.
 
@@ -30,7 +41,8 @@
 - [`Search.md`](./Search.md) — `search.text`, `search.files` (P1); `search.symbols`, `search.references` (P4, regex MVP).
 - [`Code.md`](./Code.md) — `code.diff` (P2); `code.analyze`, `code.lint`, `code.format` (P8).
 - [`Project.md`](./Project.md) — `project.*` (P3).
-- [`Git.md`](./Git.md) — `git.status`, `git.diff`, `git.log`, `git.blame`, `git.branch`, `git.changes` (P5); `git.commit` (P6, `GitWrite`).
+- [`git/README.md`](./git/README.md) — документация по инструментам `rtools git` по одному файлу на инструмент (`status`, `diff`, `log`, `blame`, `branch`, `changes`, `commit`, `github`, `repo`, `issue`, `pr`, `milestone`, `label`, `actions`, `tag`, `release`, `branch-policy`).
+- [`Git.md`](./Git.md) — обзор `rtools git` и таблица со ссылками на `git/*.md`; `git.status`, `git.diff`, `git.log`, `git.blame`, `git.branch`, `git.changes` (P5); `git.commit` (P6, `GitWrite`); `rtools git github check`, `rtools git repo info|url`, `rtools git issue ...`, `rtools git pr ...`, `rtools git actions ...`, `rtools git milestone ...`, `rtools git label ...`, `rtools git tag ...`, `rtools git release ...` — GitHub CLI; `rtools git branch list|view|config|validate|diff|sync|restore|backups` + `config discover|generate|import-legacy|check|show` — Local Branch Management (v1.2 + v1.3, локально, `.github/branch.toml` и legacy `.rtools/branch.toml`); `rtools git merge <source> <target>` — merge с политикой target (локально, без auto-commit/push).
 - [`Exec.md`](./Exec.md) — `exec.command`, `exec.build`, `exec.test`, `exec.check` (P7) + `ShellPolicy`.
 - [`Diagnostics.md`](./Diagnostics.md) — `diagnostics.errors`, `diagnostics.explain`, `diagnostics.health` (P8).
 

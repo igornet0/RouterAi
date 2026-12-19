@@ -1,0 +1,14 @@
+List repository variables
+
+Usage: rtools git actions variables list [OPTIONS]
+
+Options:
+      --json                   Shorthand for `--format json`
+      --repo <OWNER/REPO>      Target GitHub repository as `owner/repo` (overrides the global `--repo` and the git remote)
+      --api-url <URL>          Override the GitHub API base URL (for GitHub Enterprise / tests)
+      --no-color               Disable ANSI colors in text output
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help

@@ -9,6 +9,7 @@ pub mod diagnostics;
 pub mod execution;
 pub mod filesystem;
 pub mod git;
+pub mod github;
 pub mod project;
 pub mod search;
 

@@ -1,0 +1,24 @@
+GitHub Issues management (list/view/create/edit/close/reopen/search/comment/label/assign)
+
+Usage: rtools git issue [OPTIONS] <COMMAND>
+
+Commands:
+  list      List issues in the current repository (default: open)
+  view      View a single issue with its description and comments
+  create    Create a new issue (interactive when --title is omitted)
+  edit      Edit an existing issue
+  close     Close an issue
+  reopen    Reopen a closed issue
+  search    Search issues in the current repository
+  comment   Comment on an issue (body from argument or --file)
+  comments  List comments on an issue
+  label     Add labels to an issue
+  unlabel   Remove labels from an issue
+  assign    Assign users to an issue
+  unassign  Unassign users from an issue
+  labels    List available labels in the repository
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+      --repo <OWNER/REPO>  Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+  -h, --help               Print help

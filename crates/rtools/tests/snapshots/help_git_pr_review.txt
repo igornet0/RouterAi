@@ -1,0 +1,25 @@
+Submit a review (approve, request changes, comment, or inline comment)
+
+Usage: rtools git pr review [OPTIONS] <NUMBER>
+
+Arguments:
+  <NUMBER>  Pull request number
+
+Options:
+      --approve                Approve the pull request (`APPROVE`)
+      --request-changes        Request changes (`REQUEST_CHANGES`); requires --body
+      --comment                Leave a general comment review (`COMMENT`)
+      --body <BODY>            Review body (Markdown)
+      --body-file <FILE>       Read the review body from a file
+      --file <FILE>            File path for an inline review comment (requires --line and --body)
+      --line <N>               Diff line number for the inline comment (1-based; requires --file)
+      --side <SIDE>            Diff side for the inline comment: LEFT (removed lines) | RIGHT (added/context, default) [default: RIGHT]
+      --json                   Shorthand for `--format json`
+      --repo <OWNER/REPO>      Target repository as `owner/repo` (defaults to the Git remote)
+      --api-url <URL>          Override the GitHub REST API base URL [env: GITHUB_API_URL=]
+      --no-color               Disable ANSI colors in text output
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help

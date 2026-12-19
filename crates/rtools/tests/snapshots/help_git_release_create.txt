@@ -1,0 +1,22 @@
+Create a release for a tag (the tag is created at `--target` when missing)
+
+Usage: rtools git release create [OPTIONS] --tag <TAG>
+
+Options:
+      --tag <TAG>              Release tag name (e.g. `v2.5.0`). The tag is created at `--target` when it does not exist
+      --title <TITLE>          Release title (defaults to the tag name)
+      --notes <NOTES>          Release notes body (Markdown)
+      --notes-file <FILE>      Read the release notes body from a file
+      --draft                  Create the release as a draft (not published)
+      --prerelease             Mark the release as a pre-release
+      --target <TARGET>        Branch or commit the tag is created from when the tag does not exist yet (default: `main`)
+      --generate-notes         Ask GitHub to generate release notes (cannot be combined with --notes/--notes-file)
+      --json                   Shorthand for `--format json`
+      --repo <OWNER/REPO>      Target GitHub repository as `owner/repo` (overrides the global `--repo` and the git remote)
+      --api-url <URL>          Override the GitHub API base URL (for GitHub Enterprise / tests) [env: GITHUB_API_URL=]
+      --no-color               Disable ANSI colors in text output
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help

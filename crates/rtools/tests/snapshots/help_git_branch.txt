@@ -1,14 +1,58 @@
 List branches
 
-Usage: rtools git branch [OPTIONS] [PATH]
+Usage: rtools git branch [OPTIONS] [PATH] [COMMAND]
+
+Commands:
+  list      List local branches (and their policies)
+  view      Show the policy and composition of a branch
+  config    Show, initialize, or edit `.rtools/branch.toml` for a branch
+  validate  Validate policies and branch files
+  diff      Compare two branches' policies and file compositions
+  sync      Synchronize the file composition of `target` from `source`
+  restore   Restore files removed by a previous sync from a backup
+  backups   List sync backups
+  help      Print this message or the help of the given subcommand(s)
 
 Arguments:
-  [PATH]  [default: .]
+  [PATH]  Repository path (defaults to the workspace root) [default: .]
 
 Options:
-      --name <NAME>            
+      --name <NAME>            Filter by branch name (shortcut for `rtools git branch list --name`)
+      --repo <OWNER/REPO>      Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
       --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
       --format <FORMAT>        Output format: text | json [default: text]
       --pretty                 Pretty JSON (only with --format json)
       --quiet                  Suppress diagnostics on stderr
   -h, --help                   Print help
+
+EXAMPLES:
+  rtools git branch list
+  rtools git branch view dev
+  rtools git branch config --init
+  rtools git branch config discover [--branches dev,main] [--json]
+  rtools git branch config generate [--branches dev,main] [--output .github/branch.toml] [--apply] [--dry-run] [--yes]
+  rtools git branch config import-legacy [--output .github/branch.toml] [--apply] [--yes]
+  rtools git branch config check
+  rtools git branch config show
+  rtools git branch validate
+  rtools git branch diff dev main
+  rtools git branch sync dev main --dry-run
+  rtools git branch sync dev main --apply
+  rtools git branch sync dev main --apply --yes
+  rtools git branch sync dev main --apply --force --yes
+  rtools git branch restore <backup-id>
+  rtools git branch backups
+
+POLICY CONFIG: `.github/branch.toml` (multi-branch, version 1) takes precedence
+per branch over the legacy `.rtools/branch.toml` stored in the branch tree.
+`config discover|generate|import-legacy` are dry-run by default; writing
+requires --apply and explicit confirmation (`--yes` in scripts).
+
+SAFETY: sync always computes a plan first; files are removed only after explicit
+confirmation (type 'yes' in a TTY, or pass --yes). --force applies despite a dirty
+working tree and requires a second confirmation.
+
+Exit codes:
+  0  success
+  1  runtime error (io, git, domain error)
+  2  invalid arguments / unsupported format / validation or policy conflict

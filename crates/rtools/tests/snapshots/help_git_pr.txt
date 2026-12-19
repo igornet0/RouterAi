@@ -1,0 +1,26 @@
+GitHub Pull Request management (list/view/diff/commits/files/create/edit/close/reopen/ready/draft/reviews/review/checks/status/merge)
+
+Usage: rtools git pr [OPTIONS] <COMMAND>
+
+Commands:
+  list     List pull requests in the repository (default: open)
+  view     View a single pull request
+  diff     Show the unified diff of a pull request
+  commits  List commits in a pull request
+  files    List files changed in a pull request
+  create   Create a pull request (interactive when --title is omitted; never pushes)
+  edit     Edit a pull request's title, body, base branch, labels, assignees or reviewers
+  close    Close a pull request
+  reopen   Reopen a closed pull request
+  ready    Mark a draft pull request as ready for review
+  draft    Convert a pull request to draft
+  reviews  List reviews and inline review comments of a pull request
+  review   Submit a review (approve, request changes, comment, or inline comment)
+  checks   Show CI check runs and commit statuses for the PR head commit
+  status   Alias of `checks`: overall CI status for the PR head commit
+  merge    Merge a pull request (asks for explicit confirmation; can enable/disable auto-merge)
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --repo <OWNER/REPO>  Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+  -h, --help               Print help

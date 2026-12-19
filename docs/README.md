@@ -52,7 +52,8 @@ One file per domain. Full index and exit codes in `Tools/README.md`.
 | [Tools/Search.md](Tools/Search.md) | `search.text / files / symbols / references` |
 | [Tools/Code.md](Tools/Code.md) | `code.diff / analyze / lint / format` |
 | [Tools/Project.md](Tools/Project.md) | `project.*` |
-| [Tools/Git.md](Tools/Git.md) | `git.status / diff / log / blame / branch / commit` (and `git changes`) |
+| [Tools/git/README.md](Tools/git/README.md) | документация по инструментам `rtools git` — один файл на инструмент (`status`, `diff`, `log`, `blame`, `branch`, `changes`, `commit`, `github`, `repo`, `issue`, `pr`, `milestone`, `label`, `actions`, `tag`, `release`, `branch-policy`); полный список подключаемых файлов: `tools/git/status.md`, `tools/git/diff.md`, `tools/git/log.md`, `tools/git/blame.md`, `tools/git/branch.md`, `tools/git/branch-policy.md`, `tools/git/changes.md`, `tools/git/commit.md`, `tools/git/github.md`, `tools/git/repo.md`, `tools/git/issue.md`, `tools/git/pr.md`, `tools/git/milestone.md`, `tools/git/label.md`, `tools/git/actions.md`, `tools/git/tag.md`, `tools/git/release.md` |
+| [Tools/Git.md](Tools/Git.md) | `git.status / diff / log / blame / branch / commit` (and `git changes`); `rtools git github check`, `rtools git repo info/url`, `rtools git issue ...`, `rtools git pr ...`, `rtools git actions ...`, `rtools git milestone ...`, `rtools git label ...`, `rtools git tag ...`, `rtools git release ...` GitHub CLI; `rtools git branch list|view|config|validate|diff|sync|restore|backups` + `config discover|generate|import-legacy|check|show` — Local Branch Management v1.2 + v1.3 (локально, `.github/branch.toml` и legacy `.rtools/branch.toml`); `rtools git merge <source> <target>` — merge с политикой target (локально, без auto-commit/push) |
 | [Tools/Exec.md](Tools/Exec.md) | `exec.command / build / test / check` + `ShellPolicy` |
 | [Tools/Diagnostics.md](Tools/Diagnostics.md) | `diagnostics.errors / explain / health` |
 
@@ -64,6 +65,26 @@ One file per domain. Full index and exit codes in `Tools/README.md`.
   `PROVIDERS`, `RETRY_AND_FALLBACK`, `SECURITY`, `STORAGE`, `STREAMING`,
   `TESTING`.
 - `crates/rtools/tests/snapshots/README.md` — help-snapshot harness.
+
+### Index of `docs/Tools/**` (as found on disk by `scripts/docs-lint.sh`)
+
+`docs/tools/README.md`, `docs/tools/Tree.md`, `docs/tools/Fs.md`, `docs/tools/Search.md`,
+`docs/tools/Code.md`, `docs/tools/Project.md`, `docs/tools/Git.md`, `docs/tools/git/README.md`,
+`docs/tools/git/status.md`, `docs/tools/git/diff.md`, `docs/tools/git/log.md`,
+`docs/tools/git/blame.md`, `docs/tools/git/branch.md`, `docs/tools/git/branch-policy.md`,
+`docs/tools/git/changes.md`, `docs/tools/git/commit.md`, `docs/tools/git/github.md`,
+`docs/tools/git/repo.md`, `docs/tools/git/issue.md`, `docs/tools/git/pr.md`,
+`docs/tools/git/milestone.md`, `docs/tools/git/label.md`, `docs/tools/git/actions.md`,
+`docs/tools/git/tag.md`, `docs/tools/git/release.md`, `docs/tools/Exec.md`,
+`docs/tools/Diagnostics.md`.
+
+## Audits
+
+| Document | Covers |
+|---|---|
+| [audits/GITHUB_ARCHITECTURE_AUDIT.md](audits/GITHUB_ARCHITECTURE_AUDIT.md) | read-only архитектурный аудит интеграции `rtools` GitHub (v1–v5), 2026-12-19; вердикт **READY WITH BLOCKERS** (P0: 0, P1: 12, P2: 31, P3: 29) |
+| [audits/GITHUB_HARDENING_V1_1.md](audits/GITHUB_HARDENING_V1_1.md) | отчёт о remediation 12 P1-находок аудита GitHub-интеграции (Hardening v1.1), 2026-12-19; 12/12 P1 исправлено, повторная оценка — 0 P1 |
+| [audits/BRANCH_POLICY_DISCOVERY.md](audits/BRANCH_POLICY_DISCOVERY.md) | аудит реализации Branch Policy Auto Discovery & Generator (`rtools git branch config discover/generate/import-legacy/check/show`, `.github/branch.toml`, `rtools git merge <source> <target>`), 2026-12-19; тесты, безопасность, вердикт |
 
 ## Archive
 

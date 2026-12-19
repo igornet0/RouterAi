@@ -1,0 +1,19 @@
+Create a lightweight or annotated tag at a branch, tag or commit SHA
+
+Usage: rtools git tag create [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  Tag name (e.g. `v2.5.0`)
+
+Options:
+      --ref <TARGET>           Branch, tag or commit SHA the tag should point to (default: `main`) [default: main]
+      --message <MESSAGE>      Annotated tag message. When given, an annotated tag object is created and the ref points to it; without it a lightweight tag is created
+      --json                   Shorthand for `--format json`
+      --repo <OWNER/REPO>      Target GitHub repository as `owner/repo` (overrides the global `--repo` and the git remote)
+      --api-url <URL>          Override the GitHub API base URL (for GitHub Enterprise / tests) [env: GITHUB_API_URL=]
+      --no-color               Disable ANSI colors in text output
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help

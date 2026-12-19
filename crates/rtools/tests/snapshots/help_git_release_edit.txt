@@ -1,0 +1,25 @@
+Edit a release: title, notes, draft/prerelease state, tag, target or "latest"
+
+Usage: rtools git release edit [OPTIONS] <TAG>
+
+Arguments:
+  <TAG>  Release tag name identifying the release to edit
+
+Options:
+      --title <TITLE>          New release title
+      --notes <NOTES>          New release notes body (Markdown)
+      --notes-file <FILE>      Read the new release notes body from a file
+      --draft [<BOOL>]         Draft state: `--draft=false` publishes a draft, `--draft=true` turns a release into a draft [possible values: true, false]
+      --prerelease [<BOOL>]    Pre-release state: `--prerelease=true|false` [possible values: true, false]
+      --tag-name <TAG>         Rename the release's tag (`--tag-name`)
+      --target <TARGET>        Branch or commit the tag targets
+      --make-latest <MODE>     Mark this release as latest: `true` | `false` | `legacy`
+      --json                   Shorthand for `--format json`
+      --repo <OWNER/REPO>      Target GitHub repository as `owner/repo` (overrides the global `--repo` and the git remote)
+      --api-url <URL>          Override the GitHub API base URL (for GitHub Enterprise / tests) [env: GITHUB_API_URL=]
+      --no-color               Disable ANSI colors in text output
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help

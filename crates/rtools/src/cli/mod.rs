@@ -1,10 +1,15 @@
+pub mod actions;
 pub mod code;
 pub mod diagnostics;
 pub mod exec;
 pub mod fs;
 pub mod git;
+pub mod github;
+pub mod pr;
 pub mod project;
+pub mod release;
 pub mod search;
+pub mod tag;
 pub mod tree;
 
 use std::path::PathBuf;

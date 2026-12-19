@@ -1,0 +1,14 @@
+Manage a single workflow: `list`, `view`, `enable`, `disable`
+
+Usage: rtools git actions workflow [OPTIONS] <COMMAND>
+
+Commands:
+  list     List repository workflows (same as `actions workflows`)
+  view     View a workflow: ID, name, path, state, triggers and last activity
+  enable   Enable a disabled workflow (requires confirmation)
+  disable  Disable a workflow (requires confirmation)
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --repo <OWNER/REPO>  Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+  -h, --help               Print help

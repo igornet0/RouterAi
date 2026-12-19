@@ -1,0 +1,26 @@
+Compose `.github/branch.toml` from legacy `.rtools/branch.toml` files found in branch trees (legacy files are never removed)
+
+Usage: rtools git branch config import-legacy [OPTIONS]
+
+Options:
+      --name <NAME>            Filter by branch name (shortcut for `rtools git branch list --name`)
+      --output <PATH>          Output path relative to the repository root [default: .github/branch.toml]
+      --repo <OWNER/REPO>      Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+      --apply                  Write the configuration (requires confirmation: type 'yes' in a TTY or pass --yes)
+      --dry-run                Show what would be written without writing (default)
+      --yes                    Skip the interactive confirmation prompt (for scripts)
+      --json                   Shorthand for `--format json`
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help
+
+Reads `.rtools/branch.toml` from every local branch tree, composes
+`.github/branch.toml` and merges with the existing file. Conflicts (the
+same branch already has a different `.github/branch.toml` entry) stop the
+import before anything is written. Legacy files are never removed.
+
+EXAMPLES:
+  rtools git branch config import-legacy
+  rtools git branch config import-legacy --apply --yes

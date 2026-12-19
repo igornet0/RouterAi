@@ -1,0 +1,29 @@
+Analyse branches, render the suggested `.github/branch.toml` and (optionally, with --apply) write it after confirmation
+
+Usage: rtools git branch config generate [OPTIONS]
+
+Options:
+      --branches <BRANCHES>    Analyse only these branches (comma-separated or repeated)
+      --name <NAME>            Filter by branch name (shortcut for `rtools git branch list --name`)
+      --repo <OWNER/REPO>      Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+      --output <PATH>          Output path relative to the repository root [default: .github/branch.toml]
+      --apply                  Write the configuration (requires confirmation: type 'yes' in a TTY or pass --yes)
+      --dry-run                Show what would be written without writing (default)
+      --yes                    Skip the interactive confirmation prompt (for scripts)
+      --json                   Shorthand for `--format json`
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help
+
+Dry-run by default: prints the report and the suggested TOML.
+Writing requires --apply; the existing file (if any) is backed up under
+<git-common-dir>/rtools-branch-backups/ and replaced atomically.
+In a TTY without --branches an interactive wizard lets you pick branches,
+confirm includes, exclude directories, add patterns and set policies.
+
+EXAMPLES:
+  rtools git branch config generate --dry-run
+  rtools git branch config generate --output .github/branch.toml --apply --yes
+  rtools git branch config generate --branches dev,main --apply

@@ -1,0 +1,11 @@
+Generate release notes / changelog from merged PRs and commits
+
+Usage: rtools git release notes [OPTIONS] <COMMAND>
+
+Commands:
+  generate  Generate a changelog between two refs (merged PRs, issues, authors, commits)
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+      --repo <OWNER/REPO>  Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+  -h, --help               Print help

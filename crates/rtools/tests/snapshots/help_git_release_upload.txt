@@ -1,0 +1,22 @@
+Upload a file as a release asset (streamed, verified after upload)
+
+Usage: rtools git release upload [OPTIONS] <TAG> <FILE>
+
+Arguments:
+  <TAG>   Release tag name (e.g. `v2.5.0`)
+  <FILE>  Local file to upload (streamed from disk)
+
+Options:
+      --name <NAME>            Override the asset name on GitHub (defaults to the file name)
+      --content-type <MIME>    Override the detected MIME type (e.g. `application/octet-stream`)
+      --clobber                Replace an existing asset with the same name (otherwise a conflict error)
+      --max-bytes <SIZE>       Maximum accepted file size (bytes, or with K/M/G suffix; default: 2 GiB)
+      --json                   Shorthand for `--format json`
+      --repo <OWNER/REPO>      Target GitHub repository as `owner/repo` (overrides the global `--repo` and the git remote)
+      --api-url <URL>          Override the GitHub API base URL (for GitHub Enterprise / tests) [env: GITHUB_API_URL=]
+      --no-color               Disable ANSI colors in text output
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help

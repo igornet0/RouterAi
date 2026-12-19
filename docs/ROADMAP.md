@@ -181,6 +181,39 @@ Not everywhere at once:
 
 RouterAi is ready for the remaining projects once it has passed all three.
 
+## `rtools` Tooling backlog — Local Branch Management (v1.2)
+
+Delivery order of the `rtools` work, after GitHub Integration v1–v5 and
+Hardening v1.1 and before the AI Assistant v6:
+
+| Order | Milestone | Status | Scope |
+|---|---|---|---|
+| 1 | GitHub integration v1–v5 | ✅ | локальный git + GitHub CLI (`issue`, `pr`, `actions`, `milestone`, `label`, `tag`, `release`, `github check`, `repo`) |
+| 2 | Hardening v1.1 | ✅ | remediation 12 P1-находок аудита GitHub-интеграции ([отчёт](audits/GITHUB_HARDENING_V1_1.md)); 0 P1 |
+| 3 | **Local Branch Management v1.2** | ✅ | `rtools git branch list/view/config/validate/diff/sync/restore/backups` — полностью локально (без GitHub API), Branch Manifest/Policy в `.rtools/branch.toml`, сравнение и безопасная синхронизация состава веток с бэкапом/восстановлением; спека — [`Tools/git/README.md`](Tools/git/README.md) (обзор — [`Tools/Git.md`](Tools/Git.md)) |
+| 4 | AI Assistant v6 | — | следующая очередь после v1.2 |
+
+### v1.2 — Local Branch Management (Phase 1 → 3)
+
+- **Phase 1 — Manifest (Branch Policy):** `.rtools/branch.toml` (`[branch]
+  name/policy`, `[paths] include/exclude`), `rtools git branch config` / `validate`,
+  `BranchConfig` / `BranchManifest` / `BranchValidator`.
+- **Phase 2 — Comparison:** `list`, `view`, `diff`; `BranchComparator` строит
+  `SyncPlan` и `BranchDiffReport` только по Git-деревьям и политике `target`; конфликты
+  политик (`detect_policy_conflicts`) останавливают синхронизацию.
+- **Phase 3 — Synchronization:** `sync` (dry-run по умолчанию, `--apply`,
+  подтверждение, `--force` с дополнительным подтверждением), `restore`, `backups`;
+  `BranchSynchronizer` + `BranchSafety` (защита незакоммиченных/untracked,
+  effective target с index для идемпотентности, бэкапы в
+  `<git-common-dir>/rtools-branch-backups/`, path traversal protection, `.rtools/branch.toml`
+  цели никогда не удаляется/не перезаписывается).
+- **Ограничения:** без `git commit` / `git push` / новых веток; вне `crates/rtools/src/github`;
+  обратная совместимость `git.branch` / `GitBranchOptions` / `git_branch` и
+  `rtools git branch [PATH] --name` сохранена.
+- **Статус:** реализовано и покрыто интеграционными тестами
+  (`crates/rtools/tests/git_branch_policy.rs`) и help-снапшотами; документация —
+  [`Tools/git/README.md`](Tools/git/README.md) и [`Tools/Git.md`](Tools/Git.md).
+
 ## Extension platform backlog (plugins / skills)
 
 The audit and current implementation are in

@@ -1,0 +1,18 @@
+View a single issue with its description and comments
+
+Usage: rtools git issue view [OPTIONS] <NUMBER>
+
+Arguments:
+  <NUMBER>  Issue number
+
+Options:
+      --limit <LIMIT>          Maximum comments to display (0 = all) [default: 100]
+      --json                   Shorthand for `--format json`
+      --repo <OWNER/REPO>      Target repository as `owner/repo` (defaults to the Git remote)
+      --api-url <URL>          Override the GitHub REST API base URL [env: GITHUB_API_URL=]
+      --no-color               Disable ANSI colors in text output
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help

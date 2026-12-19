@@ -254,9 +254,26 @@ fn git_help_ok() {
         .unwrap();
     assert!(out.status.success());
     let s = String::from_utf8_lossy(&out.stdout);
-    for sub in ["status", "diff", "log", "blame", "branch", "commit"] {
+    for sub in [
+        "status",
+        "diff",
+        "log",
+        "blame",
+        "branch",
+        "commit",
+        "github",
+        "repo",
+        "issue",
+        "milestone",
+        "label",
+        "pr",
+    ] {
         assert!(s.contains(sub), "sub {sub:?} missing in `git --help`");
     }
+    assert!(
+        s.contains("--repo <OWNER/REPO>"),
+        "global --repo flag missing in `git --help`, got: {s}"
+    );
 }
 
 #[test]
@@ -330,10 +347,25 @@ fn git_branch_help_ok() {
         .unwrap();
     assert!(out.status.success());
     let s = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        s.contains("--name"),
-        "flag --name missing in `git branch --help`"
-    );
+    for flag in ["--name", "--workspace", "config"] {
+        assert!(s.contains(flag), "`{flag}` missing in `git branch --help`");
+    }
+}
+
+#[test]
+fn git_merge_help_ok() {
+    let out = Command::new(bin())
+        .args(["git", "merge", "--help"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let s = String::from_utf8_lossy(&out.stdout);
+    for flag in ["--apply", "--commit", "--yes", "--dry-run", "--json"] {
+        assert!(
+            s.contains(flag),
+            "flag {flag} missing in `git merge --help`"
+        );
+    }
 }
 
 #[test]
@@ -1208,13 +1240,194 @@ snapshot_help!(help_exec_build, ["exec", "build"]);
 snapshot_help!(help_exec_test, ["exec", "test"]);
 snapshot_help!(help_exec_check, ["exec", "check"]);
 
+snapshot_help!(help_git, ["git"]);
 snapshot_help!(help_git_status, ["git", "status"]);
 snapshot_help!(help_git_diff, ["git", "diff"]);
 snapshot_help!(help_git_log, ["git", "log"]);
 snapshot_help!(help_git_blame, ["git", "blame"]);
 snapshot_help!(help_git_branch, ["git", "branch"]);
+snapshot_help!(help_git_branch_list, ["git", "branch", "list"]);
+snapshot_help!(help_git_branch_view, ["git", "branch", "view"]);
+snapshot_help!(help_git_branch_config, ["git", "branch", "config"]);
+snapshot_help!(
+    help_git_branch_config_discover,
+    ["git", "branch", "config", "discover"]
+);
+snapshot_help!(
+    help_git_branch_config_generate,
+    ["git", "branch", "config", "generate"]
+);
+snapshot_help!(
+    help_git_branch_config_import_legacy,
+    ["git", "branch", "config", "import-legacy"]
+);
+snapshot_help!(
+    help_git_branch_config_check,
+    ["git", "branch", "config", "check"]
+);
+snapshot_help!(
+    help_git_branch_config_show,
+    ["git", "branch", "config", "show"]
+);
+snapshot_help!(help_git_branch_validate, ["git", "branch", "validate"]);
+snapshot_help!(help_git_branch_diff, ["git", "branch", "diff"]);
+snapshot_help!(help_git_branch_sync, ["git", "branch", "sync"]);
+snapshot_help!(help_git_branch_restore, ["git", "branch", "restore"]);
+snapshot_help!(help_git_branch_backups, ["git", "branch", "backups"]);
+snapshot_help!(help_git_merge, ["git", "merge"]);
 snapshot_help!(help_git_changes, ["git", "changes"]);
 snapshot_help!(help_git_commit, ["git", "commit"]);
+snapshot_help!(help_git_github, ["git", "github"]);
+snapshot_help!(help_git_github_check, ["git", "github", "check"]);
+snapshot_help!(help_git_repo, ["git", "repo"]);
+snapshot_help!(help_git_repo_info, ["git", "repo", "info"]);
+snapshot_help!(help_git_repo_url, ["git", "repo", "url"]);
+snapshot_help!(help_git_issue, ["git", "issue"]);
+snapshot_help!(help_git_issue_list, ["git", "issue", "list"]);
+snapshot_help!(help_git_issue_view, ["git", "issue", "view"]);
+snapshot_help!(help_git_issue_create, ["git", "issue", "create"]);
+snapshot_help!(help_git_issue_edit, ["git", "issue", "edit"]);
+snapshot_help!(help_git_issue_close, ["git", "issue", "close"]);
+snapshot_help!(help_git_issue_reopen, ["git", "issue", "reopen"]);
+snapshot_help!(help_git_issue_search, ["git", "issue", "search"]);
+snapshot_help!(help_git_issue_comment, ["git", "issue", "comment"]);
+snapshot_help!(help_git_issue_comments, ["git", "issue", "comments"]);
+snapshot_help!(help_git_issue_label, ["git", "issue", "label"]);
+snapshot_help!(help_git_issue_unlabel, ["git", "issue", "unlabel"]);
+snapshot_help!(help_git_issue_assign, ["git", "issue", "assign"]);
+snapshot_help!(help_git_issue_unassign, ["git", "issue", "unassign"]);
+snapshot_help!(help_git_issue_labels, ["git", "issue", "labels"]);
+snapshot_help!(help_git_milestone, ["git", "milestone"]);
+snapshot_help!(help_git_milestone_list, ["git", "milestone", "list"]);
+snapshot_help!(help_git_milestone_view, ["git", "milestone", "view"]);
+snapshot_help!(help_git_milestone_create, ["git", "milestone", "create"]);
+snapshot_help!(help_git_milestone_edit, ["git", "milestone", "edit"]);
+snapshot_help!(help_git_milestone_delete, ["git", "milestone", "delete"]);
+snapshot_help!(help_git_label, ["git", "label"]);
+snapshot_help!(help_git_label_list, ["git", "label", "list"]);
+snapshot_help!(help_git_label_view, ["git", "label", "view"]);
+snapshot_help!(help_git_label_create, ["git", "label", "create"]);
+snapshot_help!(help_git_label_edit, ["git", "label", "edit"]);
+snapshot_help!(help_git_label_delete, ["git", "label", "delete"]);
+snapshot_help!(help_git_pr, ["git", "pr"]);
+snapshot_help!(help_git_pr_list, ["git", "pr", "list"]);
+snapshot_help!(help_git_pr_view, ["git", "pr", "view"]);
+snapshot_help!(help_git_pr_diff, ["git", "pr", "diff"]);
+snapshot_help!(help_git_pr_commits, ["git", "pr", "commits"]);
+snapshot_help!(help_git_pr_files, ["git", "pr", "files"]);
+snapshot_help!(help_git_pr_create, ["git", "pr", "create"]);
+snapshot_help!(help_git_pr_edit, ["git", "pr", "edit"]);
+snapshot_help!(help_git_pr_close, ["git", "pr", "close"]);
+snapshot_help!(help_git_pr_reopen, ["git", "pr", "reopen"]);
+snapshot_help!(help_git_pr_ready, ["git", "pr", "ready"]);
+snapshot_help!(help_git_pr_draft, ["git", "pr", "draft"]);
+snapshot_help!(help_git_pr_reviews, ["git", "pr", "reviews"]);
+snapshot_help!(help_git_pr_review, ["git", "pr", "review"]);
+snapshot_help!(help_git_pr_checks, ["git", "pr", "checks"]);
+snapshot_help!(help_git_pr_status, ["git", "pr", "status"]);
+snapshot_help!(help_git_pr_merge, ["git", "pr", "merge"]);
+
+snapshot_help!(help_git_actions, ["git", "actions"]);
+snapshot_help!(help_git_actions_workflows, ["git", "actions", "workflows"]);
+snapshot_help!(help_git_actions_workflow, ["git", "actions", "workflow"]);
+snapshot_help!(
+    help_git_actions_workflow_list,
+    ["git", "actions", "workflow", "list"]
+);
+snapshot_help!(
+    help_git_actions_workflow_view,
+    ["git", "actions", "workflow", "view"]
+);
+snapshot_help!(
+    help_git_actions_workflow_enable,
+    ["git", "actions", "workflow", "enable"]
+);
+snapshot_help!(
+    help_git_actions_workflow_disable,
+    ["git", "actions", "workflow", "disable"]
+);
+snapshot_help!(help_git_actions_runs, ["git", "actions", "runs"]);
+snapshot_help!(help_git_actions_run, ["git", "actions", "run"]);
+snapshot_help!(help_git_actions_run_view, ["git", "actions", "run", "view"]);
+snapshot_help!(
+    help_git_actions_run_rerun,
+    ["git", "actions", "run", "rerun"]
+);
+snapshot_help!(
+    help_git_actions_run_rerun_failed,
+    ["git", "actions", "run", "rerun-failed"]
+);
+snapshot_help!(
+    help_git_actions_run_cancel,
+    ["git", "actions", "run", "cancel"]
+);
+snapshot_help!(
+    help_git_actions_run_delete,
+    ["git", "actions", "run", "delete"]
+);
+snapshot_help!(
+    help_git_actions_run_trigger,
+    ["git", "actions", "run", "trigger"]
+);
+snapshot_help!(help_git_actions_jobs, ["git", "actions", "jobs"]);
+snapshot_help!(help_git_actions_job, ["git", "actions", "job"]);
+snapshot_help!(help_git_actions_job_view, ["git", "actions", "job", "view"]);
+snapshot_help!(help_git_actions_job_logs, ["git", "actions", "job", "logs"]);
+snapshot_help!(help_git_actions_secrets, ["git", "actions", "secrets"]);
+snapshot_help!(
+    help_git_actions_secrets_list,
+    ["git", "actions", "secrets", "list"]
+);
+snapshot_help!(
+    help_git_actions_secrets_set,
+    ["git", "actions", "secrets", "set"]
+);
+snapshot_help!(
+    help_git_actions_secrets_delete,
+    ["git", "actions", "secrets", "delete"]
+);
+snapshot_help!(help_git_actions_variables, ["git", "actions", "variables"]);
+snapshot_help!(
+    help_git_actions_variables_list,
+    ["git", "actions", "variables", "list"]
+);
+snapshot_help!(
+    help_git_actions_variables_set,
+    ["git", "actions", "variables", "set"]
+);
+snapshot_help!(
+    help_git_actions_variables_delete,
+    ["git", "actions", "variables", "delete"]
+);
+snapshot_help!(help_git_actions_diagnose, ["git", "actions", "diagnose"]);
+
+snapshot_help!(help_git_tag, ["git", "tag"]);
+snapshot_help!(help_git_tag_list, ["git", "tag", "list"]);
+snapshot_help!(help_git_tag_view, ["git", "tag", "view"]);
+snapshot_help!(help_git_tag_create, ["git", "tag", "create"]);
+snapshot_help!(help_git_tag_delete, ["git", "tag", "delete"]);
+
+snapshot_help!(help_git_release, ["git", "release"]);
+snapshot_help!(help_git_release_list, ["git", "release", "list"]);
+snapshot_help!(help_git_release_latest, ["git", "release", "latest"]);
+snapshot_help!(help_git_release_view, ["git", "release", "view"]);
+snapshot_help!(help_git_release_create, ["git", "release", "create"]);
+snapshot_help!(help_git_release_edit, ["git", "release", "edit"]);
+snapshot_help!(help_git_release_delete, ["git", "release", "delete"]);
+snapshot_help!(help_git_release_assets, ["git", "release", "assets"]);
+snapshot_help!(help_git_release_upload, ["git", "release", "upload"]);
+snapshot_help!(help_git_release_download, ["git", "release", "download"]);
+snapshot_help!(help_git_release_asset, ["git", "release", "asset"]);
+snapshot_help!(
+    help_git_release_asset_delete,
+    ["git", "release", "asset", "delete"]
+);
+snapshot_help!(help_git_release_notes, ["git", "release", "notes"]);
+snapshot_help!(
+    help_git_release_notes_generate,
+    ["git", "release", "notes", "generate"]
+);
+snapshot_help!(help_git_release_validate, ["git", "release", "validate"]);
 
 snapshot_help!(help_project_scan, ["project", "scan"]);
 snapshot_help!(help_project_stats, ["project", "stats"]);

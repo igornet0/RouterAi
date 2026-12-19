@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod blame;
 pub mod branch;
+pub mod branch_ops;
 pub mod changes;
 pub mod commit;
 pub mod diff;

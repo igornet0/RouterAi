@@ -1,0 +1,21 @@
+Edit a milestone
+
+Usage: rtools git milestone edit [OPTIONS] <NUMBER>
+
+Arguments:
+  <NUMBER>  Milestone number
+
+Options:
+      --title <TITLE>              New title
+      --state <STATE>              New state: open | closed
+      --description <DESCRIPTION>  New description
+      --due-on <ISO8601>           New due date (ISO 8601); empty string clears it
+      --json                       Shorthand for `--format json`
+      --repo <OWNER/REPO>          Target repository as `owner/repo` (defaults to the Git remote)
+      --api-url <URL>              Override the GitHub REST API base URL [env: GITHUB_API_URL=]
+      --no-color                   Disable ANSI colors in text output
+      --workspace <WORKSPACE>      Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>            Output format: text | json [default: text]
+      --pretty                     Pretty JSON (only with --format json)
+      --quiet                      Suppress diagnostics on stderr
+  -h, --help                       Print help

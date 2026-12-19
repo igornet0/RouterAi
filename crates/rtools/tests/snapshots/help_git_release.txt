@@ -1,0 +1,22 @@
+GitHub Releases management (list/latest/view/create/edit/delete/assets/upload/download/asset/notes/validate)
+
+Usage: rtools git release [OPTIONS] <COMMAND>
+
+Commands:
+  list      List releases in the repository (newest first)
+  latest    Show the latest published release
+  view      Show a single release by tag, including its assets
+  create    Create a release for a tag (the tag is created at `--target` when missing)
+  edit      Edit a release: title, notes, draft/prerelease state, tag, target or "latest"
+  delete    Delete a release (the git tag is kept; asks for explicit confirmation)
+  assets    List the assets attached to a release
+  upload    Upload a file as a release asset (streamed, verified after upload)
+  download  Download release assets into a directory (verified size and digest)
+  asset     Manage a single release asset: `delete`
+  notes     Generate release notes / changelog from merged PRs and commits
+  validate  Validate that a release is ready (read-only; never publishes)
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+      --repo <OWNER/REPO>  Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+  -h, --help               Print help

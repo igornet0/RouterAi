@@ -3,7 +3,9 @@
 #
 # Checks:
 #   1. Coverage: every docs/**.md (except docs/README.md and docs/archive/*)
-#      is referenced from docs/README.md.
+#      is referenced from docs/README.md or docs/tools/README.md (the
+#      tools index; docs/tools/git/*.md are indexed from docs/tools/git/README.md
+#      which itself must be referenced).
 #   2. Names: no P\d+_*.md filenames outside docs/archive/.
 #   3. Links: every relative Markdown link to a .md file resolves.
 #   4. Flags: every --flag mentioned in docs/Tools/*.md appears in some
@@ -20,6 +22,11 @@ set -uo pipefail
 
 SCRIPT_PATH="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 ROOT="${DOCS_LINT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+if [ -f "$ROOT/docs/tools/README.md" ]; then
+  TOOLS_IDX="$ROOT/docs/tools/README.md"
+else
+  TOOLS_IDX="$ROOT/docs/Tools/README.md"
+fi
 
 STRICT=0
 SELF_TEST=0
@@ -69,6 +76,16 @@ ALLOWLIST_FLAGS='
 --edition
 --check
 --features
+# Flags of the git CLI invoked internally (not rtools CLI flags):
+# --stdin/--root/--no-renames: git diff-tree in branch discovery history
+# --no-ff/--no-commit:         git merge in `rtools git merge`
+# --abort:                     git merge --abort on a merge conflict
+--stdin
+--root
+--no-renames
+--no-ff
+--no-commit
+--abort
 # Auto-added by clap; the snapshot harness only captures `--help`.
 --version
 '
@@ -76,17 +93,16 @@ ALLOWLIST_FLAGS='
 check_coverage() {
   local missing=0 f rel
   while IFS= read -r f; do
-    case "$f" in
-      docs/README.md) continue ;;
-      docs/archive/*) continue ;;
-    esac
     rel="${f#docs/}"
-    if ! grep -qF "$rel" docs/README.md; then
+    case "$f" in
+      docs/README.md|docs/archive/*) continue ;;
+    esac
+    if ! grep -qF "$rel" "$ROOT/docs/README.md" && ! grep -qF "$rel" "$TOOLS_IDX"; then
       err "docs/README.md does not mention $f (expected reference: $rel)"
       missing=$((missing + 1))
     fi
   done < <(find docs -name '*.md' -type f | sort)
-  [ "$missing" -eq 0 ] && ok "coverage: all docs/*.md referenced from docs/README.md"
+  [ "$missing" -eq 0 ] && ok "coverage: all docs/*.md referenced from docs/README.md or docs/tools/README.md"
 }
 
 check_names() {
@@ -133,6 +149,11 @@ check_flags() {
     return
   fi
   local flagged=0 flag
+  # Strip in-page anchor fragments (`](#heading-slug)`) before scanning for
+  # flags: the trailing `-issues`/`-milestones` of a GitHub heading slug looks
+  # like a `--flag` to grep.
+  local stripped
+  stripped=$(find docs/Tools -name '*.md' -type f -exec sed -E 's/\]\(#[^)]*\)/]/g' {} + 2>/dev/null)
   while IFS= read -r flag; do
     [ -z "$flag" ] && continue
     if grep -qxF -- "$flag" <<< "$help_flags"; then
@@ -141,9 +162,9 @@ check_flags() {
     if grep -qxF -- "$flag" <<< "$ALLOWLIST_FLAGS"; then
       continue
     fi
-    warn "flags: '$flag' used in docs/Tools/*.md but not in any help snapshot and not in ALLOWLIST_FLAGS"
+    warn "flags: '$flag' used in docs/Tools/**/*.md but not in any help snapshot and not in ALLOWLIST_FLAGS"
     flagged=$((flagged + 1))
-  done < <(grep -hoE -- '--[a-z][a-z0-9-]+' docs/Tools/*.md 2>/dev/null | sort -u)
+  done < <(grep -hoE -- '--[a-z][a-z0-9-]+' <<< "$stripped" | sort -u)
   [ "$flagged" -eq 0 ] && ok "flags: every documented flag appears in a help snapshot or allowlist"
 }
 

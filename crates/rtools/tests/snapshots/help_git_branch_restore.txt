@@ -1,0 +1,16 @@
+Restore files removed by a previous sync from a backup
+
+Usage: rtools git branch restore [OPTIONS] <BACKUP>
+
+Arguments:
+  <BACKUP>  Backup id (see `rtools git branch backups`)
+
+Options:
+      --dry-run                Show what would be restored without writing
+      --name <NAME>            Filter by branch name (shortcut for `rtools git branch list --name`)
+      --repo <OWNER/REPO>      Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help

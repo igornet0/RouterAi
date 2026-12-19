@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::context::ToolContext;
 
-use super::error::GitError;
+use crate::git::error::GitError;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -42,10 +42,10 @@ pub fn git_branch(
     ctx: &ToolContext,
     options: GitBranchOptions,
 ) -> Result<GitBranchReport, GitError> {
-    match super::backend::open_backend(ctx, &options.path, super::backend::Expect::Dir)? {
-        super::backend::Backend::Libgit2(repo) => branch_libgit2(&repo, &options),
-        super::backend::Backend::Cli { toplevel } => {
-            super::cli_backend::branch_cli(&toplevel, &options)
+    match crate::git::backend::open_backend(ctx, &options.path, crate::git::backend::Expect::Dir)? {
+        crate::git::backend::Backend::Libgit2(repo) => branch_libgit2(&repo, &options),
+        crate::git::backend::Backend::Cli { toplevel } => {
+            crate::git::cli_backend::branch_cli(&toplevel, &options)
         }
     }
 }

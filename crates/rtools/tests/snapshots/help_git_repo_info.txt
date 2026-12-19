@@ -1,0 +1,14 @@
+Show repository information from the GitHub API (or git remote)
+
+Usage: rtools git repo info [OPTIONS]
+
+Options:
+      --api-url <URL>          Override the GitHub REST API base URL [env: GITHUB_API_URL=]
+      --no-color               Disable ANSI colors in text output
+      --json                   Shorthand for `--format json`
+      --format <FORMAT>        [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --repo <OWNER/REPO>      Target repository as `owner/repo` (defaults to the Git remote)
+      --workspace <WORKSPACE>  Workspace root used to discover the git remote (default `.`) [default: .]
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help
