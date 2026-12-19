@@ -1230,6 +1230,11 @@ fn assert_help_snapshot(test_name: &str, args: &[&str]) {
         .args(args)
         .arg("--help")
         .env("COLUMNS", "100")
+        // Clap renders `[env: VAR=<value>]` in help output. Hosted CI runners
+        // (GitHub Actions, GitLab) export GITHUB_API_URL pointing at their own
+        // instance, which would leak into snapshots that were generated on a
+        // developer machine. Strip it so the output is deterministic.
+        .env_remove("GITHUB_API_URL")
         .output()
         .expect("spawn rtools --help");
     assert!(
