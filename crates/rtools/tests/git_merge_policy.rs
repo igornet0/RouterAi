@@ -21,6 +21,9 @@ fn init_repo(dir: &TempDir) -> Repository {
         cfg.set_str("user.name", "Test User").unwrap();
         cfg.set_str("user.email", "test@example.com").unwrap();
     }
+    // libgit2 hardcodes `refs/heads/master` for an unborn HEAD regardless of
+    // `init.defaultBranch`; these tests assume `main`.
+    repo.set_head("refs/heads/main").unwrap();
     repo
 }
 
