@@ -1,4 +1,4 @@
-# `docs/Tools/git/` — индекс документации по инструментам git
+# `docs/tools/git/` — индекс документации по инструментам git
 
 Один файл на инструмент/семейство команд `rtools git`. Обзор и общие сведения —
 [`Git.md`](../Git.md).
@@ -66,5 +66,5 @@ Legacy-вызов `rtools git branch [PATH] --name` описан в [`branch.md`
 ## См. также
 
 - [`Git.md`](../Git.md) — обзор `rtools git`, таблица инструментов и общие сведения.
-- [`Tools/README.md`](../README.md) — индекс всех инструментов `rtools` и exit codes.
-- [`Tools/Code.md`](../Code.md) — `code.diff` (file-based unified diff, без git).
+- [`tools/README.md`](../README.md) — индекс всех инструментов `rtools` и exit codes.
+- [`tools/Code.md`](../Code.md) — `code.diff` (file-based unified diff, без git).

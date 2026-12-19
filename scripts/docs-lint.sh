@@ -8,7 +8,7 @@
 #      which itself must be referenced).
 #   2. Names: no P\d+_*.md filenames outside docs/archive/.
 #   3. Links: every relative Markdown link to a .md file resolves.
-#   4. Flags: every --flag mentioned in docs/Tools/*.md appears in some
+#   4. Flags: every --flag mentioned in docs/tools/*.md appears in some
 #      crates/rtools/tests/snapshots/help_*.txt, or in ALLOWLIST_FLAGS.
 #
 # Usage:
@@ -25,7 +25,8 @@ ROOT="${DOCS_LINT_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 if [ -f "$ROOT/docs/tools/README.md" ]; then
   TOOLS_IDX="$ROOT/docs/tools/README.md"
 else
-  TOOLS_IDX="$ROOT/docs/Tools/README.md"
+  echo "tools index not found" >&2
+  exit 1
 fi
 
 STRICT=0
@@ -53,7 +54,7 @@ err()  { echo "ERROR: $*" >&2; ERRORS=$((ERRORS + 1)); }
 warn() { echo "WARN:  $*" >&2; WARNINGS=$((WARNINGS + 1)); }
 ok()   { echo "ok:    $*"; }
 
-# Allowlist for check #4. Every flag here is documented in docs/Tools/*.md
+# Allowlist for check #4. Every flag here is documented in docs/tools/*.md
 # but intentionally absent from crates/rtools/tests/snapshots/help_*.txt —
 # e.g. `rtools tree`, which shares its args with `rtools project tree` and is
 # excluded from the snapshot harness (see crates/rtools/tests/snapshots/README.md).
@@ -162,7 +163,7 @@ check_flags() {
   # flags: the trailing `-issues`/`-milestones` of a GitHub heading slug looks
   # like a `--flag` to grep.
   local stripped
-  stripped=$(find docs/Tools -name '*.md' -type f -exec sed -E 's/\]\(#[^)]*\)/]/g' {} + 2>/dev/null)
+  stripped=$(find docs/tools -name '*.md' -type f -exec sed -E 's/\]\(#[^)]*\)/]/g' {} + 2>/dev/null)
   while IFS= read -r flag; do
     [ -z "$flag" ] && continue
     if grep -qxF -- "$flag" <<< "$help_flags"; then
@@ -171,7 +172,7 @@ check_flags() {
     if grep -qxF -- "$flag" <<< "$ALLOWLIST_FLAGS"; then
       continue
     fi
-    warn "flags: '$flag' used in docs/Tools/**/*.md but not in any help snapshot and not in ALLOWLIST_FLAGS"
+    warn "flags: '$flag' used in docs/tools/**/*.md but not in any help snapshot and not in ALLOWLIST_FLAGS"
     flagged=$((flagged + 1))
   done < <(grep -hoE -- '--[a-z][a-z0-9-]+' <<< "$stripped" | sort -u)
   [ "$flagged" -eq 0 ] && ok "flags: every documented flag appears in a help snapshot or allowlist"

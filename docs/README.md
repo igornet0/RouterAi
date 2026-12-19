@@ -42,20 +42,20 @@ for the test map see [TESTING.md](../TESTING.md). The top-level
 
 ## `rtools` CLI
 
-One file per domain. Full index and exit codes in `Tools/README.md`.
+One file per domain. Full index and exit codes in `tools/README.md`.
 
 | Document | Covers |
 |---|---|
-| [Tools/README.md](Tools/README.md) | all `rtools` tools, exit codes, snapshot harness |
-| [Tools/Tree.md](Tools/Tree.md) | `filesystem.tree` / `fs.tree` |
-| [Tools/Fs.md](Tools/Fs.md) | `fs.read / list / write / patch / delete` |
-| [Tools/Search.md](Tools/Search.md) | `search.text / files / symbols / references` |
-| [Tools/Code.md](Tools/Code.md) | `code.diff / analyze / lint / format` |
-| [Tools/Project.md](Tools/Project.md) | `project.*` |
-| [Tools/git/README.md](Tools/git/README.md) | документация по инструментам `rtools git` — один файл на инструмент (`status`, `diff`, `log`, `blame`, `branch`, `changes`, `commit`, `github`, `repo`, `issue`, `pr`, `milestone`, `label`, `actions`, `tag`, `release`, `branch-policy`); полный список подключаемых файлов: `tools/git/status.md`, `tools/git/diff.md`, `tools/git/log.md`, `tools/git/blame.md`, `tools/git/branch.md`, `tools/git/branch-policy.md`, `tools/git/changes.md`, `tools/git/commit.md`, `tools/git/github.md`, `tools/git/repo.md`, `tools/git/issue.md`, `tools/git/pr.md`, `tools/git/milestone.md`, `tools/git/label.md`, `tools/git/actions.md`, `tools/git/tag.md`, `tools/git/release.md`, `tools/git/ci.md` |
-| [Tools/Git.md](Tools/Git.md) | `git.status / diff / log / blame / branch / commit` (and `git changes`); `rtools git github check`, `rtools git repo info/url`, `rtools git issue ...`, `rtools git pr ...`, `rtools git actions ...`, `rtools git milestone ...`, `rtools git label ...`, `rtools git tag ...`, `rtools git release ...` GitHub CLI; `rtools git branch list|view|config|validate|diff|sync|restore|backups` + `config discover|generate|import-legacy|check|show` — Local Branch Management v1.2 + v1.3 (локально, `.github/branch.toml` и legacy `.rtools/branch.toml`); `rtools git merge <source> <target>` — merge с политикой target (локально, без auto-commit/push); `rtools git ci` — локальный CI-движок (`.github/ci.toml`, этапы, план, история, отчёты, интеграция с merge `--ci`) |
-| [Tools/Exec.md](Tools/Exec.md) | `exec.command / build / test / check` + `ShellPolicy` |
-| [Tools/Diagnostics.md](Tools/Diagnostics.md) | `diagnostics.errors / explain / health` |
+| [tools/README.md](tools/README.md) | all `rtools` tools, exit codes, snapshot harness |
+| [tools/Tree.md](tools/Tree.md) | `filesystem.tree` / `fs.tree` |
+| [tools/Fs.md](tools/Fs.md) | `fs.read / list / write / patch / delete` |
+| [tools/Search.md](tools/Search.md) | `search.text / files / symbols / references` |
+| [tools/Code.md](tools/Code.md) | `code.diff / analyze / lint / format` |
+| [tools/Project.md](tools/Project.md) | `project.*` |
+| [tools/git/README.md](tools/git/README.md) | документация по инструментам `rtools git` — один файл на инструмент (`status`, `diff`, `log`, `blame`, `branch`, `changes`, `commit`, `github`, `repo`, `issue`, `pr`, `milestone`, `label`, `actions`, `tag`, `release`, `branch-policy`); полный список подключаемых файлов: `tools/git/status.md`, `tools/git/diff.md`, `tools/git/log.md`, `tools/git/blame.md`, `tools/git/branch.md`, `tools/git/branch-policy.md`, `tools/git/changes.md`, `tools/git/commit.md`, `tools/git/github.md`, `tools/git/repo.md`, `tools/git/issue.md`, `tools/git/pr.md`, `tools/git/milestone.md`, `tools/git/label.md`, `tools/git/actions.md`, `tools/git/tag.md`, `tools/git/release.md`, `tools/git/ci.md` |
+| [tools/Git.md](tools/Git.md) | `git.status / diff / log / blame / branch / commit` (and `git changes`); `rtools git github check`, `rtools git repo info/url`, `rtools git issue ...`, `rtools git pr ...`, `rtools git actions ...`, `rtools git milestone ...`, `rtools git label ...`, `rtools git tag ...`, `rtools git release ...` GitHub CLI; `rtools git branch list|view|config|validate|diff|sync|restore|backups` + `config discover|generate|import-legacy|check|show` — Local Branch Management v1.2 + v1.3 (локально, `.github/branch.toml` и legacy `.rtools/branch.toml`); `rtools git merge <source> <target>` — merge с политикой target (локально, без auto-commit/push); `rtools git ci` — локальный CI-движок (`.github/ci.toml`, этапы, план, история, отчёты, интеграция с merge `--ci`) |
+| [tools/Exec.md](tools/Exec.md) | `exec.command / build / test / check` + `ShellPolicy` |
+| [tools/Diagnostics.md](tools/Diagnostics.md) | `diagnostics.errors / explain / health` |
 
 ## Crate-level docs
 
@@ -66,7 +66,7 @@ One file per domain. Full index and exit codes in `Tools/README.md`.
   `TESTING`.
 - `crates/rtools/tests/snapshots/README.md` — help-snapshot harness.
 
-### Index of `docs/Tools/**` (as found on disk by `scripts/docs-lint.sh`)
+### Index of `docs/tools/**` (as found on disk by `scripts/docs-lint.sh`)
 
 `docs/tools/README.md`, `docs/tools/Tree.md`, `docs/tools/Fs.md`, `docs/tools/Search.md`,
 `docs/tools/Code.md`, `docs/tools/Project.md`, `docs/tools/Git.md`, `docs/tools/git/README.md`,

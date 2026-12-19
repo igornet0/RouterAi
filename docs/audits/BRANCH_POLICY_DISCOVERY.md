@@ -11,8 +11,8 @@
 `config.rs`, `safety.rs`, `manifest.rs`, `discovery.rs`), `crates/rtools/src/git/branch_ops.rs`,
 `crates/rtools/src/cli/git.rs`, интеграционные тесты `crates/rtools/tests/git_branch_discovery.rs`,
 `git_branch_policy.rs`, `git_merge_policy.rs`, help-снапшоты `crates/rtools/tests/snapshots/`,
-`docs/Tools/git/branch-policy.md`, `docs/Tools/Git.md`, `docs/Tools/README.md`,
-`docs/Tools/git/README.md`, `docs/README.md`, `README.md`, `scripts/docs-lint.sh`.
+`docs/tools/git/branch-policy.md`, `docs/tools/Git.md`, `docs/tools/README.md`,
+`docs/tools/git/README.md`, `docs/README.md`, `README.md`, `scripts/docs-lint.sh`.
 
 **Шкала приоритетов:**
 - **P0** — критическая безопасность или потеря данных.
@@ -183,10 +183,10 @@ reconciliation запрещённых Git-tracked файлов и `--commit` т�
 
 ### 2.7 Документация и `docs-lint`
 
-- `docs/Tools/git/branch-policy.md` — v1.3: `.github/branch.toml`, приоритет/legacy,
+- `docs/tools/git/branch-policy.md` — v1.3: `.github/branch.toml`, приоритет/legacy,
   **Branch Policy Auto Discovery**, `config generate`, интерактивный режим, `import-legacy`,
   `check`/`show`, `rtools git merge`, `MergeReport`, exit codes.
-- `docs/Tools/Git.md`, `docs/Tools/README.md`, `docs/Tools/git/README.md`, `docs/README.md`,
+- `docs/tools/Git.md`, `docs/tools/README.md`, `docs/tools/git/README.md`, `docs/README.md`,
   корневой `README.md` — таблицы/описания v1.3, `config discover|generate|import-legacy|
   check|show` и `rtools git merge`; ссылка на этот аудит.
 - `scripts/docs-lint.sh`: в `ALLOWLIST_FLAGS` добавлены флаги внешнего `git` CLI, упомянутые

@@ -1,7 +1,7 @@
 # `rtools git` — инструменты работы с git
 
 Документация по `rtools git` разбита по одному файлу на инструмент/семейство команд.
-Каждый файл в этой папке (`docs/Tools/git/`) описывает один инструмент или группу
+Каждый файл в этой папке (`docs/tools/git/`) описывает один инструмент или группу
 GitHub CLI; индекс — в [`git/README.md`](./git/README.md).
 
 | Tool / семейство | Permissions | Файл |
@@ -122,6 +122,6 @@ Local Branch Management (`rtools git branch <sub>`) — полностью ло�
 - Подробности — [`git/ci.md`](./git/ci.md), аудит —
   [`docs/audits/CI_ENGINE.md`](../audits/CI_ENGINE.md).
 
-- [`git/README.md`](./git/README.md) — индекс всех `docs/Tools/git/*.md`.
+- [`git/README.md`](./git/README.md) — индекс всех `docs/tools/git/*.md`.
 - [`README.md`](./README.md) — индекс всех инструментов `rtools`.
 - [`Code.md`](./Code.md) — `code.diff` (file-based unified diff, без git).

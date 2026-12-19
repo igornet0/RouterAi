@@ -338,7 +338,7 @@ Chapter `crates/rtools` includes a GitHub CLI via the GitHub REST API (by defaul
 
 Authentication uses a Personal Access Token from `GITHUB_TOKEN` or
 `~/.config/rtools/github.toml`; no token is ever logged. Public reads work without a
-token. See [docs/Tools/Git.md](docs/Tools/Git.md) for the full command/flag tables,
+token. See [docs/tools/Git.md](docs/tools/Git.md) for the full command/flag tables,
 configuration and JSON shapes.
 
 ```bash
@@ -407,7 +407,7 @@ with a **Branch Policy**:
   uncommitted; `--commit` creates the merge commit only after the policy check; conflicts
   are never resolved automatically and nothing is pushed.
 
-See [docs/Tools/git/branch-policy.md](docs/Tools/git/branch-policy.md) and the
+See [docs/tools/git/branch-policy.md](docs/tools/git/branch-policy.md) and the
 [implementation audit](docs/audits/BRANCH_POLICY_DISCOVERY.md).
 
 ```bash
@@ -440,7 +440,7 @@ rtools git merge dev main --apply --yes
   never committed (exit 2) — `keep` (default) leaves it uncommitted for fixing, `abort`
   restores the branch; `rtools git merge --abort` cancels an uncommitted merge.
 
-See [docs/Tools/git/ci.md](docs/Tools/git/ci.md) and the
+See [docs/tools/git/ci.md](docs/tools/git/ci.md) and the
 [implementation audit](docs/audits/CI_ENGINE.md).
 
 ```bash
@@ -457,7 +457,7 @@ rtools git merge dev main --apply --yes --ci --ci-on-fail abort
 ## Docs
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- [docs/Tools/git/branch-policy.md](docs/Tools/git/branch-policy.md)
+- [docs/tools/git/branch-policy.md](docs/tools/git/branch-policy.md)
 - [docs/audits/BRANCH_POLICY_DISCOVERY.md](docs/audits/BRANCH_POLICY_DISCOVERY.md)
 - [docs/archive/EXTENSIONS_AUDIT_2026-11.md](docs/archive/EXTENSIONS_AUDIT_2026-11.md)
 - [docs/PLUGIN_SYSTEM.md](docs/PLUGIN_SYSTEM.md)

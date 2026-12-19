@@ -7,8 +7,8 @@
 
 **Область:** интеграция GitHub в `rtools` — `crates/rtools/src/github/**`,
 `crates/rtools/src/cli/{github,pr,actions,release,tag}.rs`, интеграционные тесты
-`crates/rtools/tests/github_*.rs`, снимки help, документация `docs/Tools/Git.md`,
-`docs/Tools/README.md`, `docs/README.md`, `README.md`.
+`crates/rtools/tests/github_*.rs`, снимки help, документация `docs/tools/Git.md`,
+`docs/tools/README.md`, `docs/README.md`, `README.md`.
 
 **Шкала приоритетов:**
 - **P0** — критическая безопасность или потеря данных.
@@ -31,7 +31,7 @@
 | Приоритет | Кол-во | Ключевые находки |
 |---|---|---|
 | P0 | 0 | Критических (утечка секретов/потеря данных) не выявлено |
-| P1 | 12 | 403-forbidden с rate-limit заголовками классифицируется как RateLimited (`HTTP-001`/`ERR-001`); `send_json_opt`/`send_json_or_empty` молча проглатывают decode-ошибки (`HTTP-002`); нет retry/backoff (`HTTP-003`); ANSI/control-инъекция в терминал из данных GitHub (`SEC-001`/`OUT-001`); загрузка release-ассета идёт на `api.github.com` вместо uploads host (`API-001`); неограниченная загрузка release-ассета (`ARCH-001`); `--page` + `--limit 0` возвращает пустой результат (`PAG-001`); молчаливые `unwrap_or_default()` (`ERR-002`) и `pr edit --reviewers` fallback при ошибке GET (`ERR-003`); `for_streaming()` создаёт новый пул на каждый upload (`PERF-001`); `docs/Tools/Git.md` устарел (`DOC-001`) |
+| P1 | 12 | 403-forbidden с rate-limit заголовками классифицируется как RateLimited (`HTTP-001`/`ERR-001`); `send_json_opt`/`send_json_or_empty` молча проглатывают decode-ошибки (`HTTP-002`); нет retry/backoff (`HTTP-003`); ANSI/control-инъекция в терминал из данных GitHub (`SEC-001`/`OUT-001`); загрузка release-ассета идёт на `api.github.com` вместо uploads host (`API-001`); неограниченная загрузка release-ассета (`ARCH-001`); `--page` + `--limit 0` возвращает пустой результат (`PAG-001`); молчаливые `unwrap_or_default()` (`ERR-002`) и `pr edit --reviewers` fallback при ошибке GET (`ERR-003`); `for_streaming()` создаёт новый пул на каждый upload (`PERF-001`); `docs/tools/Git.md` устарел (`DOC-001`) |
 | P2 | 30 | См. §§3–12; ключевые: `API-005` (`checks_for_ref` без пагинации и с проглатыванием ошибок), `HTTP-004` (`for_streaming()`), `PAG-005` (`tag list` N+1), `ARCH-002` (zeroize-док vs код + fallback RNG), `ARCH-003`/`ARCH-004` (неатомарные follow-up PR/merge), `ARCH-005` (`set_labels` мёртвый неатомарный код), `ARCH-006` (N запросов unlabel/assign/unassign), `ARCH-007` (`resolve_milestone_ref`), `API-003` (variables `per_page` max 30), `DOC-002` (`RTOOLS_GITHUB_TIMEOUT` недокументирован), `TEST-001` (пробелы тестов) |
 | P3 | 27 | См. §§3–12; ключевые: `ARCH-008`/`ARCH-009` (дублирование), `ARCH-010`/`DOC-003` (устаревшие module docs / doc `config.rs`), `HTTP-008` (версия API), `HTTP-009` (лимиты `get_bytes`/`get_stream`), `SEC-002`–`SEC-007`, `ERR-004`/`ERR-005`, `OUT-003` (`resolve_format` «git issue»), `OUT-004` (`next_page` только в runs), `API-008` (`list_workflows` 1 страница), `API-009` (`repo info` Conflict), `API-010` (`ping()` 5xx), `PERF-002` (двойной compare), `PERF-003` (cap 500 PR), `PERF-004`/`PERF-005` (ранние лимиты diff/logs), `TEST-002`/`TEST-003` |
 
@@ -244,7 +244,7 @@ remote/slug/--repo), error.rs (GitHubError → ToolError / exit code)
   вместо `Unauthorized`; тест `delete_maps_403_forbidden` использует 403 **без** заголовков,
   поэтому не ловит.
 - **Последствия:** неверные сообщения («rate limit exceeded, retry after Ns») и exit code
-  1 для обычных ошибок прав; в `docs/Tools/Git.md` §«Ошибки» описано условное правило
+  1 для обычных ошибок прав; в `docs/tools/Git.md` §«Ошибки» описано условное правило
   («если лимит исчерпан»), но код его не реализует.
 - **Рекомендация:** для `403` считать rate-limit только при `x-ratelimit-remaining == 0`
   (или наличии `retry-after`, или сообщении `API rate limit exceeded`); остальные 403 —
@@ -549,7 +549,7 @@ remote/slug/--repo), error.rs (GitHubError → ToolError / exit code)
   `github/milestone.rs:80-87`, `github/comment.rs:92-99`.
 - **Описание:** `Vec::truncate(0)` очищает страницу. При этом CLI позволяет `--page 2
   --limit 0` (и `label list`/`milestone list` имеют default `limit = 0`), а docs
-  `docs/Tools/Git.md:473` обещает «`--limit 0` загружает все страницы» (в том числе с `--page`).
+  `docs/tools/Git.md:473` обещает «`--limit 0` загружает все страницы» (в том числе с `--page`).
 - **Воспроизведение:** `rtools git issue list --page 1 --limit 0` → пустой вывод (запрос
   выполняется, но результат обрезается до 0); `rtools git label list --page 1` (limit=0 по
   умолчанию) → пустой список.
@@ -665,7 +665,7 @@ remote/slug/--repo), error.rs (GitHubError → ToolError / exit code)
 
 ### ERR-006 — P3: `Session::fail` печатает ошибку через `formatter.error` (с цветом для 403/409), `--quiet` подавляет; `open_session` — exit 1 для конфига/репо
 - **Файл:** `cli/github.rs` (`Session::fail`, `open_session`), `cli/mod.rs` (`EXIT_CODE_HELP`).
-- **Наблюдение:** соответствует документированной таблице exit codes (`docs/Tools/Git.md:631-647`).
+- **Наблюдение:** соответствует документированной таблице exit codes (`docs/tools/Git.md:631-647`).
   Проверено, дефектов нет, кроме `HTTP-001` (403 → RateLimited → exit 1 вместо 2).
 
 ---
@@ -831,8 +831,8 @@ remote/slug/--repo), error.rs (GitHubError → ToolError / exit code)
 
 ## 12. Documentation Consistency
 
-### DOC-001 — P1: `docs/Tools/Git.md` устарел в ключевых местах (таблица, «Actions и releases не входят», «github.toml содержит только токен», `--limit 0` для `--page`)
-- **Файл:** `docs/Tools/Git.md`:
+### DOC-001 — P1: `docs/tools/Git.md` устарел в ключевых местах (таблица, «Actions и releases не входят», «github.toml содержит только токен», `--limit 0` для `--page`)
+- **Файл:** `docs/tools/Git.md`:
   - `:3-16` — таблица инструментов не содержит `git.actions`, `git.tag`, `git.release`;
   - `:25-30` — вводный список также без actions/tag/release;
   - `:740` — «Actions и releases не входят в GitHub-интеграцию — запланированы на
@@ -845,7 +845,7 @@ remote/slug/--repo), error.rs (GitHubError → ToolError / exit code)
     `--page N --limit 0` код возвращает пустой список (`PAG-001`);
   - `:780` — «`--limit 0` (или `--page`) загружает все страницы» для PR — `--page`
     загружает одну страницу;
-  - `docs/Tools/README.md:19-31` — перечислены actions/tag/release (корректно), но
+  - `docs/tools/README.md:19-31` — перечислены actions/tag/release (корректно), но
     строка `git` не упоминает `git.actions.*`/`git.release.*`/`git.tag.*` как AgentTool (они
     CLI-only) — проверить формулировку.
 - **Последствия:** пользователь/агент получает неверные ожидания; docs-lint не ловит
@@ -853,7 +853,7 @@ remote/slug/--repo), error.rs (GitHubError → ToolError / exit code)
 - **Рекомендация:** актуализировать разделы; синхронизировать с `PAG-001`/`OUT-002`.
 
 ### DOC-002 — P2: Недокументированная переменная `RTOOLS_GITHUB_TIMEOUT`
-- **Файл:** `cli/github.rs:931-935`; `docs/Tools/Git.md` (нет упоминания).
+- **Файл:** `cli/github.rs:931-935`; `docs/tools/Git.md` (нет упоминания).
 - **Описание:** таймаут клиента (сек, по умолчанию 30) настраивается env-переменной,
   не описанной в документации.
 - **Последствия:** пользователь не знает, как увеличить таймаут для медленных сетей.
@@ -867,7 +867,7 @@ remote/slug/--repo), error.rs (GitHubError → ToolError / exit code)
 - **Рекомендация:** исправить doc (или код, если задумано иначе).
 
 ### DOC-004 — P3: `secrets.rs` doc про zeroize не соответствует коду (дубль `ARCH-002`).
-### DOC-005 — P3: `docs/Tools/Git.md` таблица exit codes/ошибок описывает 403→RateLimited условно, а код — безусловно (см. `HTTP-001`).
+### DOC-005 — P3: `docs/tools/Git.md` таблица exit codes/ошибок описывает 403→RateLimited условно, а код — безусловно (см. `HTTP-001`).
 ### DOC-006 — P3: Аудит-отчёт зарегистрирован в `docs/README.md`.
 - **Наблюдение:** отчёт добавлен в `docs/README.md` (раздел «Audits»), чтобы
   `scripts/docs-lint.sh` оставался зелёным (правило покрытия: каждый `docs/**.md` вне
@@ -904,7 +904,7 @@ remote/slug/--repo), error.rs (GitHubError → ToolError / exit code)
 | TD-22 | `for_streaming()` новый пул | `client.rs:86-118` |
 | TD-23 | Нет retry/backoff | `client.rs` |
 | TD-24 | Нет тестов на P1-регрессии | `tests/github_*.rs` |
-| TD-25 | Устаревшие разделы `docs/Tools/Git.md` | см. `DOC-001` |
+| TD-25 | Устаревшие разделы `docs/tools/Git.md` | см. `DOC-001` |
 
 ---
 
@@ -939,7 +939,7 @@ remote/slug/--repo), error.rs (GitHubError → ToolError / exit code)
 14. `secrets.rs`: zeroize или исправление doc; отказ от time+pid fallback (`ARCH-002`).
 15. Валидация `owner/name` (`SEC-006`), `validate_tag_name` в releases (`SEC-007`),
     `token_env` allowlist/логирование (`SEC-003`), хранение токена в `SecretString` (`SEC-002`).
-16. Актуализация `docs/Tools/Git.md` (`DOC-001`, `DOC-002`).
+16. Актуализация `docs/tools/Git.md` (`DOC-001`, `DOC-002`).
 
 ### Косметика / долг (P3)
 17. `ARCH-008`/`ARCH-009` (дублирование), `ARCH-010` (module docs), `HTTP-008` (версия API),
@@ -960,7 +960,7 @@ remote/slug/--repo), error.rs (GitHubError → ToolError / exit code)
   (ANSI-инъекция), `ERR-002`/`ERR-003` (молчаливые ошибки + `pr edit --reviewers`),
   `API-001` (upload host), `ARCH-001` (неограниченная загрузка), `PAG-001` (`--page` +
   `--limit 0`), `PERF-001` (новый пул на upload), `DOC-001` (устаревший
-  `docs/Tools/Git.md`). `API-005` (checks без пагинации и с проглатыванием ошибок) —
+  `docs/tools/Git.md`). `API-005` (checks без пагинации и с проглатыванием ошибок) —
   P2, но настоятельно рекомендуется закрыть вместе с P1.
 - **Не блокируют старт, но должны быть в плане v6/v6.x:** P2/P3 из §13/§14, в первую
   очередь `API-003` (потеря переменных при >30), `PAG-005` (N+1 tag list), `ARCH-002`

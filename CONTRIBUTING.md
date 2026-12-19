@@ -53,7 +53,7 @@ Web changes: `cd web && npm ci && npm run build` and make sure the resulting
    public API, update the matching `.md` in the same PR:
    - `docs/` — project-level docs (index: [docs/README.md](docs/README.md))
    - `crates/universal-ai/docs/` — model layer
-   - `docs/Tools/` — `rtools` CLI. Help snapshots
+   - `docs/tools/` — `rtools` CLI. Help snapshots
      (`crates/rtools/tests/snapshots/`) must be regenerated with
      `RTOOLS_UPDATE_SNAPSHOTS=1 cargo test -p rtools --test cli_dispatcher`.
 4. **No `unwrap` / `panic!` in non-test code.** Return a typed error.
@@ -74,7 +74,7 @@ Web changes: `cd web && npm ci && npm run build` and make sure the resulting
 |---|---|
 | `README.md` | top-level showcase, quick start |
 | `docs/` | project-level docs; index at `docs/README.md` |
-| `docs/Tools/` | `rtools` CLI reference (one file per domain) |
+| `docs/tools/` | `rtools` CLI reference (one file per domain) |
 | `crates/universal-ai/docs/` | model layer (pricing, budgets, providers, …) |
 | `docs/archive/` | historical docs (point-in-time; do not edit) |
 

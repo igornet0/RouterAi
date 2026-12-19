@@ -3,7 +3,7 @@
 RouterAi ships tests at every layer: Rust unit + integration tests, doctests,
 CLI help snapshots for `rtools`, and the web console build as its own gate.
 This document is the top-level map; per-crate detail lives under
-`crates/universal-ai/docs/TESTING.md` and `docs/Tools/README.md`.
+`crates/universal-ai/docs/TESTING.md` and `docs/tools/README.md`.
 
 ## Commands you will use
 
@@ -49,7 +49,7 @@ server tests use `wiremock` or an in-process scripted client.
   intentional changes regenerate with `RTOOLS_UPDATE_SNAPSHOTS=1`.
 
 See [crates/universal-ai/docs/TESTING.md](crates/universal-ai/docs/TESTING.md)
-for the full model-layer matrix and [docs/Tools/README.md](docs/Tools/README.md)
+for the full model-layer matrix and [docs/tools/README.md](docs/tools/README.md)
 for the `rtools` snapshot harness.
 
 ## CI matrix

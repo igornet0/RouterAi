@@ -12,8 +12,8 @@
 `crates/rtools/src/git/branch/merge.rs`, `crates/rtools/src/cli/git.rs`, интеграционные
 тесты `crates/rtools/tests/git_ci.rs`, help-снапшоты `crates/rtools/tests/snapshots/help_git_ci*.txt`,
 `help_git.txt`, `help_git_merge.txt`, `crates/rtools/tests/cli_dispatcher.rs`,
-`docs/Tools/git/ci.md`, `docs/Tools/git/README.md`, `docs/Tools/Git.md`,
-`docs/Tools/README.md`, `docs/README.md`, `README.md`, `scripts/docs-lint.sh`.
+`docs/tools/git/ci.md`, `docs/tools/git/README.md`, `docs/tools/Git.md`,
+`docs/tools/README.md`, `docs/README.md`, `README.md`, `scripts/docs-lint.sh`.
 
 **Шкала приоритетов:**
 - **P0** — критическая безопасность или потеря данных.
@@ -194,9 +194,9 @@ code/хвосты вывода), зависимостями (`depends_on`, `clip
 
 ### 2.7 Документация и `docs-lint`
 
-- Создан `docs/Tools/git/ci.md` (конфиг, CLI, trust, история/отчёты, JSON-схемы, merge,
-  exit codes); обновлены `docs/Tools/git/README.md`, `docs/Tools/Git.md`,
-  `docs/Tools/README.md`, `docs/README.md`, `README.md` (секция `## rtools git ci (local
+- Создан `docs/tools/git/ci.md` (конфиг, CLI, trust, история/отчёты, JSON-схемы, merge,
+  exit codes); обновлены `docs/tools/git/README.md`, `docs/tools/Git.md`,
+  `docs/tools/README.md`, `docs/README.md`, `README.md` (секция `## rtools git ci (local
   CI engine)`).
 - Help-снапшоты перегенерированы: `help_git_ci*.txt` (7 новых), `help_git.txt`,
   `help_git_merge.txt`.
