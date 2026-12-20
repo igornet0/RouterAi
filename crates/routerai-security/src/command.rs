@@ -165,21 +165,6 @@ pub const DEFAULT_DENY_BINARIES: &[&str] = &[
     "wget",
     "telnet",
     "ftp",
-    "sh",
-    "bash",
-    "zsh",
-    "fish",
-    "dash",
-    "ksh",
-    "csh",
-    "tcsh",
-    "cmd",
-    "cmd.exe",
-    "powershell",
-    "powershell.exe",
-    "pwsh",
-    "pwsh.exe",
-    "xargs",
     "eval",
     "exec",
     "systemctl",
@@ -201,6 +186,27 @@ pub const DEFAULT_DENY_BINARIES: &[&str] = &[
     "php",
     "lua",
     "tclsh",
+];
+
+/// Shell interpreters that can execute arbitrary commands through `-c` (or a
+/// script path / stdin). Allowing one of these is an explicit "full shell
+/// access" grant, so they are denied by default and only allowed when the
+/// caller explicitly allow-lists them.
+pub const SHELL_BINARIES: &[&str] = &[
+    "sh",
+    "bash",
+    "zsh",
+    "dash",
+    "ksh",
+    "fish",
+    "csh",
+    "tcsh",
+    "cmd",
+    "cmd.exe",
+    "powershell",
+    "powershell.exe",
+    "pwsh",
+    "pwsh.exe",
 ];
 
 /// Wrapper binaries that execute another program named in their arguments.
@@ -239,16 +245,14 @@ pub const DEFAULT_DENY_PATTERNS: &[&str] = &[
     "chmod 777",
     "chmod -R 777 /",
     "--no-preserve-root",
-    // Shell metacharacters: exec/terminal tools run argv directly without a
-    // shell, so these have no legitimate use in an agent command line and
-    // indicate an attempted shell injection (`sh -c` is denied separately).
-    ";",
-    "&&",
-    "||",
-    "|",
-    "\n",
-    "\r",
 ];
+
+/// Shell metacharacters. Exec/terminal tools run argv directly without a shell,
+/// so these have no legitimate use in an agent command line and indicate an
+/// attempted shell injection. They are only waived when the caller has
+/// explicitly allow-listed a shell (`sh -c "..."`), in which case full shell
+/// access — including metacharacters — is the documented, intentional grant.
+const SHELL_METACHAR_PATTERNS: &[&str] = &[";", "&&", "||", "|", "\n", "\r"];
 
 /// Environment variables that are never propagated to child processes unless
 /// explicitly allowed.
@@ -294,9 +298,16 @@ const DENY_ENV_SUFFIXES: &[&str] = &[
     "_KEY",
     "_SECRET",
     "_PASSWORD",
+    "_PASS",
     "_PASSWD",
-    "_CREDENTIALS",
+    "_PWD",
     "_AUTH",
+    "_COOKIE",
+    "_CREDENTIAL",
+    "_CREDENTIALS",
+    "_PRIVATE_KEY",
+    "_API_KEY",
+    "_ACCESS_KEY",
 ];
 
 /// Ports that are never reachable over HTTP(S) from an agent.
@@ -393,11 +404,26 @@ impl CommandGuard {
             }
         }
         let joined = argv.join(" ");
+        // An explicitly-allow-listed shell grants full shell access, so shell
+        // metacharacters inside its `-c` payload are legitimate. All other
+        // (dangerous-substring) patterns still apply unconditionally.
+        let first = normalize_binary(&argv[0]);
+        let is_explicit_shell =
+            SHELL_BINARIES.contains(&first.as_str()) && self.allow.iter().any(|a| a == &first);
         for pattern in &self.deny_patterns {
             if joined.contains(pattern.as_str()) {
                 return Err(CommandGuardError::Denied(format!(
                     "command contains denied pattern `{pattern}`"
                 )));
+            }
+        }
+        if !is_explicit_shell {
+            for pattern in SHELL_METACHAR_PATTERNS {
+                if joined.contains(*pattern) {
+                    return Err(CommandGuardError::Denied(format!(
+                        "command contains denied pattern `{pattern}`"
+                    )));
+                }
             }
         }
         // Relative binary paths must not traverse above the working directory.
@@ -441,6 +467,14 @@ impl CommandGuard {
                 )));
             }
         }
+        // Shells are denied unless the caller explicitly allow-listed them
+        // (full shell access is intentional and documented). They are never in
+        // the default allow-list, so this only admits an explicit opt-in.
+        if SHELL_BINARIES.contains(&binary.as_str()) && !self.allow.iter().any(|a| a == &binary) {
+            return Err(CommandGuardError::Denied(format!(
+                "binary `{binary}` is a shell and is not in the allowlist; add it to the allowlist explicitly to grant full shell access"
+            )));
+        }
         // Binary path must not escape the workspace (absolute paths are only
         // acceptable when they resolve inside it).
         if argv[0].contains('/') || argv[0].contains('\\') {
@@ -465,7 +499,24 @@ impl CommandGuard {
                             }
                         }
                     }
-                    _ => {
+                    Ok(resolved) => {
+                        // The path resolves outside the workspace. If it resolves
+                        // to a shell or an always-denied binary (e.g. a symlink
+                        // impersonating an allow-listed name), reject it as an
+                        // allow-list / resolution failure rather than a generic
+                        // containment error.
+                        if let Some(name) = resolved.file_name().and_then(|n| n.to_str()) {
+                            let name = normalize_binary(name);
+                            if SHELL_BINARIES.contains(&name.as_str()) || is_denied_binary(&name) {
+                                return Err(CommandGuardError::Denied(format!(
+                                    "binary `{}` resolves to disallowed binary `{name}`",
+                                    argv[0]
+                                )));
+                            }
+                        }
+                        return Err(CommandGuardError::OutsideWorkspace(argv[0].clone()));
+                    }
+                    Err(_) => {
                         return Err(CommandGuardError::OutsideWorkspace(argv[0].clone()));
                     }
                 }
@@ -991,11 +1042,18 @@ mod tests {
             .validate(&argv(&["ls"]), Path::new("."), None)
             .unwrap_err();
         assert!(matches!(err, CommandGuardError::Denied(_)));
-        // `sh` is always denied even when listed explicitly.
-        let guard2 = CommandGuard::new(["sh", "cargo"]);
-        let err = guard2
+        // `sh` is denied by default but allowed when listed explicitly
+        // (full shell access is an intentional, documented opt-in).
+        let err = CommandGuard::agent_default()
             .validate(&argv(&["sh", "-c", "x"]), Path::new("."), None)
             .unwrap_err();
         assert!(matches!(err, CommandGuardError::Denied(_)));
+        let guard2 = CommandGuard::new(["sh", "cargo"]);
+        assert!(guard2
+            .validate(&argv(&["sh", "-c", "x"]), Path::new("."), None)
+            .is_ok());
+        assert!(guard2
+            .validate(&argv(&["cargo", "-V"]), Path::new("."), None)
+            .is_ok());
     }
 }

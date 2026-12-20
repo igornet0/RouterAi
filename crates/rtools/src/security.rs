@@ -291,7 +291,9 @@ fn self_error(
             ToolError::PermissionDenied(format!("access to git metadata is denied: {msg}"))
         }
     }
+}
 
+impl WorkspaceSecurity {
     /// Resolve a relative path whose final component may not exist yet,
     /// creating any missing intermediate directories component by component.
     ///
@@ -403,7 +405,30 @@ fn self_error(
                 workspace.display()
             )));
         }
-        Ok((current.join(filename), created))
+        let target = current.join(filename);
+        // Lexical secret/`.git` check on the workspace-relative destination, so
+        // a write to `.git/...` or a secret file is rejected before touching
+        // the filesystem (mirrors `resolve_new`'s protection for `fs.write`).
+        if let Ok(rel) = target.strip_prefix(workspace) {
+            if routerai_security::is_secret_relative(rel) {
+                return Err(ToolError::PermissionDenied(format!(
+                    "access to secret path is denied: {}",
+                    target.display()
+                )));
+            }
+            if rel.components().any(|c| {
+                c.as_os_str()
+                    .to_str()
+                    .map(|s| s.eq_ignore_ascii_case(".git"))
+                    .unwrap_or(false)
+            }) {
+                return Err(ToolError::PermissionDenied(format!(
+                    "access to git metadata is denied: {}",
+                    target.display()
+                )));
+            }
+        }
+        Ok((target, created))
     }
 }
 

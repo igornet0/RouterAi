@@ -2011,7 +2011,7 @@ dependencies = [
 
 [[package]]
 name = "routerai-mcp"
-version = "0.1.5"
+version = "0.1.8"
 dependencies = [
  "reqwest",
  "routerai-security",
