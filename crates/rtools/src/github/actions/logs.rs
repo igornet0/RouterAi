@@ -3,7 +3,7 @@
 //!
 //! GitHub serves the raw log at `GET /repos/{o}/{r}/actions/jobs/{job_id}/logs`
 //! as a `302` redirect to a short-lived archive URL (≈1 minute). The shared
-//! [`GitHubClient`] follows redirects, so a 2xx response is the log text. An
+//! `GitHubClient` follows redirects, so a 2xx response is the log text. An
 //! expired or unavailable archive yields `404`/`410` — handled here as
 //! `available: false, expired: true` instead of a hard error, so callers can
 //! still inspect the job's steps.

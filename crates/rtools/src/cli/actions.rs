@@ -3,7 +3,7 @@
 //! This module only parses arguments and routes them: every network call goes
 //! through [`crate::github::actions::ActionsService`] (which uses the shared
 //! [`crate::github::GitHubClient`]) and output is rendered by
-//! [`OutputFormatter`].
+//! `OutputFormatter`.
 //!
 //! Families:
 //!   * workflows: `workflows`, `workflow list|view|enable|disable`;
@@ -90,6 +90,8 @@ impl ActionsCommonArgs {
 pub enum ActionsCmd {
     /// List repository workflows (ID, name, YAML path, state, triggers, last activity).
     Workflows(ActionsWorkflowsArgs),
+    /// FEATURE-03: short alias for `actions workflows` (lists repository workflows).
+    List(ActionsWorkflowsArgs),
     /// Manage a single workflow: `list`, `view`, `enable`, `disable`.
     #[command(subcommand)]
     Workflow(WorkflowCmd),
@@ -450,7 +452,7 @@ pub struct VariableDeleteArgs {
 pub fn run(cmd: ActionsCmd, global_repo: Option<String>) -> ExitCode {
     with_runtime(async move {
         match cmd {
-            ActionsCmd::Workflows(mut a) => {
+            ActionsCmd::Workflows(mut a) | ActionsCmd::List(mut a) => {
                 a.github.set_global_repo(global_repo.as_deref());
                 workflows_cmd(a).await
             }
@@ -1093,12 +1095,26 @@ async fn job_logs_cmd(args: ActionsJobLogsArgs) -> ExitCode {
         Err(code) => return code,
     };
     let service = ActionsService::new(session.client.clone());
+    // SEC-11: `--output` is resolved inside the workspace (missing parent
+    // directories are created there).
+    let output = match args.output.as_deref() {
+        Some(path) => match session.resolve_output_file(path) {
+            Ok(resolved) => Some(resolved),
+            Err(msg) => {
+                if !session.quiet {
+                    eprintln!("error: {msg}");
+                }
+                return ExitCode::from(1);
+            }
+        },
+        None => None,
+    };
     let options = crate::github::actions::LogOptions {
         max_bytes: args.max_bytes,
         line: args.line,
         lines: args.lines,
         grep: args.grep.clone(),
-        output: args.output.clone(),
+        output,
         line_numbers: args.line_numbers,
     };
     let payload = match service.job_logs(&session.repo, args.job_id, &options).await {
@@ -1137,7 +1153,7 @@ async fn secret_set_cmd(args: SecretSetArgs) -> ExitCode {
         Err(code) => return code,
     };
     // Read the value from the file; never echo it or include it in errors.
-    let raw = match read_text_file(&args.file) {
+    let raw = match read_text_file(&session, &args.file) {
         Ok(text) => text,
         Err(e) => {
             print_error(&session, &e);

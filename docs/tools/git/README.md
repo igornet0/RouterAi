@@ -21,6 +21,7 @@
 |---|---|---|
 | `list/view/config/validate/diff/sync/restore/backups` — Branch Manifest/Policy в `.rtools/branch.toml` | `rtools git branch <sub>` | [`branch-policy.md`](./branch-policy.md) |
 | `config discover/generate/import-legacy/check/show` — Branch Policy Auto Discovery & Generator, `.github/branch.toml` (несколько веток, приоритет над legacy) | `rtools git branch config <sub>` | [`branch-policy.md`](./branch-policy.md) |
+| `create/checkout/rename/delete/track/publish` — **Git Branch Management**: реальные Git-операции с ветками (ref-ы, checkout, upstream, push), файлы политики не читаются и не изменяются | `rtools git branch create\|checkout\|rename\|delete\|track\|publish <sub>` | [`../git-branch-management.md`](../git-branch-management.md) |
 | `merge <source> <target>` — merge с политикой `target` из Git-дерева `target`, план, reconciliation запрещённых Git-tracked файлов, `--commit` только после проверки политики, опциональный локальный CI (`--ci`, `--ci-on-fail=keep|abort`), `--abort` | `rtools git merge <source> <target>` | [`branch-policy.md`](./branch-policy.md) |
 | `rtools git ci` — локальный CI-движок: этапы в `.github/ci.toml` (или встроенные дефолты), `list`/`run`/`plan`/`history`/`report`/`init`, история в `.rtools/ci/runs/`, согласие на недоверенный конфиг (`--yes`/`--trust`) | `rtools git ci [PATH] [COMMAND]` | [`ci.md`](./ci.md) |
 
@@ -49,6 +50,10 @@ CI на согласованном незакоммиченном результ
 
 Legacy-вызов `rtools git branch [PATH] --name` описан в [`branch.md`](./branch.md).
 
+Git Branch Management (`create`, `checkout`, `rename`, `delete`, `track`, `publish`) —
+отдельная от Branch Policy Management подсистема реальных Git-операций — описана в
+[`git-branch-management.md`](../git-branch-management.md).
+
 ## GitHub CLI (`rtools git ...`, REST API / GraphQL, GitHub PAT)
 
 | Семейство | CLI | Файл |
@@ -66,5 +71,6 @@ Legacy-вызов `rtools git branch [PATH] --name` описан в [`branch.md`
 ## См. также
 
 - [`Git.md`](../Git.md) — обзор `rtools git`, таблица инструментов и общие сведения.
+- [`git-branch-management.md`](../git-branch-management.md) — `rtools git branch create|checkout|rename|delete|track|publish` (Git Branch Management).
 - [`tools/README.md`](../README.md) — индекс всех инструментов `rtools` и exit codes.
 - [`tools/Code.md`](../Code.md) — `code.diff` (file-based unified diff, без git).

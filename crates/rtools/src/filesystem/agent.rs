@@ -75,7 +75,7 @@ impl AgentTool for ListTool {
     fn description(&self) -> &'static str {
         "List files and directories under a path. Supports recursion, depth \
          limits, glob include and regex exclude filters. Uses the same \
-         filter semantics as `project.tree`."
+         filter semantics as `filesystem.tree`."
     }
     fn schema(&self) -> Value {
         json!({

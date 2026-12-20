@@ -1,7 +1,7 @@
 //! Branch Policy Auto Discovery & Generator.
 //!
 //! Everything here is local: it reads Git trees (through the existing
-//! [`BranchManifest`] / [`load_manifest`] abstraction, i.e. libgit2 for SHA-1
+//! [`BranchManifest`] / `load_manifest` abstraction, i.e. libgit2 for SHA-1
 //! repositories and the `git` CLI for SHA-256 repositories) and read-only
 //! history (`git diff-tree --stdin`). It never checks out a branch, never
 //! touches the index or the working tree, and never uses the GitHub API.

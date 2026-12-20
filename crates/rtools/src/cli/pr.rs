@@ -682,7 +682,7 @@ async fn review_cmd(args: PrReviewArgs) -> ExitCode {
     // Body: --body, --body-file, or stdin when neither was given and inline
     // comments are not the only content.
     let body = if let Some(file) = args.body_file.as_deref() {
-        match read_text_file(file) {
+        match read_text_file(&session, file) {
             Ok(text) => Some(text),
             Err(msg) => {
                 print_error(&session, &msg);
@@ -696,7 +696,7 @@ async fn review_cmd(args: PrReviewArgs) -> ExitCode {
         && !std::io::IsTerminal::is_terminal(&std::io::stdin())
     {
         // `pr review 42 --approve < body.txt`
-        match read_comment_text(None, None, session.quiet) {
+        match read_comment_text(&session, None, None) {
             Ok(text) => Some(text),
             Err((code, msg)) => {
                 print_error(&session, &msg);
@@ -1105,7 +1105,7 @@ async fn create_cmd(args: PrCreateArgs) -> ExitCode {
     };
     let mut body = args.body.clone();
     if let Some(file) = args.body_file.as_deref() {
-        match read_text_file(file) {
+        match read_text_file(&session, file) {
             Ok(text) => body = Some(text),
             Err(msg) => {
                 print_error(&session, &msg);
@@ -1294,7 +1294,7 @@ async fn edit_cmd(args: PrEditArgs) -> ExitCode {
         Err(code) => return code,
     };
     let body = match args.body_file.as_deref() {
-        Some(file) => match read_text_file(file) {
+        Some(file) => match read_text_file(&session, file) {
             Ok(text) => Some(text),
             Err(msg) => {
                 print_error(&session, &msg);

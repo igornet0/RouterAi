@@ -1,0 +1,29 @@
+Push a local branch to a remote (never forces or overwrites divergence)
+
+Usage: rtools git branch publish [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  Local branch to publish
+
+Options:
+      --remote <REMOTE>        Remote to push to (default: origin) [default: origin]
+      --repo <OWNER/REPO>      Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+      --no-set-upstream        Do not pass -u (do not configure the upstream)
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help
+
+Pushes a local branch to a remote (default: origin) with `git push -u
+origin <branch>`. Never force-pushes. An existing remote branch is only
+fast-forwarded: if the local branch is behind or diverged from the remote
+branch, nothing is pushed. --no-set-upstream omits -u (the upstream is then
+left as configured).
+
+EXAMPLES:
+  rtools git branch publish feature/x
+  rtools git branch publish feature/x --remote upstream
+  rtools git branch publish feature/x --no-set-upstream
+
+Exit codes: 0 success, 1 runtime/remote error, 2 invalid arguments / refused operation

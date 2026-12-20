@@ -394,7 +394,7 @@ pub struct ReleaseDownloadOptions {
     /// Overwrite existing files instead of skipping them.
     pub clobber: bool,
     /// Maximum accepted download size in bytes (defaults to
-    /// [`DEFAULT_MAX_ASSET_BYTES`]; `0` means "only the reported asset size").
+    /// `DEFAULT_MAX_ASSET_BYTES`; `0` means "only the reported asset size").
     /// A larger `Content-Length` or streamed body is rejected before it is
     /// moved into place.
     pub max_bytes: Option<u64>,

@@ -163,9 +163,11 @@ rtools code analyze --max-files 100 --no-complexity
 rtools code lint
 rtools code lint --kind clippy
 rtools code lint --format json --pretty
+rtools code lint --deny-warnings
 ```
 
-**Exit code:** `1`, если `summary.errors > 0`; иначе `0`.
+**Exit code:** `1`, если `summary.errors > 0`; с флагом `--deny-warnings` (FEATURE-06, 0.1.8) —
+также `1`, если `summary.warnings > 0`; иначе `0`.
 
 **Agent tool:** `code.lint`.
 
@@ -181,16 +183,18 @@ rtools code lint --format json --pretty
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
-| `paths` | `[string]` | `[]` | файлы для rustfmt; для ruff/prettier `[]` = `"."` |
-| `kind` | string | `"auto"` | `auto | rustfmt | ruff | prettier` |
-| `check` | bool | `true` | `false` = писать изменения |
-| `timeout_seconds` | u64 | `60` | |
+| `paths` | `[string]` | `[]` | файлы/каталоги внутри workspace; `[]` = автообнаружение по манифесту |
+| `kind` | string | `"auto"` | `auto | rustfmt | rust | ruff | python | prettier | node` |
+| `check` | bool | `true` | `false` = записать изменения (`--write`) |
+| `timeout_seconds` | u64 | `60` | `0` → 60 |
 
-**Auto-detect:** `Cargo.toml` → `rustfmt`; `pyproject.toml`/`ruff.toml` → `ruff`; `package.json` → `prettier`.
+**Kind aliases:** `rust` = `rustfmt`, `python` = `ruff`, `node` = `prettier`; регистр не важен.
 
-**Wrappers:**
+**Auto-detect:** поиск вверх от workspace (или от первого `paths`) до манифеста: `Cargo.toml` → `rustfmt`; `pyproject.toml`/`ruff.toml`/`.ruff.toml` → `ruff`; `package.json` → `prettier`. Если манифест не найден, используется расширение файла (`*.rs` → rustfmt, `*.py` → ruff, `*.js/ts/json/css/html/md` → prettier). Без манифеста и без распознаваемого расширения — `InvalidArgument`.
 
-- `rustfmt --edition 2021 [--check] <paths>` — **требует explicit paths**.
+**Wrappers** (запускаются с `cwd` = корень проекта, найденный по манифесту; пути передаются относительно него):
+
+- `rustfmt --edition 2021 [--check] <files>` — `paths=[]` или каталог → рекурсивный сбор `*.rs` (пропускаются `target/` и скрытые каталоги).
 - `ruff format [--check] [<paths> | "."]`
 - `prettier [--check] [<paths> | "."]`
 
@@ -206,22 +210,25 @@ rtools code lint --format json --pretty
 
 **Семантика:**
 
-- `formatted` — `true`, только если `exit_code == 0`, `!timed_out` и нет ошибок.
-- `files[].changed` — определяется по строкам `Diff in ...` / `Would reformat: ...` / `[warn] ...`.
-- `errors` — non-empty при timeout или непарсимом выводе при `exit_code != 0`.
+- `formatted` — `true`, только если форматтер завершился с `exit_code == 0`, `!timed_out`, `errors` пуст и в режиме `check` нет файлов, требующих переформатирования; в режиме записи (`check=false`) — если форматтер отработал без ошибок.
+- `files[].path` — путь относительно workspace (абсолютные пути rustfmt релятивизируются); `files[].changed = true` означает «файл переформатирован бы / переформатирован».
+- `files` заполняется по строкам `Diff in <path>:<line>:` / `Diff in <path> at line <n>:` (rustfmt), `Would reformat: ...` (ruff), `[warn] ...` (prettier).
+- `errors` — non-empty при timeout или `exit_code != 0` без распознаваемых диагностик.
+- Отсутствие бинаря форматтера в `PATH` → `InvalidArgument` с сообщением `formatter \`<name>\` not found in PATH; ...`.
 - `timeout_seconds == 0` → 60 s.
 
-**Errors:** `InvalidArgument` (нет манифеста, rustfmt без `paths`, неизвестный `kind`), `PermissionDenied`, `Exec`.
+**Errors:** `InvalidArgument` (нет манифеста/распознаваемого типа, неизвестный `kind`, нет `.rs` файлов, форматтер не установлен), `NotFound`/`OutsideWorkspace`/`PermissionDenied` (путь), `Exec`.
 
 **CLI:**
 
 ```bash
-rtools code format src/lib.rs --kind rustfmt
-rtools code format --kind ruff --format json
-rtools code format src/main.rs --kind rustfmt --write
+rtools code format --workspace .                       # auto: проверить весь проект
+rtools code format src/lib.rs --kind rust              # проверить один файл
+rtools code format src/main.rs --kind rust --write     # отформатировать
+rtools code format --kind python --format json         # ruff (весь проект)
 ```
 
-**Exit code:** `1`, если `!formatted`; иначе `0`.
+**Exit code:** `1`, если `!formatted` или ошибка; иначе `0`.
 
 **Agent tool:** `code.format`.
 

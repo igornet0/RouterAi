@@ -12,3 +12,5 @@ web/dist
 .project-log
 .project-patch-manager
 .rtools
+/rtools_audit_*
+/rtools_inspections

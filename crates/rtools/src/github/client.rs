@@ -5,21 +5,29 @@
 //! `post_json`, `patch_json` and `get_paginated` primitives used by the
 //! service layer.
 
+use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, LINK};
-use reqwest::{Client, Method, StatusCode};
-use secrecy::ExposeSecret;
+use reqwest::{redirect, Client, Method, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
+use zeroize::Zeroizing;
 
 use super::config::GitHubConfig;
 use super::error::{GitHubError, RateLimit};
 
-const USER_AGENT_VALUE: &str = "rtools-github-issues/0.1";
+/// Versioned User-Agent derived from the crate version (`rtools/<version>`)
+/// instead of a hardcoded stale string (audit TD-03).
+pub const USER_AGENT_VALUE: &str = concat!("rtools/", env!("CARGO_PKG_VERSION"));
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
+
+/// Overall timeout of a streaming transfer (asset upload/download): an idle
+/// or stalled connection must not hang a command forever. Large files are
+/// streamed, so the limit is generous.
+pub const STREAMING_TIMEOUT_SECS: u64 = 30 * 60;
 
 /// Maximum items per page accepted by GitHub.
 pub const MAX_PER_PAGE: u32 = 100;
@@ -43,7 +51,7 @@ pub struct Page<T> {
 ///
 /// Cloning the client is cheap: the regular and streaming `reqwest::Client`s
 /// (and their connection pools) are shared through `Arc`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct GitHubClient {
     http: Client,
     /// Streaming client without an overall request timeout. Built once and
@@ -51,8 +59,20 @@ pub struct GitHubClient {
     /// reuse the same connection pool.
     streaming: Arc<Client>,
     api_base: String,
-    token: Option<String>,
+    /// SEC-08: the token is held in a zeroizing buffer, so it is wiped on
+    /// drop instead of lingering in freed memory (and is never printed).
+    token: Option<Zeroizing<String>>,
     timeout: Duration,
+}
+
+impl fmt::Debug for GitHubClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GitHubClient")
+            .field("api_base", &self.api_base)
+            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
+            .field("timeout", &self.timeout)
+            .finish_non_exhaustive()
+    }
 }
 
 fn api_headers() -> HeaderMap {
@@ -68,11 +88,59 @@ fn api_headers() -> HeaderMap {
     headers
 }
 
-fn build_streaming_client(connect_timeout: Duration) -> Result<Client, GitHubError> {
+/// Whether `url` may receive the configured credentials: the configured API
+/// host (same scheme, any port) or `https://uploads.github.com` without an
+/// explicit port.
+fn url_is_trusted(api_base: &str, url: &reqwest::Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    if let Ok(base) = reqwest::Url::parse(api_base) {
+        // The host *and* the port must match: two services on `127.0.0.1`
+        // with different ports are different origins.
+        if base.host_str() == Some(host)
+            && base.scheme() == url.scheme()
+            && base.port_or_known_default() == url.port_or_known_default()
+        {
+            return true;
+        }
+    }
+    host.eq_ignore_ascii_case("uploads.github.com")
+        && url.scheme() == "https"
+        && url.port().is_none()
+}
+
+/// Redirect policy shared by every client: a redirect is followed only to a
+/// trusted host (see [`url_is_trusted`]); anything else is refused instead of
+/// silently sending the request (and its `Authorization` header) elsewhere.
+/// At most 10 hops are followed, like the reqwest default.
+fn trusted_redirect_policy(api_base: &str) -> redirect::Policy {
+    let api_base = api_base.to_string();
+    redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("too many redirects");
+        }
+        if url_is_trusted(&api_base, attempt.url()) {
+            attempt.follow()
+        } else {
+            let target = attempt.url().to_string();
+            attempt.error(format!(
+                "refusing to follow redirect to untrusted host {target}"
+            ))
+        }
+    })
+}
+
+fn build_streaming_client(
+    api_base: &str,
+    connect_timeout: Duration,
+) -> Result<Client, GitHubError> {
     Client::builder()
         .user_agent(USER_AGENT_VALUE)
         .default_headers(api_headers())
         .connect_timeout(connect_timeout)
+        .timeout(Duration::from_secs(STREAMING_TIMEOUT_SECS))
+        .redirect(trusted_redirect_policy(api_base))
         .build()
         .map_err(GitHubError::from)
 }
@@ -82,24 +150,27 @@ impl GitHubClient {
     pub fn from_config(config: &GitHubConfig) -> Result<Self, GitHubError> {
         Self::build(
             config.api_base(),
-            config.token().map(|t| t.expose_secret().to_string()),
+            config.token().map(super::config::token_zeroizing),
             Duration::from_secs(DEFAULT_TIMEOUT_SECS),
         )
     }
 
     /// Build a client with an explicit base URL, token and timeout.
+    ///
+    /// The token is moved into a zeroizing buffer (SEC-08).
     pub fn build(
         api_base: &str,
-        token: Option<String>,
+        token: Option<Zeroizing<String>>,
         timeout: Duration,
     ) -> Result<Self, GitHubError> {
         let http = Client::builder()
             .user_agent(USER_AGENT_VALUE)
             .default_headers(api_headers())
             .timeout(timeout)
+            .redirect(trusted_redirect_policy(api_base))
             .build()
             .map_err(GitHubError::from)?;
-        let streaming = Arc::new(build_streaming_client(timeout)?);
+        let streaming = Arc::new(build_streaming_client(api_base, timeout)?);
         Ok(Self {
             http,
             streaming,
@@ -115,12 +186,12 @@ impl GitHubClient {
     /// still map to [`GitHubError::Timeout`] when the connect phase times out.
     pub fn build_streaming(
         api_base: &str,
-        token: Option<String>,
+        token: Option<Zeroizing<String>>,
         connect_timeout: Duration,
     ) -> Result<Self, GitHubError> {
-        let http = build_streaming_client(connect_timeout)?;
+        let http = build_streaming_client(api_base, connect_timeout)?;
         Ok(Self {
-            streaming: Arc::new(build_streaming_client(connect_timeout)?),
+            streaming: Arc::new(build_streaming_client(api_base, connect_timeout)?),
             http,
             api_base: api_base.trim_end_matches('/').to_string(),
             token,
@@ -145,7 +216,7 @@ impl GitHubClient {
     pub fn with_base_and_token(api_base: &str, token: &str) -> Result<Self, GitHubError> {
         Self::build(
             api_base,
-            Some(token.to_string()),
+            Some(Zeroizing::new(token.to_string())),
             Duration::from_secs(DEFAULT_TIMEOUT_SECS),
         )
     }
@@ -189,22 +260,12 @@ impl GitHubClient {
         let Ok(target) = reqwest::Url::parse(url) else {
             return false;
         };
-        let Some(host) = target.host_str() else {
-            return false;
-        };
-        if let Ok(base) = reqwest::Url::parse(&self.api_base) {
-            if base.host_str() == Some(host) && base.scheme() == target.scheme() {
-                return true;
-            }
-        }
-        host.eq_ignore_ascii_case("uploads.github.com")
-            && target.scheme() == "https"
-            && target.port().is_none()
+        url_is_trusted(&self.api_base, &target)
     }
 
     fn apply_auth(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         match &self.token {
-            Some(token) => req.bearer_auth(token),
+            Some(token) => req.bearer_auth(token.as_str()),
             None => req,
         }
     }
@@ -293,7 +354,19 @@ impl GitHubClient {
                 seconds: self.timeout.as_secs(),
             }
         } else {
-            GitHubError::Network(e.to_string())
+            // `e.to_string()` only reports the URL; walk the source chain so
+            // the concrete reason (e.g. a refused redirect) is preserved.
+            let mut msg = e.to_string();
+            let mut source = std::error::Error::source(&e);
+            while let Some(cause) = source {
+                let text = cause.to_string();
+                if !msg.contains(&text) {
+                    msg.push_str(": ");
+                    msg.push_str(&text);
+                }
+                source = cause.source();
+            }
+            GitHubError::Network(msg)
         }
     }
 
@@ -590,6 +663,19 @@ impl GitHubClient {
             has_next,
             next_page,
         })
+    }
+
+    /// GET exactly one page of an envelope endpoint and return the decoded
+    /// object. Reads only the first page: a `Link: rel="next"` header is
+    /// ignored, which is what callers want when they ask for `per_page=1`
+    /// (looking up a single item and stopping rather than walking history).
+    pub async fn get_first_page<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(String, String)],
+    ) -> Result<T, GitHubError> {
+        let resp = self.send(Method::GET, path, query, None).await?;
+        decode_json(resp).await
     }
 
     /// Follow pagination and collect up to `max_items` items.
@@ -1077,7 +1163,7 @@ mod tests {
     fn is_trusted_url_allows_api_host_and_uploads_host_only() {
         let client = GitHubClient::build(
             "https://api.github.com",
-            Some("t".into()),
+            Some(Zeroizing::new("t".into())),
             Duration::from_secs(30),
         )
         .unwrap();
@@ -1090,6 +1176,18 @@ mod tests {
         assert!(!client.is_trusted_url("http://api.github.com/repos/a/b"));
         assert!(!client.is_trusted_url("https://uploads.github.com.evil.example/x"));
         assert!(!client.is_trusted_url("not a url"));
+
+        // SEC-03: the port is part of the origin — another service on the
+        // same host (e.g. a mock or proxy on a different port) is untrusted.
+        let local = GitHubClient::build(
+            "http://127.0.0.1:18089",
+            Some(Zeroizing::new("t".into())),
+            Duration::from_secs(30),
+        )
+        .unwrap();
+        assert!(local.is_trusted_url("http://127.0.0.1:18089/repos/a/b"));
+        assert!(!local.is_trusted_url("http://127.0.0.1:18090/repos/a/b"));
+        assert!(!local.is_trusted_url("https://127.0.0.1:18089/repos/a/b"));
     }
 
     #[test]

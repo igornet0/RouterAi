@@ -1,0 +1,30 @@
+Delete a local or (with --remote) remote branch
+
+Usage: rtools git branch delete [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  Branch to delete
+
+Options:
+      --remote <REMOTE>        Delete the branch on this remote instead of locally
+      --repo <OWNER/REPO>      Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+      --force                  Delete even when the branch is not fully merged into HEAD
+      --yes                    Confirm non-interactively (required without a TTY)
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help
+
+Deletes a branch. The current branch is never deleted. By default only a
+branch fully merged into HEAD is deleted; --force is required for an unmerged
+branch and asks for a separate confirmation. --remote <REMOTE> deletes the
+branch on the remote instead of locally. Non-interactive runs require --yes
+(the deletion summary is printed first).
+
+EXAMPLES:
+  rtools git branch delete feature/old
+  rtools git branch delete feature/old --force --yes
+  rtools git branch delete feature/old --remote origin --yes
+
+Exit codes: 0 success, 1 runtime error, 2 invalid arguments / refused operation / confirmation required

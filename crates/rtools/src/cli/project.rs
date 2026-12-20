@@ -2,7 +2,7 @@
 //!
 //! `tree` is an alias for `rtools tree` (stable, P0).
 //! P3: `scan`, `stats`, `anomalies`, `detect`, `structure`, `dependencies`.
-//! `symbols` remains stubbed (P4).
+//! `symbols` (FEATURE-01): symbol index over the project via `search.symbols`.
 
 use std::process::ExitCode;
 use std::str::FromStr;
@@ -11,7 +11,7 @@ use clap::{Args, Subcommand};
 use serde::Serialize;
 
 use crate::cli::tree::{self as tree_cli, TreeArgs};
-use crate::cli::{not_implemented, parse_size, validate_format, CommonArgs, StubArgs};
+use crate::cli::{parse_size, validate_format, CommonArgs};
 use crate::common::format::ReportFormat;
 use crate::context::ToolContext;
 use crate::filesystem::tree;
@@ -39,8 +39,8 @@ pub enum ProjectCmd {
     Structure(ProjectStructureArgs),
     /// Dependency list; optional graph and cycles.
     Dependencies(ProjectDependenciesArgs),
-    /// Symbols (planned for P4).
-    Symbols(StubArgs),
+    /// Symbol index (functions, structs, classes, ...) for the project.
+    Symbols(ProjectSymbolsArgs),
 }
 
 pub fn run(cmd: ProjectCmd) -> ExitCode {
@@ -52,7 +52,7 @@ pub fn run(cmd: ProjectCmd) -> ExitCode {
         ProjectCmd::Detect(a) => detect_cmd(a),
         ProjectCmd::Structure(a) => structure_cmd(a),
         ProjectCmd::Dependencies(a) => dependencies_cmd(a),
-        ProjectCmd::Symbols(_) => not_implemented("project", "symbols"),
+        ProjectCmd::Symbols(a) => symbols_cmd(a),
     }
 }
 
@@ -466,5 +466,85 @@ fn dependencies_cmd(args: ProjectDependenciesArgs) -> ExitCode {
     };
     emit_non_tree(fmt, &args.common, &report, || {
         crate::project::dependencies::format_text(&report)
+    })
+}
+
+// ---- symbols (FEATURE-01) ----
+
+#[derive(Debug, Args)]
+#[command(
+    after_help = "SYMBOL: optional exact name filter; omit to list every symbol.\n  `--name-pattern <REGEX>` is an alternative regex filter (wins over SYMBOL).\nINCLUDE: no default file filter — pass `--include <GLOBS>` to restrict; without\n  it the default source-file set is scanned (`search.symbols` defaults).\n\nExit codes:\n  0  success\n  1  runtime error (io, parse, domain error)\n  2  invalid arguments / unsupported format (incl. deprecated features)"
+)]
+pub struct ProjectSymbolsArgs {
+    /// Symbol name (exact match by default; use --name-pattern for regex).
+    /// Optional — omit to scan all symbols.
+    pub symbol: Option<String>,
+    #[arg(default_value = ".")]
+    pub path: String,
+    #[arg(long, value_name = "GLOBS")]
+    pub include: Vec<String>,
+    #[arg(short = 'I', long = "exclude", value_name = "REGEX")]
+    pub exclude: Vec<String>,
+    #[arg(long)]
+    pub kind: Option<String>,
+    #[arg(long)]
+    pub name_pattern: Option<String>,
+    #[arg(long, default_value_t = 10_000)]
+    pub max_symbols: u64,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+fn symbols_cmd(args: ProjectSymbolsArgs) -> ExitCode {
+    let fmt = match validate_or_exit(&args.common) {
+        Ok(f) => f,
+        Err(code) => return code,
+    };
+    let ctx = match make_ctx(&args.common) {
+        Ok(c) => c,
+        Err(code) => return code,
+    };
+    let mut includes: Vec<String> = Vec::new();
+    for raw in &args.include {
+        includes.extend(crate::filesystem::tree::filters::split_includes(raw));
+    }
+    let include = if includes.is_empty() {
+        crate::search::SearchSymbolsOptions::default().include
+    } else {
+        includes
+    };
+    let symbol = if args.symbol.is_some() && args.name_pattern.is_some() {
+        if !args.common.quiet {
+            eprintln!("warning: positional SYMBOL ignored because --name-pattern was provided");
+        }
+        None
+    } else {
+        args.symbol
+    };
+    let opts = crate::search::SearchSymbolsOptions {
+        path: args.path,
+        include,
+        exclude: args.exclude,
+        kind: args.kind,
+        name_pattern: args.name_pattern,
+        symbol,
+        max_symbols: args.max_symbols,
+    };
+    let report = match crate::search::symbols::search_symbols(&ctx, opts) {
+        Ok(r) => r,
+        Err(e) => {
+            if !args.common.quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(1);
+        }
+    };
+    if !args.common.quiet {
+        for w in &report.warnings {
+            eprintln!("warning: {w}");
+        }
+    }
+    emit_non_tree(fmt, &args.common, &report, || {
+        crate::search::symbols::format_text(&report)
     })
 }

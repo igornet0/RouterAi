@@ -4,7 +4,7 @@
 //! draft/ready toggle are only exposed by GitHub's GraphQL API
 //! (`enablePullRequestAutoMerge`, `disablePullRequestAutoMerge`,
 //! `markPullRequestReadyForReview`, `convertPullRequestToDraft`), so they go
-//! through [`GitHubClient::graphql`].
+//! through `GitHubClient::graphql`.
 //!
 //! Deleting the remote head branch (`--delete-branch`) is a separate
 //! `DELETE /repos/{o}/{r}/git/refs/heads/{branch}` performed **only** after a

@@ -15,10 +15,7 @@ use crate::git::error::GitError;
 use super::config::{
     detect_policy_conflicts, BranchConfig, BranchPolicy, PolicyConflict, BRANCH_CONFIG_PATH,
 };
-use super::manifest::{
-    index_overlay_diff, is_checked_out, load_manifest, parse_config_blob, read_index_overlay,
-    BranchManifest,
-};
+use super::manifest::{load_manifest, BranchManifest};
 use crate::git::backend::Backend;
 
 /// One file operation in the synchronization plan.
@@ -83,10 +80,10 @@ pub struct BranchComparator;
 /// difference alone is not one: synchronization never writes the target
 /// policy file).
 pub(crate) fn has_sync_changes(plan: &SyncPlan) -> bool {
-    if !plan.additions.is_empty() || !plan.removals.is_empty() {
+    if !plan.removals.is_empty() {
         return true;
     }
-    for op in &plan.modifications {
+    for op in plan.additions.iter().chain(plan.modifications.iter()) {
         if op.path != BRANCH_CONFIG_PATH {
             return true;
         }
@@ -144,43 +141,9 @@ impl BranchComparator {
             )));
         }
         let source = load_manifest(backend, source_name)?;
-        let committed = load_manifest(backend, target_name)?;
-        let mut target = committed.clone();
-        let mut staged_paths: Vec<String> = Vec::new();
-        let mut policy_staged = false;
-        if is_checked_out(backend, toplevel, target_name) {
-            let (index_files, config_blob) = read_index_overlay(backend, toplevel)?;
-            let overlay = index_overlay_diff(&committed, &index_files);
-            let mut by_path: BTreeMap<String, super::manifest::ManifestFile> = target
-                .files
-                .iter()
-                .cloned()
-                .map(|f| (f.path.clone(), f))
-                .collect();
-            for (path, entry) in overlay {
-                staged_paths.push(path.clone());
-                match entry {
-                    Some(f) => {
-                        by_path.insert(path, f);
-                    }
-                    None => {
-                        by_path.remove(&path);
-                    }
-                }
-            }
-            target.files = by_path.into_values().collect();
-            target.files.sort_by(|a, b| a.path.cmp(&b.path));
-            // A staged policy file supersedes the committed one, so a freshly
-            // edited `.rtools/branch.toml` takes effect immediately.
-            if let Some(blob) = config_blob {
-                let (config, config_error) = parse_config_blob(blob);
-                if committed.config != config || committed.config_error != config_error {
-                    policy_staged = true;
-                    target.config = config;
-                    target.config_error = config_error;
-                }
-            }
-        }
+        // Effective target: committed tree overlaid with the index (staged
+        // changes and a staged `.rtools/branch.toml`) when checked out.
+        let target = super::manifest::load_effective_manifest(backend, toplevel, target_name)?;
         let mut plan = Self::plan_from_manifests(&source, &target)?;
         // Synchronization never writes the target policy file: a differing
         // policy is reported as a modification (so `--apply` can run), but it
@@ -206,10 +169,7 @@ impl BranchComparator {
                 plan.modifications.sort_by(|a, b| a.path.cmp(&b.path));
             }
         }
-        let _ = (&staged_paths, policy_staged);
-        plan.has_changes = !plan.additions.is_empty()
-            || !plan.modifications.is_empty()
-            || !plan.removals.is_empty();
+        plan.has_changes = has_sync_changes(&plan);
         Ok(plan)
     }
 
@@ -298,9 +258,12 @@ impl BranchComparator {
         let tgt_map = target.file_map();
 
         // Additions / modifications: source files admitted by the target
-        // policy, compared with the target tree.
+        // policy, compared with the target tree. The policy file itself is
+        // never added by synchronization (it is the target's own policy): a
+        // differing policy is reported as a modification by
+        // `plan_with_effective_target` and is never an addition.
         for (path, sf) in &src_map {
-            if !matcher.admits(path) {
+            if path == BRANCH_CONFIG_PATH || !matcher.admits(path) {
                 continue;
             }
             match tgt_map.get(path) {
@@ -357,9 +320,7 @@ impl BranchComparator {
         plan.modifications.sort_by(|a, b| a.path.cmp(&b.path));
         plan.removals.sort_by(|a, b| a.path.cmp(&b.path));
         plan.preserved.sort();
-        plan.has_changes = !plan.additions.is_empty()
-            || !plan.modifications.is_empty()
-            || !plan.removals.is_empty();
+        plan.has_changes = has_sync_changes(&plan);
         let _ = source_policy_name;
         Ok(plan)
     }

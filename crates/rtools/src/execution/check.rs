@@ -1,10 +1,12 @@
-//! `exec.check` — orchestrates build/test/deps. Lint/format deferred to P8.
+//! `exec.check` — orchestrates build/test/deps/lint/format checks.
 
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::code::format::{code_format, CodeFormatOptions};
+use crate::code::lint::{code_lint, CodeLintOptions};
 use crate::context::ToolContext;
 use crate::project::dependencies::{dependencies, ProjectDependenciesOptions};
 use crate::security::WorkspaceSecurity;
@@ -77,6 +79,7 @@ pub fn exec_check(
     });
     let overall_start = Instant::now();
     let mut checks: Vec<CheckEntry> = Vec::new();
+    let mut any_timed_out = false;
 
     for name in &wanted {
         if overall_start.elapsed() >= budget {
@@ -90,15 +93,19 @@ pub fn exec_check(
             });
             continue;
         }
+        let remaining = budget.saturating_sub(overall_start.elapsed());
+        let remaining_secs = remaining.as_secs().max(1);
         let start = Instant::now();
         match name.as_str() {
             "build" => {
                 let opts = ExecBuildOptions {
                     path: path.clone(),
+                    timeout_seconds: remaining_secs,
                     ..Default::default()
                 };
                 match exec_build(ctx, opts, policy) {
                     Ok(r) => {
+                        any_timed_out |= r.result.timed_out;
                         let passed = r.result.exit_code == 0 && !r.result.timed_out;
                         checks.push(CheckEntry {
                             name: "build".into(),
@@ -125,10 +132,12 @@ pub fn exec_check(
             "test" => {
                 let opts = ExecTestOptions {
                     path: path.clone(),
+                    timeout_seconds: remaining_secs,
                     ..Default::default()
                 };
                 match exec_test(ctx, opts, policy) {
                     Ok(r) => {
+                        any_timed_out |= r.timed_out;
                         let passed = r.exit_code == 0 && !r.timed_out;
                         checks.push(CheckEntry {
                             name: "test".into(),
@@ -179,30 +188,116 @@ pub fn exec_check(
                     }),
                 }
             }
-            "lint" | "format" => checks.push(CheckEntry {
-                name: name.clone(),
-                passed: true,
-                skipped: Some(true),
-                reason: Some("deferred to P8".into()),
-                details: None,
-                duration_ms: 0,
-            }),
+            "lint" => {
+                // FUNC-08: run the real linter (`code.lint` uses its own
+                // `ShellPolicy` for cargo/ruff/eslint, matching `exec.build`).
+                let opts = CodeLintOptions {
+                    path: path.clone(),
+                    timeout_seconds: remaining_secs,
+                    ..Default::default()
+                };
+                // `code.lint` runs `cargo clippy --message-format=json`.
+                match code_lint(ctx, opts) {
+                    Ok(r) => {
+                        // `code.lint` runs clippy without `-D warnings`, so
+                        // lint findings are reported as warnings; any
+                        // diagnostic (error or warning) means the code is not
+                        // lint-clean and the `lint` check fails.
+                        let passed = r.summary.errors == 0 && r.summary.warnings == 0;
+                        checks.push(CheckEntry {
+                            name: "lint".into(),
+                            passed,
+                            skipped: None,
+                            reason: if passed {
+                                None
+                            } else {
+                                Some(format!(
+                                    "{} lint error(s), {} warning(s)",
+                                    r.summary.errors, r.summary.warnings
+                                ))
+                            },
+                            details: Some(serde_json::json!({
+                                "errors": r.summary.errors,
+                                "warnings": r.summary.warnings,
+                                "infos": r.summary.infos,
+                            })),
+                            duration_ms: start.elapsed().as_millis() as u64,
+                        });
+                    }
+                    Err(e) => checks.push(CheckEntry {
+                        name: "lint".into(),
+                        passed: false,
+                        skipped: None,
+                        reason: Some(e.to_string()),
+                        details: None,
+                        duration_ms: start.elapsed().as_millis() as u64,
+                    }),
+                }
+            }
+            "format" => {
+                // FUNC-08: run the real formatter in check mode.
+                let opts = CodeFormatOptions {
+                    kind: "auto".into(),
+                    check: true,
+                    timeout_seconds: remaining_secs,
+                    ..Default::default()
+                };
+                match code_format(ctx, opts) {
+                    Ok(r) => {
+                        let passed = r.formatted;
+                        checks.push(CheckEntry {
+                            name: "format".into(),
+                            passed,
+                            skipped: None,
+                            reason: if passed {
+                                None
+                            } else if !r.errors.is_empty() {
+                                Some(r.errors.join("; "))
+                            } else {
+                                Some(format!(
+                                    "{} file(s) need formatting",
+                                    r.files.iter().filter(|f| f.changed).count()
+                                ))
+                            },
+                            details: Some(serde_json::json!({
+                                "formatted": r.formatted,
+                                "files": r.files.len(),
+                                "unformatted": r.files.iter().filter(|f| f.changed).count(),
+                            })),
+                            duration_ms: start.elapsed().as_millis() as u64,
+                        });
+                    }
+                    Err(e) => checks.push(CheckEntry {
+                        name: "format".into(),
+                        passed: false,
+                        skipped: None,
+                        reason: Some(e.to_string()),
+                        details: None,
+                        duration_ms: start.elapsed().as_millis() as u64,
+                    }),
+                }
+            }
+            // FUNC-08: an unknown check name is an error, never a silent pass.
             other => checks.push(CheckEntry {
                 name: other.to_string(),
-                passed: true,
-                skipped: Some(true),
-                reason: Some("unknown check name".into()),
+                passed: false,
+                skipped: None,
+                reason: Some(format!(
+                    "unknown check name {other:?}; expected one of: build, test, deps, lint, format"
+                )),
                 details: None,
                 duration_ms: 0,
             }),
         }
     }
 
-    let passed = checks.iter().all(|c| c.passed || c.skipped == Some(true));
+    // A check passes only when it actually ran and succeeded; skipped checks
+    // never make the report pass on their own.
+    let passed = checks.iter().all(|c| c.passed && c.skipped != Some(true));
     Ok(ExecCheckReport {
         checks,
         passed,
-        timed_out: false,
+        timed_out: any_timed_out,
     })
 }
 

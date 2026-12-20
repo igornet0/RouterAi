@@ -21,6 +21,7 @@ remote > `github.repository`) и аутентификация — общие д�
 |---|---|
 | `rtools git actions workflows` | Список workflow репозитория: ID, имя, путь YAML, state (`active`/`disabled`), триггеры (`on:`), последняя активность (`last run #ID` и время) |
 | `rtools git actions workflow list` | Синоним `workflows` (те же флаги и вывод) |
+| `rtools git actions list` | Синоним `workflows` / `workflow list` (FEATURE-03, 0.1.8; те же флаги и вывод) |
 | `rtools git actions workflow view <WORKFLOW>` | Детали workflow: ID, имя, путь, state, триггеры, даты создания/обновления, последний запуск, URL |
 | `rtools git actions workflow enable <WORKFLOW>` | Включить отключённый workflow (`PUT /actions/workflows/{id}/enable`, затем перечитывание состояния); требуется подтверждение |
 | `rtools git actions workflow disable <WORKFLOW>` | Отключить workflow (`PUT /actions/workflows/{id}/disable`, затем перечитывание состояния); требуется подтверждение |
@@ -96,7 +97,7 @@ remote > `github.repository`) и аутентификация — общие д�
   `line_start`, `line_end`, `total_lines`, `byte_start`;
 - `--grep TEXT` — только строки, содержащие текст (регистр не важен), `matches` —
   число совпадений в полном логе;
-- `-o/--output FILE` — сохранить возвращённый срез в файл (`saved_to` в JSON);
+- `-o/--output FILE` — сохранить возвращённый срез в файл (`saved_to` в JSON); путь относительно `--workspace`, вне workspace (абсолютный путь, `..`, симлинк наружу) отклоняется;
 - `--line-numbers` — префикс номера строки в текстовом выводе.
 
 Если GitHub вернул `404`/`410` (архив логов истёк или недоступен), команда завершается
@@ -146,7 +147,7 @@ This workflow run cannot be rerun` для in-progress запуска, `409` пр
 
 - `secrets list` возвращает только имена, `created_at`, `updated_at`; GitHub никогда не
   отдаёт значения секретов, и rtools их не хранит.
-- `secrets set <NAME> --file <FILE>` читает значение из файла (перевод строки в конце
+- `secrets set <NAME> --file <FILE>` читает значение из файла (путь относительно `--workspace`, вне workspace отклоняется; перевод строки в конце
   файла отбрасывается), получает публичный ключ `GET /actions/secrets/public-key`
   (`key_id` + base64 `key`), шифрует значение `crypto_box_seal` (X25519 + XChaCha20-
   Poly1305, совместимо с libsodium, реализовано без новых зависимостей) и отправляет

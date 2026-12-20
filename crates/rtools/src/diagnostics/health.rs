@@ -84,55 +84,28 @@ pub fn diag_health(
     }
     let config_files = serde_json::Value::Object(cfg);
 
-    let structure_ok = (root.join("Cargo.toml").is_file() && root.join("src").is_dir())
-        || root.join("package.json").is_file()
-        || root.join("pyproject.toml").is_file()
-        || root.join("setup.py").is_file();
-
-    let has_tests = root.join("tests").is_dir()
-        || root.join("test").is_dir()
-        || std::fs::read_dir(&root)
-            .map(|rd| {
-                rd.flatten().any(|e| {
-                    let name = e.file_name();
-                    let n = name.to_string_lossy();
-                    n.ends_with("_test.rs") || n.ends_with("_test.py")
-                })
-            })
-            .unwrap_or(false);
+    // BUG-12 / FEATURE-11: look at the root and nested manifests/tests (bounded
+    // depth, manifest dirs and `tests/` dirs are not descended into) so a
+    // cargo/npm workspace root is not reported as structureless.
+    let (structure_ok, has_tests) = detect_structure_and_tests(&root);
 
     let has_ci = root.join(".github/workflows").is_dir()
         || root.join(".gitlab-ci.yml").is_file()
         || root.join(".circleci").is_dir();
 
-    let is_repo = root.join(".git").exists();
-    let git = GitHealth {
-        is_repo,
-        clean: !is_repo,
-        dirty_files: 0,
-    };
+    let git = git_health(&root);
 
-    let mut dep_count: u64 = 0;
-    if let Ok(text) = std::fs::read_to_string(root.join("Cargo.toml")) {
-        let mut in_deps = false;
-        for line in text.lines() {
-            let t = line.trim();
-            if t.starts_with("[dependencies]")
-                || t.starts_with("[dev-dependencies]")
-                || t.starts_with("[build-dependencies]")
-            {
-                in_deps = true;
-                continue;
-            }
-            if t.starts_with('[') {
-                in_deps = false;
-                continue;
-            }
-            if in_deps && !t.is_empty() && !t.starts_with('#') && t.contains('=') {
-                dep_count += 1;
-            }
-        }
-    }
+    // BUG-12: count dependencies across the root manifest and nested crate
+    // manifests (bounded) instead of only the root Cargo.toml.
+    let dep_count: u64 = if root.join("Cargo.toml").is_file() {
+        collect_cargo_manifests(root.as_path(), 0)
+            .iter()
+            .filter_map(|m| std::fs::read_to_string(m).ok())
+            .map(|text| count_cargo_deps(&text))
+            .sum()
+    } else {
+        count_non_cargo_deps(root.as_path())
+    };
 
     Ok(DiagHealthReport {
         config_files,
@@ -151,6 +124,230 @@ pub fn diag_health(
             lint: None,
         },
     })
+}
+
+/// Inspect the Git state of `root` (BUG-11).
+///
+/// * Not a Git repository → `is_repo = false`, `clean = false`, `dirty_files = 0`
+///   (a non-repository is not "clean").
+/// * Repository (discovered upward from `root`, so a sub-directory of a repo
+///   is reported as a repository too) → `clean` is `true` only when the index
+///   has no staged/unstaged/untracked/conflicted changes; `dirty_files` is the
+///   number of paths reported by `git2` status. Untracked files count as
+///   dirty (consistent with `git status --porcelain`).
+/// * If the repository cannot be opened/read, `is_repo = true`, `clean = false`
+///   (fail-closed: never report clean when the state is unknown).
+///
+/// Maximum recursion depth for the health detectors.
+const HEALTH_MAX_DEPTH: usize = 3;
+/// Bound on directories visited so a huge workspace stays fast.
+const HEALTH_MAX_DIRS: usize = 256;
+
+/// Walk `root` (bounded depth, skipping hidden dirs, `target`, `node_modules`
+/// and VCS dirs) and return `(structure_ok, has_tests)`.
+fn detect_structure_and_tests(root: &std::path::Path) -> (bool, bool) {
+    let root_ok = (root.join("Cargo.toml").is_file() && root.join("src").is_dir())
+        || root.join("package.json").is_file()
+        || root.join("pyproject.toml").is_file()
+        || root.join("setup.py").is_file();
+    let root_tests =
+        root.join("tests").is_dir() || root.join("test").is_dir() || dir_has_test_files(root);
+    if root_ok && root_tests {
+        return (true, true);
+    }
+    let mut structure_ok = root_ok;
+    let mut has_tests = root_tests;
+    let mut visited_dirs = 0usize;
+    let mut stack: Vec<(std::path::PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > HEALTH_MAX_DEPTH || visited_dirs >= HEALTH_MAX_DIRS {
+            continue;
+        }
+        visited_dirs += 1;
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(ft) = entry.file_type() else { continue };
+            if !ft.is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            let n = name.to_string_lossy();
+            // Never descend into hidden dirs, build output, or VCS metadata.
+            if n.starts_with('.') || n == "target" || n == "node_modules" {
+                continue;
+            }
+            if !has_tests && (n == "tests" || n == "test") {
+                has_tests = true;
+            }
+            if !has_tests && dir_has_test_files(&path) {
+                has_tests = true;
+            }
+            // A nested project: manifest + src (rust) or package.json / python manifest.
+            if !structure_ok {
+                let is_rust_crate = path.join("Cargo.toml").is_file() && path.join("src").is_dir();
+                let is_other = path.join("package.json").is_file()
+                    || path.join("pyproject.toml").is_file()
+                    || path.join("setup.py").is_file();
+                if is_rust_crate || is_other {
+                    structure_ok = true;
+                }
+            }
+            stack.push((path, depth + 1));
+        }
+    }
+    (structure_ok, has_tests)
+}
+
+fn dir_has_test_files(dir: &std::path::Path) -> bool {
+    std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten().any(|e| {
+                let name = e.file_name();
+                let n = name.to_string_lossy();
+                n.ends_with("_test.rs") || n.ends_with("_test.py")
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// Collect Cargo manifests in `dir` and nested crate directories up to
+/// [`HEALTH_MAX_DEPTH`]. The root manifest is included when present.
+fn collect_cargo_manifests(dir: &std::path::Path, depth: usize) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let mut stack: Vec<(std::path::PathBuf, usize)> =
+        vec![(dir.to_path_buf(), depth.min(HEALTH_MAX_DEPTH))];
+    let mut visited = 0usize;
+    while let Some((cur, d)) = stack.pop() {
+        if visited >= HEALTH_MAX_DIRS {
+            break;
+        }
+        visited += 1;
+        let manifest = cur.join("Cargo.toml");
+        if manifest.is_file() {
+            out.push(manifest);
+        }
+        if d >= HEALTH_MAX_DEPTH {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&cur) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else { continue };
+            if !ft.is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            let n = name.to_string_lossy();
+            if n.starts_with('.') || n == "target" || n == "node_modules" {
+                continue;
+            }
+            stack.push((entry.path(), d + 1));
+        }
+    }
+    out
+}
+
+/// Count dependency lines in `[dependencies]`, `[dev-dependencies]`,
+/// `[build-dependencies]` and `[workspace.dependencies]` sections.
+fn count_cargo_deps(text: &str) -> u64 {
+    let mut in_deps = false;
+    let mut count = 0u64;
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with("[dependencies]")
+            || t.starts_with("[dev-dependencies]")
+            || t.starts_with("[build-dependencies]")
+            || t.starts_with("[workspace.dependencies]")
+        {
+            in_deps = true;
+            continue;
+        }
+        if t.starts_with('[') {
+            in_deps = false;
+            continue;
+        }
+        if in_deps && !t.is_empty() && !t.starts_with('#') && t.contains('=') {
+            count += 1;
+        }
+    }
+    count
+}
+
+/// Fallback dependency count for npm and Python projects (root manifest only):
+/// counts keys in `dependencies`/`devDependencies` (package.json) or entries in
+/// `[project.dependencies]` / `[tool.poetry.dependencies]` (pyproject.toml).
+fn count_non_cargo_deps(root: &std::path::Path) -> u64 {
+    let mut count = 0u64;
+    if let Ok(text) = std::fs::read_to_string(root.join("package.json")) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+            for key in ["dependencies", "devDependencies", "peerDependencies"] {
+                if let Some(obj) = v.get(key).and_then(|d| d.as_object()) {
+                    count += obj.len() as u64;
+                }
+            }
+        }
+    } else if let Ok(text) = std::fs::read_to_string(root.join("pyproject.toml")) {
+        let mut in_deps = false;
+        for line in text.lines() {
+            let t = line.trim();
+            if t.starts_with('[') {
+                in_deps = t == "[project.dependencies]" || t == "[tool.poetry.dependencies]";
+                continue;
+            }
+            if in_deps && !t.is_empty() && !t.starts_with('#') && t.contains('=') {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+fn git_health(root: &std::path::Path) -> GitHealth {
+    if root.join(".git").exists() {
+        return match git2::Repository::open(root) {
+            Ok(repo) => git_health_repo(&repo),
+            Err(_) => GitHealth {
+                is_repo: true,
+                clean: false,
+                dirty_files: 0,
+            },
+        };
+    }
+    // A sub-directory of a work tree still belongs to a repository.
+    match git2::Repository::discover(root) {
+        Ok(repo) if repo.workdir().is_some() => git_health_repo(&repo),
+        _ => GitHealth {
+            is_repo: false,
+            clean: false,
+            dirty_files: 0,
+        },
+    }
+}
+
+fn git_health_repo(repo: &git2::Repository) -> GitHealth {
+    let mut opts = git2::StatusOptions::new();
+    opts.include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .include_ignored(false);
+    match repo.statuses(Some(&mut opts)) {
+        Ok(statuses) => {
+            let dirty_files = statuses.len() as u64;
+            GitHealth {
+                is_repo: true,
+                clean: dirty_files == 0,
+                dirty_files,
+            }
+        }
+        Err(_) => GitHealth {
+            is_repo: true,
+            clean: false,
+            dirty_files: 0,
+        },
+    }
 }
 
 /// Static table of supported `--format` values per subcommand.

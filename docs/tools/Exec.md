@@ -23,8 +23,9 @@
 5. **Env sanitize.** Из окружения удаляются `AWS_*`, `AZURE_*`, `GOOGLE_*`, `SSH_*`, `ROUTERAI_SECRETS_KEY`, `GITHUB_TOKEN`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `*_TOKEN`, `*_KEY`, `*_SECRET`. Дополнительные `env` из input добавляются поверх.
 6. **Stdin:** `null` → `/dev/null`.
 7. **Output caps:** stdout и stderr — по 256 KiB; хвост обрезается, `stdout_truncated`/`stderr_truncated` в результате.
-8. **Timeout:** default 60 s; при срабатывании — SIGKILL, `timed_out=true`, `exit_code=124`.
+8. **Timeout:** default 60 s; при срабатывании убивается вся группа процессов команды (на Unix — `kill(-pgid, SIGKILL)` для дочернего процесса, запущенного в собственной process group; на Windows — `taskkill /PID <pid> /T /F`), `timed_out=true`, `exit_code=124`. Сбор output не блокируется потомком, который остался жив и держит pipe открытым.
 9. **No TTY.**
+10. **Поиск бинаря в `PATH`:** на Unix — по `PATH` как есть; на Windows `execution::policy` учитывает `PATHEXT` (`.exe`, `.cmd`, `.bat`, ...) и проверяет кандидатов в порядке `PATH`. Прямые вызовы `git` (домен `git`) ищут системный `git` через `PATH` (COMPAT-05).
 
 ## `exec.command`
 
@@ -45,7 +46,8 @@
 **Семантика:**
 
 - `signal` — `null` в текущей реализации (заглушка).
-- `exit_code=124` — timeout.
+- `exit_code=124` — timeout; при таймауте убиваются все потомки в process group.
+- CLI `rtools exec command` / `exec build` / `exec test` возвращают код выхода дочерней команды (`N`, 1–255) или `124` при таймауте; отчёт при этом печатается. Ошибки до запуска (policy, неверные аргументы) — `1`/`2`.
 - `--allow-cmd <bin>` в CLI; `RTOOLS_ALLOW_CMDS=bin1,bin2` для агента.
 
 **Errors:** `InvalidArgument` (пустой `command`), `PermissionDenied` (нет в allowlist, denylist, неверный env-ключ), `OutsideWorkspace`, `Io`.
@@ -131,7 +133,7 @@ rtools exec test --allow-cmd pytest --filter 'not slow'
 
 **Permissions:** `Shell`. **Category:** `Execution`.
 
-**Input:** `path="."`, `checks: [string]` (subset of `build|test|deps`; по умолчанию все три), `timeout_seconds=600`.
+**Input:** `path="."`, `checks: [string]` (subset of `build|test|deps|lint|format`; по умолчанию все три: `build`, `test`, `deps`), `timeout_seconds=600`.
 
 **Output:**
 
@@ -149,10 +151,13 @@ rtools exec test --allow-cmd pytest --filter 'not slow'
 
 **Семантика:**
 
-- Внутри — общий timeout budget (`timeout_seconds`). Если budget исчерпан, оставшиеся checks помечаются `skipped=true, reason="overall timeout budget exhausted"`.
-- `lint` / `format` — `skipped=true, reason="deferred to P8"` (реализация в `code.lint` / `code.format`; `exec.check` их не вызывает).
-- Неизвестный check name → `skipped=true, reason="unknown check name"`.
-- `passed` — все checks либо `passed=true`, либо `skipped=true`.
+- Внутри — общий timeout budget (`timeout_seconds`). Каждый check получает остаток бюджета; если budget исчерпан, оставшиеся checks помечаются `skipped=true, passed=false, reason="overall timeout budget exhausted"`.
+- `build` — `exec.build`; `test` — `exec.test`; `deps` — разбор манифеста (`project.dependencies`).
+- `lint` — реальный вызов `code.lint` (cargo clippy / ruff / eslint); check проходит только при 0 ошибок **и** 0 предупреждений (clippy запускается без `-D warnings`, поэтому любое замечание означает не lint-clean код).
+- `format` — реальный вызов `code.format` в режиме check (`check=true`); проходит только при `formatted=true`, иначе `reason` содержит список неотформатированных файлов / ошибку форматтера.
+- Неизвестный check name → `passed=false, skipped=null, reason="unknown check name \"X\"; expected one of: build, test, deps, lint, format"`.
+- `passed` — `true`, только если **все** checks реально выполнились и прошли (`passed && skipped != true`). Skipped check не может сделать отчёт успешным.
+- `timed_out` — `true`, если хотя бы одна из внутренних команд (`build`/`test`) завершилась по таймауту.
 
 **Errors:** `InvalidArgument`, `PermissionDenied`, `OutsideWorkspace` — при структурных ошибках args. Внутренние check-ошибки попадают в `CheckEntry.reason`, а не фейлят tool.
 
@@ -161,6 +166,7 @@ rtools exec test --allow-cmd pytest --filter 'not slow'
 ```bash
 rtools exec check --allow-cmd cargo --allow-cmd git
 rtools exec check --allow-cmd cargo --check build --check test
+rtools exec check --allow-cmd cargo --check lint --check format
 rtools exec check --allow-cmd cargo --format json
 ```
 

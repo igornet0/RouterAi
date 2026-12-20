@@ -231,9 +231,31 @@ pub fn token_value(token: &SecretString) -> String {
     token.expose_secret().to_string()
 }
 
+/// Copy the token into a zeroizing buffer (SEC-08) so the plaintext does not
+/// outlive the client's `Authorization` header construction.
+pub fn token_zeroizing(token: &SecretString) -> zeroize::Zeroizing<String> {
+    zeroize::Zeroizing::new(token.expose_secret().to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn client_debug_redacts_token_and_zeroizing_copy_roundtrips() {
+        let secret = SecretString::from("super-secret-token".to_string());
+        let copy = token_zeroizing(&secret);
+        assert_eq!(copy.as_str(), "super-secret-token");
+        let client = crate::github::client::GitHubClient::build(
+            "https://api.github.com",
+            Some(copy),
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap();
+        let rendered = format!("{client:?}");
+        assert!(!rendered.contains("super-secret-token"), "{rendered}");
+        assert!(rendered.contains("<redacted>"), "{rendered}");
+    }
 
     #[test]
     fn env_token_wins_over_file_token() {

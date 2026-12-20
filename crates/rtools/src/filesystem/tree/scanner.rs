@@ -9,7 +9,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use regex::Regex;
 
 use super::filters::FileFilters;
 use super::report::{
@@ -32,7 +32,12 @@ struct ScanContext<'a> {
     /// Number of nodes actually placed in the tree (root counts as 1).
     nodes_emitted: u64,
     max_depth: Option<usize>,
-    gitignore_stack: Vec<Gitignore>,
+    /// Gitignore layers applicable to the current directory, ordered from
+    /// the outermost (parent / ancestor ignore files, then the global
+    /// gitignore) to the innermost (`.git/info/exclude`, `.gitignore`,
+    /// `.ignore` of `dir`). Each layer's patterns are anchored at the
+    /// directory that holds the ignore file.
+    gitignore_stack: Vec<IgnoreLayer>,
     visited_symlinks: HashSet<PathBuf>,
     omitted_nodes: &'a mut u64,
     truncated_flag: &'a mut bool,
@@ -148,17 +153,17 @@ fn scan_directory(ctx: &mut ScanContext, dir: &Path, depth: usize) -> TreeNode {
         }
     }
 
-    let gitignore_pushed = if ctx.options.respect_gitignore {
-        match read_gitignore(dir) {
-            Some(g) => {
-                ctx.gitignore_stack.push(g);
-                true
-            }
-            None => false,
+    // FUNC-01: the gitignore stack is loaded once for the scan root (see
+    // `load_gitignore_chain`) and extended per directory as the walk
+    // descends; pop what this directory pushed on the way out.
+    let pushed_before = ctx.gitignore_stack.len();
+    if ctx.options.respect_gitignore {
+        if depth == 0 {
+            ctx.gitignore_stack = load_gitignore_chain(dir);
+        } else {
+            push_dir_gitignores(ctx, dir);
         }
-    } else {
-        false
-    };
+    }
 
     let entries_iter = match fs::read_dir(dir) {
         Ok(rd) => rd,
@@ -171,8 +176,8 @@ fn scan_directory(ctx: &mut ScanContext, dir: &Path, depth: usize) -> TreeNode {
             );
             node.truncated = true;
             *ctx.truncated_flag = true;
-            if gitignore_pushed {
-                ctx.gitignore_stack.pop();
+            if ctx.options.respect_gitignore && depth != 0 {
+                ctx.gitignore_stack.truncate(pushed_before);
             }
             return node;
         }
@@ -253,8 +258,8 @@ fn scan_directory(ctx: &mut ScanContext, dir: &Path, depth: usize) -> TreeNode {
         }
     }
 
-    if gitignore_pushed {
-        ctx.gitignore_stack.pop();
+    if ctx.options.respect_gitignore && depth != 0 {
+        ctx.gitignore_stack.truncate(pushed_before);
     }
 
     aggregate_node(&mut node);
@@ -709,25 +714,435 @@ fn is_hidden(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn read_gitignore(dir: &Path) -> Option<Gitignore> {
-    let path = dir.join(".gitignore");
-    if !path.is_file() {
+/// Loads the ignore chain that applies to the scan root: ignore files in
+/// parent directories (only inside a git repository, since git ignores
+/// parent ignore files that are outside the work tree), the global gitignore
+/// (`core.excludesFile` / `$XDG_CONFIG_HOME/git/ignore` /
+/// `~/.config/git/ignore`), and the root's own ignore files
+/// (`.git/info/exclude`, `.gitignore`, `.ignore`). Later entries have higher
+/// precedence.
+///
+/// Every layer is anchored at the directory that contains its ignore file,
+/// so patterns such as `/sub/foo` keep their meaning even when the scan root
+/// is a subdirectory of the directory holding the ignore file.
+fn load_gitignore_chain(root: &Path) -> Vec<IgnoreLayer> {
+    let mut chain: Vec<IgnoreLayer> = Vec::new();
+
+    // 1. Parent ignore files, outermost first. Only applied inside a git
+    //    repository (a `.git` directory or gitdir file at or above `root`).
+    let in_repo =
+        git_dir_of(root).is_some() || root.ancestors().skip(1).any(|a| git_dir_of(a).is_some());
+    if in_repo {
+        let mut parents: Vec<PathBuf> = root.ancestors().skip(1).map(Path::to_path_buf).collect();
+        parents.reverse();
+        for parent in parents {
+            for path in ignore_files_in(&parent) {
+                if let Some(layer) = compile_gitignore_file(&path, &parent) {
+                    chain.push(layer);
+                }
+            }
+        }
+    }
+
+    // 2. Global gitignore: matched relative to the scan root.
+    if let Some(path) = global_gitignore_path() {
+        if let Some(layer) = compile_gitignore_file(&path, root) {
+            chain.push(layer);
+        }
+    }
+
+    // 3. The root's own ignore files (increasing precedence).
+    for path in ignore_files_in(root) {
+        if let Some(layer) = compile_gitignore_file(&path, root) {
+            chain.push(layer);
+        }
+    }
+
+    chain
+}
+
+/// Pushes the ignore files that live directly in `dir` (lower precedence
+/// first: `.git/info/exclude`, `.gitignore`, `.ignore`). The caller truncates
+/// the stack back to its previous length after scanning `dir`.
+fn push_dir_gitignores(ctx: &mut ScanContext, dir: &Path) {
+    for path in ignore_files_in(dir) {
+        if let Some(layer) = compile_gitignore_file(&path, dir) {
+            ctx.gitignore_stack.push(layer);
+        }
+    }
+}
+
+/// Ignore files of `dir` in increasing precedence order: the repository's
+/// `.git/info/exclude` (when `dir` is the repository root), then `.gitignore`,
+/// then `.ignore` (which is the highest precedence, like ripgrep).
+fn ignore_files_in(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    // `.git/info/exclude` is relative to the repository root; only apply it
+    // where it lives (`dir/.git/info/exclude`, or `dir/.git` is a gitdir
+    // file for worktrees).
+    let git_dir = git_dir_of(dir);
+    if let Some(gd) = git_dir {
+        let exclude = gd.join("info").join("exclude");
+        if exclude.is_file() {
+            files.push(exclude);
+        }
+    }
+    let gitignore = dir.join(".gitignore");
+    if gitignore.is_file() {
+        files.push(gitignore);
+    }
+    let dot_ignore = dir.join(".ignore");
+    if dot_ignore.is_file() {
+        files.push(dot_ignore);
+    }
+    files
+}
+
+/// Returns the git directory for `dir` if `dir` itself is a repository root
+/// (`.git` directory or a `.git` gitdir file).
+fn git_dir_of(dir: &Path) -> Option<PathBuf> {
+    let dot_git = dir.join(".git");
+    if dot_git.is_dir() {
+        return Some(dot_git);
+    }
+    if dot_git.is_file() {
+        let text = fs::read_to_string(&dot_git).ok()?;
+        let rest = text.trim().strip_prefix("gitdir:")?.trim();
+        let p = Path::new(rest);
+        return Some(if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            dir.join(p)
+        });
+    }
+    None
+}
+
+/// One ignore file compiled to a list of anchored regexes with gitignore
+/// semantics (matching `git` and the `ignore` crate).
+///
+/// Patterns are anchored at the directory the ignore file lives in; for a
+/// layer whose ignore file sits above the scan root, entry paths are first
+/// rebased to that directory, so anchored patterns like `/sub/foo` keep
+/// their meaning.
+struct IgnoreLayer {
+    /// Directory containing the ignore file; patterns match paths relative
+    /// to it.
+    dir: PathBuf,
+    patterns: Vec<ParsedPattern>,
+}
+
+struct ParsedPattern {
+    regex: Regex,
+    whitelist: bool,
+    only_dir: bool,
+}
+
+impl IgnoreLayer {
+    /// Matches `rel` (relative to `self.dir`) against this layer's
+    /// patterns. `is_dir` is the kind of `rel` itself; ancestors in the
+    /// candidate list are always treated as directories. The last matching
+    /// pattern wins (gitignore semantics).
+    fn matched(&self, rel: &Path, is_dir: bool) -> MatchKind {
+        let candidates = match_candidates(rel, is_dir);
+        let mut best: Option<(usize, MatchKind)> = None;
+        for (candidate, candidate_is_dir) in &candidates {
+            for (i, p) in self.patterns.iter().enumerate() {
+                if p.only_dir && !candidate_is_dir {
+                    continue;
+                }
+                if !p.regex.is_match(candidate) {
+                    continue;
+                }
+                let kind = if p.whitelist {
+                    MatchKind::Whitelist
+                } else {
+                    MatchKind::Ignore
+                };
+                if best.is_none_or(|(prev, _)| i >= prev) {
+                    best = Some((i, kind));
+                }
+            }
+        }
+        best.map(|(_, k)| k).unwrap_or(MatchKind::None)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MatchKind {
+    None,
+    Ignore,
+    Whitelist,
+}
+
+/// Candidate paths for `rel` plus each of its parent directories, since an
+/// ignored directory ignores everything below it.
+fn match_candidates(rel: &Path, is_dir: bool) -> Vec<(String, bool)> {
+    // `rel` itself keeps the entry's own kind; every ancestor is a directory.
+    let mut out = Vec::new();
+    let mut cur = Some(rel);
+    let mut first = true;
+    while let Some(p) = cur {
+        let s = p.to_string_lossy().replace('\\', "/");
+        if !s.is_empty() && s != "." {
+            out.push((s, if first { is_dir } else { true }));
+        }
+        cur = p.parent();
+        first = false;
+    }
+    out
+}
+
+/// Translates the glob part of a gitignore pattern (with a leading `/`
+/// removed, no trailing `/`) into a regex fragment that matches a whole
+/// relative path. `*`, `?`, `[...]` never cross a `/`; `**` crosses
+/// directories in the three gitignore positions.
+fn glob_to_regex(pat: &str) -> String {
+    let chars: Vec<char> = pat.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '*' {
+            let mut j = i;
+            while j < chars.len() && chars[j] == '*' {
+                j += 1;
+            }
+            let run = j - i;
+            let at_segment_start = i == 0 || chars[i - 1] == '/';
+            let next_is_slash = j < chars.len() && chars[j] == '/';
+            let at_end = j == chars.len();
+            if run >= 2 && at_segment_start && next_is_slash {
+                // `**/` matches zero or more leading directories.
+                out.push_str("(?:.*/)?");
+                i = j + 1;
+                continue;
+            }
+            if run >= 2 && at_segment_start && at_end {
+                out.push_str(".*");
+                i = j;
+                continue;
+            }
+            out.push_str("[^/]*");
+            i = j;
+            continue;
+        }
+        match c {
+            '?' => out.push_str("[^/]"),
+            '[' => {
+                // Character class. A `!` or `^` right after `[` negates it;
+                // a `]` right after the opening bracket is a literal.
+                let mut j = i + 1;
+                let mut class = String::from("[");
+                if j < chars.len() && (chars[j] == '!' || chars[j] == '^') {
+                    class.push('^');
+                    j += 1;
+                }
+                if j < chars.len() && chars[j] == ']' {
+                    class.push_str("\\]");
+                    j += 1;
+                }
+                let mut closed = false;
+                while j < chars.len() {
+                    let cc = chars[j];
+                    if cc == ']' {
+                        closed = true;
+                        j += 1;
+                        break;
+                    }
+                    if cc == '\\' || cc == '[' || cc == '^' {
+                        class.push('\\');
+                    }
+                    class.push(cc);
+                    j += 1;
+                }
+                if closed {
+                    class.push(']');
+                    out.push_str(&class);
+                    i = j;
+                    continue;
+                }
+                // Unclosed class: git treats `[` literally.
+                out.push_str("\\[");
+            }
+            '\\' => {
+                // Backslash escapes the next character.
+                if i + 1 < chars.len() {
+                    let next = chars[i + 1];
+                    out.push_str(&regex::escape(&next.to_string()));
+                    i += 2;
+                    continue;
+                }
+                out.push_str("\\\\");
+            }
+            _ => out.push_str(&regex::escape(&c.to_string())),
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Parses a single ignore file with gitignore semantics and compiles it to a
+/// list of anchored regexes. Returns `None` when the file has no usable
+/// patterns.
+fn compile_gitignore_file(path: &Path, dir: &Path) -> Option<IgnoreLayer> {
+    let text = fs::read_to_string(path).ok()?;
+    let mut patterns: Vec<ParsedPattern> = Vec::new();
+    for raw in text.lines() {
+        let line = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+        let line = trim_trailing_unescaped_spaces(line);
+        let mut line = line.trim_start();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        // `\#` and `\!` escape a leading `#` / `!`.
+        let mut whitelist = false;
+        let mut is_absolute = false;
+        if line.starts_with("\\#") || line.starts_with("\\!") {
+            line = &line[1..];
+        } else {
+            if let Some(rest) = line.strip_prefix('!') {
+                whitelist = true;
+                line = rest;
+            }
+            if let Some(rest) = line.strip_prefix('/') {
+                line = rest;
+                is_absolute = true;
+            }
+        }
+        if line.is_empty() {
+            continue;
+        }
+        let mut only_dir = false;
+        if let Some(rest) = line.strip_suffix('/') {
+            only_dir = true;
+            line = rest.strip_suffix('\\').unwrap_or(rest);
+            if line.is_empty() {
+                continue;
+            }
+        }
+        // A literal slash (or a leading `/`) anchors the pattern at the
+        // ignore file's directory; a bare name matches at any depth. A
+        // trailing `/**` matches everything inside the directory, and a bare
+        // `**` matches everything.
+        let anchored = is_absolute || line.contains('/');
+        let body = glob_to_regex(line);
+        let regex = if line == "**" {
+            ".*".to_string()
+        } else if let Some(dir_part) = line.strip_suffix("/**") {
+            format!("^{}/.+$", glob_to_regex(dir_part))
+        } else if anchored {
+            format!("^{body}$")
+        } else {
+            format!("^(?:.*/)?{body}$")
+        };
+        let Ok(regex) = Regex::new(&regex) else {
+            continue;
+        };
+        patterns.push(ParsedPattern {
+            regex,
+            whitelist,
+            only_dir,
+        });
+    }
+    if patterns.is_empty() {
         return None;
     }
-    let mut builder = GitignoreBuilder::new(dir);
-    let _ = builder.add(&path);
-    builder.build().ok()
+    Some(IgnoreLayer {
+        dir: dir.to_path_buf(),
+        patterns,
+    })
+}
+
+fn trim_trailing_unescaped_spaces(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut end = bytes.len();
+    while end > 0 && bytes[end - 1] == b' ' {
+        // Count the backslashes immediately before the space.
+        let mut bs = 0;
+        let mut i = end - 1;
+        while i > 0 && bytes[i - 1] == b'\\' {
+            bs += 1;
+            i -= 1;
+        }
+        if bs % 2 == 1 {
+            break;
+        }
+        end -= 1;
+    }
+    &line[..end]
+}
+
+/// Path of the user's global gitignore, following git's lookup order:
+/// `core.excludesFile` from `$GIT_CONFIG_GLOBAL` / `$HOME/.gitconfig`,
+/// otherwise `$XDG_CONFIG_HOME/git/ignore`, otherwise
+/// `$HOME/.config/git/ignore`.
+fn global_gitignore_path() -> Option<PathBuf> {
+    let home: Option<PathBuf> = std::env::var_os("HOME").map(PathBuf::from);
+    if let Some(home) = &home {
+        let config_path = std::env::var_os("GIT_CONFIG_GLOBAL")
+            .map(PathBuf::from)
+            .filter(|p| p.is_file())
+            .unwrap_or_else(|| home.join(".gitconfig"));
+        if let Ok(text) = fs::read_to_string(&config_path) {
+            let mut in_core = false;
+            for raw in text.lines() {
+                let line = raw.trim();
+                if line.starts_with('[') {
+                    in_core = line.eq_ignore_ascii_case("[core]");
+                    continue;
+                }
+                if !in_core {
+                    continue;
+                }
+                let Some((key, value)) = line.split_once('=') else {
+                    continue;
+                };
+                if !key.trim().eq_ignore_ascii_case("excludesfile") {
+                    continue;
+                }
+                let mut value = value.trim().to_string();
+                if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') {
+                    value = value[1..value.len() - 1].to_string();
+                }
+                if let Some(rest) = value.strip_prefix("~/") {
+                    return Some(home.join(rest));
+                }
+                let p = PathBuf::from(&value);
+                return Some(if p.is_absolute() {
+                    p
+                } else {
+                    config_path.parent().map(|d| d.join(&p)).unwrap_or(p)
+                });
+            }
+        }
+    }
+    let xdg = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let candidate = match (xdg, home) {
+        (Some(dir), _) => dir.join("git").join("ignore"),
+        (None, Some(home)) => home.join(".config").join("git").join("ignore"),
+        (None, None) => return None,
+    };
+    if candidate.is_file() {
+        Some(candidate)
+    } else {
+        None
+    }
 }
 
 fn is_gitignored(ctx: &ScanContext, path: &Path, is_dir: bool) -> bool {
-    // Inner-most matcher wins; a whitelist (`!pattern`) match un-ignores.
-    for gi in ctx.gitignore_stack.iter().rev() {
-        let m = gi.matched(path, is_dir);
-        if m.is_ignore() {
-            return true;
-        }
-        if m.is_whitelist() {
-            return false;
+    // Inner-most layer wins; a whitelist (`!pattern`) match un-ignores.
+    // Layers are ordered outermost first, so walk them in reverse.
+    for layer in ctx.gitignore_stack.iter().rev() {
+        let Ok(rel) = path.strip_prefix(&layer.dir) else {
+            continue;
+        };
+        match layer.matched(rel, is_dir) {
+            MatchKind::Ignore => return true,
+            MatchKind::Whitelist => return false,
+            MatchKind::None => {}
         }
     }
     false

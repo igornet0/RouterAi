@@ -24,10 +24,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
-#[cfg(unix)]
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use chrono::{SecondsFormat, Utc};
@@ -41,7 +38,8 @@ use crate::git::error::GitError;
 use crate::github::format::sanitize_terminal_text;
 
 use super::config::{
-    CiConfig, StageConfig, CI_HISTORY_DIR, GITHUB_CI_CONFIG_PATH, MAX_COMMAND_LEN,
+    CiConfig, StageConfig, CI_HISTORY_DIR, DEFAULT_STAGE_TIMEOUT_SECONDS, GITHUB_CI_CONFIG_PATH,
+    MAX_COMMAND_LEN,
 };
 
 /// Run status values.
@@ -175,6 +173,10 @@ pub struct StageReport {
     pub errors: Vec<String>,
     pub skipped_reason: Option<String>,
     pub depends_on: Vec<String>,
+    /// True when the stage was killed after exceeding the configured
+    /// per-stage timeout (BUG-08). Omitted from JSON when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timed_out: bool,
 }
 
 impl StageReport {
@@ -198,6 +200,7 @@ impl StageReport {
             errors: Vec::new(),
             skipped_reason: None,
             depends_on: stage.depends_on.clone(),
+            timed_out: false,
         }
     }
 
@@ -777,6 +780,11 @@ pub fn run_ci(
         .fail_fast
         .unwrap_or(loaded.config.settings.fail_fast);
     let offline = options.offline.unwrap_or(loaded.config.environment.offline);
+    let stage_timeout = Duration::from_secs(if loaded.config.settings.stage_timeout_seconds == 0 {
+        DEFAULT_STAGE_TIMEOUT_SECONDS
+    } else {
+        loaded.config.settings.stage_timeout_seconds
+    });
     let (branch, commit) = current_head(repo);
     let branch = options.branch.clone().or(branch);
     let run_id = new_run_id();
@@ -893,6 +901,7 @@ pub fn run_ci(
         run_id: run_id.clone(),
         offline,
         verbose: options.verbose,
+        stage_timeout,
     };
 
     let stage_map: BTreeMap<String, StageConfig> = loaded
@@ -1099,10 +1108,13 @@ struct StageEnvironment {
     run_id: String,
     offline: bool,
     verbose: bool,
+    /// Per-stage wall-clock timeout (BUG-08).
+    stage_timeout: Duration,
 }
 
-/// Execute one stage: spawn `/bin/sh -c <command>` in the repository root,
-/// capture stdout/stderr, enforce a timeout, write the log file.
+/// Execute one stage: spawn the platform shell (`sh -c` on Unix,
+/// `cmd.exe /C` on Windows, COMPAT-02) with `<command>` in the repository
+/// root, capture stdout/stderr, enforce a timeout, write the log file.
 fn execute_stage(env: &StageEnvironment, stage: &StageConfig) -> StageReport {
     let started_wall = Utc::now();
     let started_at = started_wall.to_rfc3339_opts(SecondsFormat::Millis, true);
@@ -1137,16 +1149,14 @@ fn execute_stage(env: &StageEnvironment, stage: &StageConfig) -> StageReport {
         return report;
     }
 
-    let mut cmd = Command::new("sh");
-    cmd.arg("-c")
-        .arg(&stage.command)
-        .current_dir(&env.toplevel)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    cmd.env("RTOOLS_CI", "1");
-    cmd.env("RTOOLS_CI_STAGE", &stage.name);
-    cmd.env("RTOOLS_CI_RUN_ID", &env.run_id);
+    // BUG-08 / SEC-09: run the stage through the shared command runner so it
+    // gets its own process group, a wall-clock timeout (the whole process tree
+    // is killed on expiry) and secret-stripped environment. `RTOOLS_CI*`,
+    // Cargo target/offline variables are passed as extra env.
+    let mut extra_env: BTreeMap<String, String> = BTreeMap::new();
+    extra_env.insert("RTOOLS_CI".to_string(), "1".to_string());
+    extra_env.insert("RTOOLS_CI_STAGE".to_string(), stage.name.clone());
+    extra_env.insert("RTOOLS_CI_RUN_ID".to_string(), env.run_id.clone());
     // Cargo: reuse the existing target directory and cache.
     let existing_target = env.toplevel.join("target");
     let default_target = env.toplevel.join(".rtools").join("ci").join("target");
@@ -1156,10 +1166,13 @@ fn execute_stage(env: &StageEnvironment, stage: &StageConfig) -> StageReport {
         default_target
     };
     if std::env::var_os(TARGET_DIR_ENV).is_none() {
-        cmd.env(TARGET_DIR_ENV, &target_dir);
+        extra_env.insert(
+            TARGET_DIR_ENV.to_string(),
+            target_dir.to_string_lossy().into_owned(),
+        );
     }
     if env.offline {
-        cmd.env("CARGO_NET_OFFLINE", "true");
+        extra_env.insert("CARGO_NET_OFFLINE".to_string(), "true".to_string());
     }
 
     if env.verbose {
@@ -1170,22 +1183,15 @@ fn execute_stage(env: &StageEnvironment, stage: &StageConfig) -> StageReport {
         );
     }
 
-    let child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => {
-            report.status = STAGE_ERROR.to_string();
-            report
-                .errors
-                .push(format!("cannot spawn stage command: {e}"));
-            report.duration_ms = start.elapsed().as_millis() as u64;
-            report.finished_at = Some(Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true));
-            let _ = write_stage_log(env, &report);
-            return report;
-        }
-    };
-
-    let output = match child.wait_with_output() {
-        Ok(o) => o,
+    let argv = crate::execution::command::shell_argv(&stage.command);
+    let result = match crate::execution::command::run_command_unrestricted(
+        &env.toplevel,
+        &env.toplevel,
+        &argv,
+        env.stage_timeout,
+        &extra_env,
+    ) {
+        Ok(r) => r,
         Err(e) => {
             report.status = STAGE_ERROR.to_string();
             report.errors.push(format!("stage process failed: {e}"));
@@ -1198,40 +1204,52 @@ fn execute_stage(env: &StageEnvironment, stage: &StageConfig) -> StageReport {
 
     let duration = start.elapsed();
     report.duration_ms = duration.as_millis() as u64;
+    let duration = start.elapsed();
+    report.duration_ms = duration.as_millis() as u64;
     report.finished_at = Some(Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true));
-    report.exit_code = output.status.code();
-    report.stdout_bytes = output.stdout.len() as u64;
-    report.stderr_bytes = output.stderr.len() as u64;
+    report.stdout_bytes = result.stdout.len() as u64;
+    report.stderr_bytes = result.stderr.len() as u64;
 
-    let (stdout, stdout_trunc) = clip_output(&output.stdout, MAX_OUTPUT_BYTES);
-    let (stderr, stderr_trunc) = clip_output(&output.stderr, MAX_OUTPUT_BYTES);
+    let (stdout, stdout_trunc) = clip_output(result.stdout.as_bytes(), MAX_OUTPUT_BYTES);
+    let (stderr, stderr_trunc) = clip_output(result.stderr.as_bytes(), MAX_OUTPUT_BYTES);
     report.stdout = stdout;
     report.stderr = stderr;
     report.stdout_truncated = stdout_trunc;
     report.stderr_truncated = stderr_trunc;
+    report.exit_code = Some(result.exit_code);
 
-    match output.status.code() {
-        Some(0) => {
-            report.status = STAGE_PASSED.to_string();
-        }
-        Some(code) => {
-            report.status = STAGE_FAILED.to_string();
-            report.errors.push(format!(
-                "command exited with code {code}: {}",
-                stage.command
-            ));
-            if let Some(line) =
-                last_nonempty_line(&report.stderr).or_else(|| last_nonempty_line(&report.stdout))
-            {
-                report.errors.push(format!("last output: {line}"));
+    report.timed_out = result.timed_out;
+    if result.timed_out {
+        report.status = STAGE_FAILED.to_string();
+        report.errors.push(format!(
+            "command timed out after {}s (process tree killed): {}",
+            env.stage_timeout.as_secs(),
+            stage.command
+        ));
+    } else {
+        match result.exit_code {
+            0 => {
+                report.status = STAGE_PASSED.to_string();
             }
-        }
-        None => {
-            report.status = STAGE_ERROR.to_string();
-            report.errors.push(match output.status.signal() {
-                Some(sig) => format!("command terminated by signal {sig}: {}", stage.command),
-                None => format!("command terminated abnormally: {}", stage.command),
-            });
+            code if code > 0 => {
+                report.status = STAGE_FAILED.to_string();
+                report.errors.push(format!(
+                    "command exited with code {code}: {}",
+                    stage.command
+                ));
+                if let Some(line) = last_nonempty_line(&report.stderr)
+                    .or_else(|| last_nonempty_line(&report.stdout))
+                {
+                    report.errors.push(format!("last output: {line}"));
+                }
+            }
+            code => {
+                report.status = STAGE_ERROR.to_string();
+                report.errors.push(format!(
+                    "command terminated abnormally (exit code {code}): {}",
+                    stage.command
+                ));
+            }
         }
     }
 

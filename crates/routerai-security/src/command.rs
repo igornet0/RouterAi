@@ -203,6 +203,12 @@ pub const DEFAULT_DENY_BINARIES: &[&str] = &[
     "tclsh",
 ];
 
+/// Wrapper binaries that execute another program named in their arguments.
+/// If they were allowed, they would bypass the allow-list (SEC-05).
+pub const WRAPPER_BINARIES: &[&str] = &[
+    "env", "xargs", "nohup", "timeout", "nice", "ionice", "command",
+];
+
 /// Substrings that always deny a command line.
 pub const DEFAULT_DENY_PATTERNS: &[&str] = &[
     "rm -rf /",
@@ -213,18 +219,25 @@ pub const DEFAULT_DENY_PATTERNS: &[&str] = &[
     "curl|sh",
     "wget -O -",
     "wget -o -",
+    "wget -q",
+    "curl -s",
+    "curl -fs",
     ":(){",
     "> /etc/",
     ">> /etc/",
     ">/etc/",
+    "> /dev/sd",
     "$(",
     "`",
     "${IFS}",
     "/dev/tcp/",
     "/dev/udp/",
     "mkfs.",
+    "mkfs",
     "dd if=",
+    "dd of=/dev/",
     "chmod 777",
+    "chmod -R 777 /",
     "--no-preserve-root",
     // Shell metacharacters: exec/terminal tools run argv directly without a
     // shell, so these have no legitimate use in an agent command line and
@@ -409,6 +422,24 @@ impl CommandGuard {
                 "binary `{}` is always denied",
                 argv[0]
             )));
+        }
+        // SEC-05: the allow-list must name an actual binary, not a wrapper that
+        // launches arbitrary programs. `env` / `command` are harmless when
+        // invoked bare (they only print the environment / resolve a command);
+        // reject them when they carry a program operand that would be launched
+        // outside the allow-list. Other wrappers (`nohup`, `timeout`, `nice`,
+        // `ionice`, `xargs`) always launch another program and are rejected
+        // unless the caller explicitly listed them (full access is intentional).
+        if WRAPPER_BINARIES.contains(&binary.as_str()) {
+            let launches_program = match binary.as_str() {
+                "env" | "command" => argv[1..].iter().any(|a| !a.starts_with('-')),
+                _ => true,
+            };
+            if launches_program {
+                return Err(CommandGuardError::Denied(format!(
+                    "binary `{binary}` is a command wrapper and cannot be used to launch another program; allow the wrapped program directly"
+                )));
+            }
         }
         // Binary path must not escape the workspace (absolute paths are only
         // acceptable when they resolve inside it).

@@ -747,6 +747,122 @@ pub(crate) struct Session {
 }
 
 impl Session {
+    /// Workspace security context for the session's `--workspace`.
+    ///
+    /// SEC-11: CLI-supplied input/output paths (`--file`, `--body-file`,
+    /// `--notes-file`, `--output`, download directories) are resolved through
+    /// this context, so they stay inside the workspace: relative paths are
+    /// anchored at the workspace, `..` and absolute paths are rejected, and
+    /// symlinks that resolve outside the workspace are refused.
+    pub(crate) fn workspace_context(&self) -> Result<ToolContext, String> {
+        ToolContext::new(&self.common.workspace).map_err(|e| e.to_string())
+    }
+
+    /// Resolve an existing input file inside the workspace.
+    pub(crate) fn resolve_input(&self, path: &std::path::Path) -> Result<PathBuf, String> {
+        let ctx = self.workspace_context()?;
+        crate::security::WorkspaceSecurity::resolve_existing(&ctx, path).map_err(|e| e.to_string())
+    }
+
+    /// Resolve a new output file inside the workspace (creating missing
+    /// parent directories component by component, verified inside it).
+    pub(crate) fn resolve_output_file(&self, path: &std::path::Path) -> Result<PathBuf, String> {
+        let ctx = self.workspace_context()?;
+        crate::security::WorkspaceSecurity::resolve_new_creating(&ctx, path, true)
+            .map(|(file, _)| file)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Resolve an output directory inside the workspace, creating it (and
+    /// any missing parents) component by component. Every existing component
+    /// and every created directory is verified to stay inside the workspace;
+    /// a symlink in the middle of the path cannot redirect it outside.
+    /// Returns the canonical absolute path.
+    pub(crate) fn resolve_output_dir(&self, path: &std::path::Path) -> Result<PathBuf, String> {
+        use std::path::Component;
+        let ctx = self.workspace_context()?;
+        let workspace = ctx.workspace();
+        if path.is_absolute() {
+            return Err(format!(
+                "Permission denied: absolute paths are not allowed: {} (workspace: {})",
+                path.display(),
+                workspace.display()
+            ));
+        }
+        let mut components: Vec<std::ffi::OsString> = Vec::new();
+        for comp in path.components() {
+            match comp {
+                Component::CurDir => {}
+                Component::Normal(part) => components.push(part.to_os_string()),
+                Component::ParentDir => {
+                    return Err("Invalid argument: '..' components are not allowed".into());
+                }
+                _ => {
+                    return Err(format!(
+                        "Permission denied: invalid path: {} (workspace: {})",
+                        path.display(),
+                        workspace.display()
+                    ));
+                }
+            }
+        }
+        let mut current = workspace.to_path_buf();
+        for part in components {
+            let next = current.join(&part);
+            match std::fs::canonicalize(&next) {
+                Ok(canon) => {
+                    if !canon.starts_with(workspace) {
+                        return Err(format!(
+                            "Permission denied: destination outside workspace: {} (workspace: {})",
+                            path.display(),
+                            workspace.display()
+                        ));
+                    }
+                    if !canon.is_dir() {
+                        return Err(format!(
+                            "Execution failed: not a directory: {} (resolved to {})",
+                            next.display(),
+                            canon.display()
+                        ));
+                    }
+                    current = canon;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    match std::fs::create_dir(&next) {
+                        Ok(()) => {}
+                        Err(create_err)
+                            if create_err.kind() == std::io::ErrorKind::AlreadyExists => {}
+                        Err(create_err) => {
+                            return Err(format!(
+                                "cannot create output directory {}: {create_err}",
+                                next.display()
+                            ));
+                        }
+                    }
+                    let canon = std::fs::canonicalize(&next).map_err(|e| {
+                        format!("cannot create output directory {}: {e}", next.display())
+                    })?;
+                    if !canon.starts_with(workspace) || !canon.is_dir() {
+                        let _ = std::fs::remove_dir(&next);
+                        return Err(format!(
+                            "Permission denied: destination outside workspace: {} (workspace: {})",
+                            path.display(),
+                            workspace.display()
+                        ));
+                    }
+                    current = canon;
+                }
+                Err(e) => {
+                    return Err(format!(
+                        "cannot resolve output directory {}: {e}",
+                        next.display()
+                    ));
+                }
+            }
+        }
+        Ok(current)
+    }
+
     /// Emit a JSON response (`machine`, serialized from `json`) when `--json`
     /// was requested, otherwise render the human summary (`human`). When
     /// `json` is `None` the value is itself the JSON payload and also the
@@ -938,7 +1054,7 @@ fn build_client(config: &GitHubConfig, api_url: Option<&str>) -> Result<GitHubCl
     );
     GitHubClient::build(
         &base,
-        config.token().map(crate::github::config::token_value),
+        config.token().map(crate::github::config::token_zeroizing),
         timeout,
     )
 }
@@ -1598,7 +1714,7 @@ async fn create_cmd(args: IssueCreateArgs) -> ExitCode {
     let mut title = args.title.clone();
     let mut body = args.body.clone();
     if let Some(file) = args.body_file.as_deref() {
-        match read_text_file(file) {
+        match read_text_file(&session, file) {
             Ok(text) => body = Some(text),
             Err(msg) => {
                 if !session.quiet {
@@ -1762,7 +1878,7 @@ async fn edit_cmd(args: IssueEditArgs) -> ExitCode {
         return ExitCode::from(2);
     }
     let body = match args.body_file.as_deref() {
-        Some(file) => match read_text_file(file) {
+        Some(file) => match read_text_file(&session, file) {
             Ok(text) => Some(text),
             Err(msg) => {
                 if !session.quiet {
@@ -2030,12 +2146,18 @@ async fn search_cmd(args: IssueSearchArgs) -> ExitCode {
 }
 
 pub(crate) fn read_comment_text(
+    session: &Session,
     message: Option<&str>,
     file: Option<&PathBuf>,
-    quiet: bool,
 ) -> Result<String, (ExitCode, String)> {
     if let Some(file) = file {
-        let text = std::fs::read_to_string(file).map_err(|e| {
+        let resolved = session.resolve_input(file).map_err(|msg| {
+            (
+                ExitCode::from(1),
+                format!("cannot read --file {}: {msg}", file.display()),
+            )
+        })?;
+        let text = std::fs::read_to_string(&resolved).map_err(|e| {
             (
                 ExitCode::from(1),
                 format!("cannot read --file {}: {e}", file.display()),
@@ -2053,7 +2175,6 @@ pub(crate) fn read_comment_text(
             format!("cannot read comment from stdin: {e}"),
         )
     })?;
-    let _ = quiet;
     Ok(normalize_markdown(buf))
 }
 
@@ -2064,7 +2185,7 @@ fn normalize_markdown(text: String) -> String {
 
 async fn comment_cmd(args: IssueCommentArgs) -> ExitCode {
     let session = ready!(open_session(&args.github, args.json).await, ());
-    let body = match read_comment_text(args.message.as_deref(), args.file.as_ref(), session.quiet) {
+    let body = match read_comment_text(&session, args.message.as_deref(), args.file.as_ref()) {
         Ok(b) => b,
         Err((code, msg)) => {
             if !session.quiet {
@@ -2195,8 +2316,9 @@ async fn labels_cmd(args: IssueLabelsArgs) -> ExitCode {
 
 /// Read a text file safely: relative paths resolve against the cwd, and
 /// absolute paths are allowed (the user explicitly passed --file).
-pub(crate) fn read_text_file(path: &std::path::Path) -> Result<String, String> {
-    std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+pub(crate) fn read_text_file(session: &Session, path: &std::path::Path) -> Result<String, String> {
+    let resolved = session.resolve_input(path)?;
+    std::fs::read_to_string(&resolved).map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
 
 /// Parse an issue number helper used in unit tests.
@@ -2439,20 +2561,32 @@ async fn check_cmd(mut args: GithubCheckArgs, global_repo: Option<String>) -> Ex
     };
     let formatter = make_formatter(args.no_color);
     // The repository is optional here: `check` still reports API/token status
-    // when no GitHub remote can be resolved.
-    let repo = match ToolContext::new(&args.target.workspace) {
+    // when no GitHub remote can be resolved. An *explicit* `--repo` that
+    // cannot be parsed must fail instead of being silently reported as omitted.
+    let explicit_repo = args.target.repo.as_deref();
+    let ctx = ToolContext::new(&args.target.workspace);
+    let config = GitHubConfig::load();
+    let repo = match ctx {
         Ok(ctx) => {
-            let config = GitHubConfig::load();
-            RepositoryResolver::resolve(
-                &ctx,
-                args.target.repo.as_deref(),
-                config.default_repository(),
-            )
-            .ok()
+            match RepositoryResolver::resolve(&ctx, explicit_repo, config.default_repository()) {
+                Ok(repo) => Some(repo),
+                Err(e) if explicit_repo.is_some() => {
+                    if !quiet {
+                        eprintln!("error: {e}");
+                    }
+                    return ExitCode::from(2);
+                }
+                Err(_) => None,
+            }
+        }
+        Err(e) if explicit_repo.is_some() => {
+            if !quiet {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::from(2);
         }
         Err(_) => None,
     };
-    let config = GitHubConfig::load();
     let client = match build_client(&config, args.api_url.as_deref()) {
         Ok(c) => c,
         Err(e) => {

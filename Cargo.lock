@@ -1941,7 +1941,7 @@ dependencies = [
 
 [[package]]
 name = "routerai"
-version = "0.1.5"
+version = "0.1.8"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1968,7 +1968,7 @@ dependencies = [
 
 [[package]]
 name = "routerai-adapters"
-version = "0.1.5"
+version = "0.1.8"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1985,7 +1985,7 @@ dependencies = [
 
 [[package]]
 name = "routerai-cli"
-version = "0.1.5"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "clap",
@@ -2001,7 +2001,7 @@ dependencies = [
 
 [[package]]
 name = "routerai-errors"
-version = "0.1.5"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "serde",
@@ -2025,7 +2025,7 @@ dependencies = [
 
 [[package]]
 name = "routerai-plugin"
-version = "0.1.5"
+version = "0.1.8"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2042,7 +2042,7 @@ dependencies = [
 
 [[package]]
 name = "routerai-security"
-version = "0.1.5"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "serde",
@@ -2054,7 +2054,7 @@ dependencies = [
 
 [[package]]
 name = "routerai-server"
-version = "0.1.5"
+version = "0.1.8"
 dependencies = [
  "async-trait",
  "axum",
@@ -2087,7 +2087,7 @@ dependencies = [
 
 [[package]]
 name = "routerai-skill"
-version = "0.1.5"
+version = "0.1.8"
 dependencies = [
  "routerai-errors",
  "routerai-security",
@@ -2122,7 +2122,7 @@ dependencies = [
 
 [[package]]
 name = "rtools"
-version = "0.1.5"
+version = "0.1.8"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2131,6 +2131,7 @@ dependencies = [
  "clap",
  "csv",
  "futures",
+ "getrandom 0.3.4",
  "git2",
  "globset",
  "hex",
@@ -2157,6 +2158,7 @@ dependencies = [
  "url",
  "walkdir",
  "wiremock",
+ "zeroize",
 ]
 
 [[package]]
@@ -3177,7 +3179,7 @@ checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
 name = "universal-ai"
-version = "0.1.5"
+version = "0.1.8"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3204,7 +3206,7 @@ dependencies = [
 
 [[package]]
 name = "universal-ai-cli"
-version = "0.1.5"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "clap",

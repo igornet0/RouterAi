@@ -11,6 +11,12 @@ Commands:
   sync      Synchronize the file composition of `target` from `source`
   restore   Restore files removed by a previous sync from a backup
   backups   List sync backups
+  create    Create a local branch from HEAD or --base (no checkout unless --checkout)
+  checkout  Switch the working tree to a local branch or an explicit remote/branch
+  rename    Rename a local branch (keeps upstream tracking; remotes unchanged)
+  delete    Delete a local or (with --remote) remote branch
+  track     Configure the upstream (`<remote>/<branch>`) of a local branch
+  publish   Push a local branch to a remote (never forces or overwrites divergence)
   help      Print this message or the help of the given subcommand(s)
 
 Arguments:
@@ -43,6 +49,15 @@ EXAMPLES:
   rtools git branch restore <backup-id>
   rtools git branch backups
 
+BRANCH MANAGEMENT (real Git operations, policy config untouched):
+  rtools git branch create <name> [--base <branch>] [--checkout]
+  rtools git branch checkout <name | remote/branch>
+  rtools git branch rename <old> <new>
+  rtools git branch delete <name> [--remote <remote>] [--force] [--yes]
+  rtools git branch track <remote>/<branch> [--local <branch>] [--force]
+  rtools git branch track <remote>/<branch> [--local <branch>] [--force]
+  rtools git branch publish <name> [--remote <remote>] [--no-set-upstream]
+
 POLICY CONFIG: `.github/branch.toml` (multi-branch, version 1) takes precedence
 per branch over the legacy `.rtools/branch.toml` stored in the branch tree.
 `config discover|generate|import-legacy` are dry-run by default; writing
@@ -50,9 +65,12 @@ requires --apply and explicit confirmation (`--yes` in scripts).
 
 SAFETY: sync always computes a plan first; files are removed only after explicit
 confirmation (type 'yes' in a TTY, or pass --yes). --force applies despite a dirty
-working tree and requires a second confirmation.
+working tree and requires a second confirmation. Branch management never
+stashes or discards uncommitted changes, delete refuses the current branch and
+unmerged branches without --force, publish never force-pushes, and no branch
+management command reads or modifies branch policy files.
 
 Exit codes:
   0  success
-  1  runtime error (io, git, domain error)
-  2  invalid arguments / unsupported format / validation or policy conflict
+  1  runtime error (io, git, network/remote failure)
+  2  invalid arguments / unsupported format / refused operation / validation or policy conflict

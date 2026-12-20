@@ -17,9 +17,16 @@ use crate::github::repo::GitHubRepository;
 
 use super::types::{
     workflow_matches, ActionsWorkflowDetailJson, ActionsWorkflowJson, ActionsWorkflowStateJson,
-    GhWorkflow, GhWorkflowRun, GhWorkflowsResponse,
+    GhWorkflow, GhWorkflowRun, GhWorkflowRunsResponse, GhWorkflowsResponse,
 };
 use super::ActionsService;
+
+/// Maximum number of workflow YAML files fetched concurrently by
+/// [`ActionsService::list_workflows`].
+const WORKFLOW_YAML_CONCURRENCY: usize = 8;
+
+/// Maximum number of per-workflow "latest run" lookups in flight at once.
+const WORKFLOW_RUNS_CONCURRENCY: usize = 8;
 
 /// Parse the trigger event names out of a workflow `on:` value.
 ///
@@ -350,31 +357,98 @@ impl ActionsService {
     }
 
     /// Most recent run per workflow ID (best effort, for "last activity").
+    ///
+    /// Starts from a single page of newest repository runs. Workflows that do
+    /// not appear there (they have no recent runs) are resolved with one
+    /// `per_page=1` request per workflow. This keeps the request count linear
+    /// in the number of workflows instead of paginating through the entire
+    /// repository run history (which can be hundreds of pages on busy repos)
+    /// and never depends on how many workflows the single runs page mentions.
     async fn latest_runs_by_workflow(
         &self,
         repo: &GitHubRepository,
+        workflows: &[GhWorkflow],
     ) -> std::collections::HashMap<u64, GhWorkflowRun> {
+        use futures::StreamExt;
+
         let mut out: std::collections::HashMap<u64, GhWorkflowRun> =
             std::collections::HashMap::new();
         let path = self.repo_path(repo, "/actions/runs");
-        let query = vec![("per_page".to_string(), "100".to_string())];
-        if let Ok(runs) = self
+        let query = vec![
+            ("per_page".to_string(), "100".to_string()),
+            ("page".to_string(), "1".to_string()),
+        ];
+        // Recent runs: only the newest page (up to 100 runs) is read; older
+        // pages are covered by the per-workflow lookups below.
+        if let Ok(page) = self
             .client
-            .get_paginated_objects::<super::types::GhWorkflowRunsResponse, GhWorkflowRun>(
-                &path,
-                &query,
-                None,
-                |p| p.workflow_runs,
-            )
+            .get_first_page::<GhWorkflowRunsResponse>(&path, &query)
             .await
         {
-            for run in runs {
+            for run in page.workflow_runs {
                 if let Some(wid) = run.workflow_id {
                     out.entry(wid).or_insert(run);
                 }
             }
         }
+        let missing: Vec<&GhWorkflow> = workflows
+            .iter()
+            .filter(|w| !out.contains_key(&w.id))
+            .collect();
+        // `GH-1`: one request per still-missing workflow, made in parallel.
+        // Each response carries at most ONE run (`per_page=1`), and because
+        // more pages exist GitHub adds a `Link: rel="next"` header. The
+        // request goes through `get_page`, which reads only this single page
+        // and never follows `Link` — following it would walk the workflow's
+        // entire run history one run per request.
+        let resolved: Vec<(u64, Option<GhWorkflowRun>)> = futures::stream::iter(missing)
+            .map(|w| async move {
+                let path = self.repo_path(repo, &format!("/actions/workflows/{}/runs", w.id));
+                let query = vec![
+                    ("per_page".to_string(), "1".to_string()),
+                    ("page".to_string(), "1".to_string()),
+                ];
+                let run = self
+                    .client
+                    .get_first_page::<GhWorkflowRunsResponse>(&path, &query)
+                    .await
+                    .ok()
+                    .and_then(|p| p.workflow_runs.into_iter().next());
+                (w.id, run)
+            })
+            .buffered(WORKFLOW_RUNS_CONCURRENCY)
+            .collect()
+            .await;
+        for (id, run) in resolved {
+            if let Some(run) = run {
+                out.insert(id, run);
+            }
+        }
         out
+    }
+
+    /// Fill in any timestamp missing from a workflow's `last_run`. The list
+    /// endpoints this module uses return trimmed run objects that carry the
+    /// run ID but may omit `created_at`/`updated_at` (GitHub's real
+    /// `/actions/runs` payload omits `updated_at` in some responses and a bare
+    /// run reference can carry neither), while `workflow_to_json` exposes
+    /// `last_run_at` built from those timestamps. When either is absent the
+    /// full run is fetched by ID once (`GET /actions/runs/{run_id}`).
+    async fn hydrate_last_run(
+        &self,
+        repo: &GitHubRepository,
+        last: Option<GhWorkflowRun>,
+    ) -> Option<GhWorkflowRun> {
+        let run = last?;
+        if run.updated_at.is_some() && run.created_at.is_some() {
+            return Some(run);
+        }
+        let path = self.repo_path(repo, &format!("/actions/runs/{}", run.id));
+        self.client
+            .get_json::<GhWorkflowRun>(&path, &[])
+            .await
+            .ok()
+            .or(Some(run))
     }
 
     /// List workflows (enriched with events and last activity).
@@ -387,15 +461,36 @@ impl ActionsService {
             .client
             .get_json(&path, &[("per_page".into(), "100".into())])
             .await?;
-        let latest = self.latest_runs_by_workflow(repo).await;
+        // The latest-runs lookup and the per-workflow YAML reads are
+        // independent: run them concurrently and bound the YAML fan-out so a
+        // repository with dozens of workflows does not serialize one network
+        // round-trip per file. `buffered` preserves the listing order.
+        let latest = self.latest_runs_by_workflow(repo, &resp.workflows).await;
+        // Hydrate any timestamp-less latest run in parallel, then read the
+        // YAML files in parallel; both are bounded and order-preserving.
+        use futures::StreamExt;
+        let runs: Vec<Option<GhWorkflowRun>> = futures::stream::iter(
+            resp.workflows
+                .iter()
+                .map(|w| self.hydrate_last_run(repo, latest.get(&w.id).cloned())),
+        )
+        .buffered(WORKFLOW_YAML_CONCURRENCY)
+        .collect()
+        .await;
+        let yaml_files: Vec<Option<Value>> = futures::stream::iter(
+            resp.workflows
+                .iter()
+                .map(|w| async move { self.fetch_workflow_yaml(repo, &w.path).await }),
+        )
+        .buffered(WORKFLOW_YAML_CONCURRENCY)
+        .collect()
+        .await;
         let mut items = Vec::with_capacity(resp.workflows.len());
-        for w in &resp.workflows {
-            let events = self
-                .fetch_workflow_yaml(repo, &w.path)
-                .await
+        for ((w, file), last) in resp.workflows.iter().zip(yaml_files).zip(runs) {
+            let events = file
                 .map(|f| workflow_events_from_file(&f))
                 .unwrap_or_default();
-            items.push(workflow_to_json(w, events, latest.get(&w.id)));
+            items.push(workflow_to_json(w, events, last.as_ref()));
         }
         Ok(items)
     }
@@ -453,8 +548,13 @@ impl ActionsService {
             .await
             .map(|f| workflow_events_from_file(&f))
             .unwrap_or_default();
-        let latest = self.latest_runs_by_workflow(repo).await;
-        let item = workflow_to_json(&w, events, latest.get(&w.id));
+        let latest = self
+            .latest_runs_by_workflow(repo, std::slice::from_ref(&w))
+            .await;
+        let last = self
+            .hydrate_last_run(repo, latest.get(&w.id).cloned())
+            .await;
+        let item = workflow_to_json(&w, events, last.as_ref());
         Ok(ActionsWorkflowDetailJson {
             repository: repo.full_name(),
             workflow: item,
@@ -483,8 +583,13 @@ impl ActionsService {
             .await
             .map(|f| workflow_events_from_file(&f))
             .unwrap_or_default();
-        let latest = self.latest_runs_by_workflow(repo).await;
-        let item = workflow_to_json(&refreshed, events, latest.get(&refreshed.id));
+        let latest = self
+            .latest_runs_by_workflow(repo, std::slice::from_ref(&refreshed))
+            .await;
+        let last = self
+            .hydrate_last_run(repo, latest.get(&refreshed.id).cloned())
+            .await;
+        let item = workflow_to_json(&refreshed, events, last.as_ref());
         Ok(ActionsWorkflowStateJson {
             repository: repo.full_name(),
             action: verb.to_string(),

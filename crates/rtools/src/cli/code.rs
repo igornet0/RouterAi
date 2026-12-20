@@ -121,6 +121,10 @@ pub struct CodeLintArgs {
     pub kind: String,
     #[arg(long, default_value_t = 120)]
     pub timeout_seconds: u64,
+    /// FEATURE-06: treat warnings as errors — exit 1 when any warning is found
+    /// (default exit code is 1 only when there are errors).
+    #[arg(long)]
+    pub deny_warnings: bool,
     #[command(flatten)]
     pub common: CommonArgs,
 }
@@ -158,7 +162,7 @@ fn lint_cmd(args: CodeLintArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let exit = if report.summary.errors > 0 {
+    let exit = if report.summary.errors > 0 || (args.deny_warnings && report.summary.warnings > 0) {
         ExitCode::from(1)
     } else {
         ExitCode::SUCCESS

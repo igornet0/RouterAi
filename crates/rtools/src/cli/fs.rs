@@ -18,7 +18,7 @@ use crate::filesystem::write::{write_file, FsWriteOptions, WriteMode};
 
 #[derive(Debug, Subcommand)]
 #[command(
-    after_help = "hint: tree scanning is available as `rtools tree` (or `rtools project tree`).\n\nExit codes:\n  0  success\n  1  runtime error (io, parse, domain error)\n  2  invalid arguments / unsupported format (incl. deprecated features)"
+    after_help = "hint: tree scanning is available as `rtools tree` (or `rtools project tree` via the filesystem.tree agent tool).\n\nExit codes:\n  0  success\n  1  runtime error (io, parse, domain error)\n  2  invalid arguments / unsupported format (incl. deprecated features)"
 )]
 pub enum FsCmd {
     /// Read a file (whole / by line range / by byte range).
@@ -31,16 +31,36 @@ pub enum FsCmd {
     Patch(FsPatchArgs),
     /// Delete a file or directory.
     Delete(FsDeleteArgs),
-    /// Deprecated: use `rtools search text` instead.
+    /// Deprecated: use `rtools search text` instead (delegates to it).
     Search(FsSearchArgs),
 }
 
-/// Args for the deprecated `fs search` stub (D1).
+/// Args for the deprecated `fs search` alias (D1 / FEATURE-02): same surface
+/// as `rtools search text`; prints a deprecation warning to stderr and
+/// delegates to `search text`.
 #[derive(Debug, Args)]
-#[command(after_help = "Deprecated: use `rtools search text` instead.")]
+#[command(
+    after_help = "Deprecated: use `rtools search text` instead (same flags; this alias delegates to it)."
+)]
 pub struct FsSearchArgs {
-    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-    pub rest: Vec<String>,
+    /// Regex pattern.
+    pub pattern: String,
+    #[arg(default_value = ".")]
+    pub path: String,
+    #[arg(long, value_name = "GLOBS")]
+    pub include: Vec<String>,
+    #[arg(short = 'I', long = "exclude", value_name = "REGEX")]
+    pub exclude: Vec<String>,
+    #[arg(short = 'i', long)]
+    pub case_insensitive: bool,
+    #[arg(long, default_value_t = 1000)]
+    pub max_results: u64,
+    #[arg(long, default_value_t = 0)]
+    pub context_before: u64,
+    #[arg(long, default_value_t = 0)]
+    pub context_after: u64,
+    #[command(flatten)]
+    pub common: CommonArgs,
 }
 
 pub fn run(cmd: FsCmd) -> ExitCode {
@@ -50,9 +70,26 @@ pub fn run(cmd: FsCmd) -> ExitCode {
         FsCmd::Write(a) => write_cmd(a),
         FsCmd::Patch(a) => patch_cmd(a),
         FsCmd::Delete(a) => delete_cmd(a),
-        FsCmd::Search(_) => {
-            eprintln!("warning: `rtools fs search` is deprecated; use `rtools search text`");
-            ExitCode::SUCCESS
+        FsCmd::Search(a) => {
+            if !a.common.quiet {
+                eprintln!("warning: `rtools fs search` is deprecated; use `rtools search text`");
+            }
+            // FEATURE-02: delegate to `search text` with the same flags. Pass
+            // the raw user flags through so clap-level parse errors and
+            // `--help` behave exactly like `search text`.
+            crate::cli::search::run(crate::cli::search::SearchCmd::Text(
+                crate::cli::search::SearchTextArgs {
+                    pattern: a.pattern,
+                    path: a.path,
+                    include: a.include,
+                    exclude: a.exclude,
+                    case_insensitive: a.case_insensitive,
+                    max_results: a.max_results,
+                    context_before: a.context_before,
+                    context_after: a.context_after,
+                    common: a.common,
+                },
+            ))
         }
     }
 }
