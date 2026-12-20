@@ -403,12 +403,102 @@ pub(crate) fn parse_wire_usage(u: &Value) -> Option<Usage> {
     Some(usage)
 }
 
-/// Events carried by one OpenAI-style SSE chunk. `finished` records that a
-/// choice has reported its `finish_reason` (state across chunks).
+/// One tool call being assembled from streaming fragments.
+#[derive(Debug, Default, Clone)]
+struct PartialToolCall {
+    id: Option<String>,
+    call_type: Option<String>,
+    name: String,
+    arguments: String,
+}
+
+impl PartialToolCall {
+    /// Fold a `delta.tool_calls[]` fragment into this call. Fragments are keyed
+    /// by `index`; the first usually carries `id` + function `name`, later ones
+    /// only `arguments` text. Repeated/complete fields are tolerated.
+    fn merge(&mut self, call: &Value) {
+        if let Some(id) = call
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            self.id = Some(id.to_string());
+        }
+        if let Some(kind) = call
+            .get("type")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            self.call_type = Some(kind.to_string());
+        }
+        let Some(function) = call.get("function") else {
+            return;
+        };
+        if let Some(name) = function
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            if self.name.is_empty() || name.starts_with(&self.name) {
+                self.name = name.to_string();
+            } else if !self.name.ends_with(name) {
+                self.name.push_str(name);
+            }
+        }
+        match function.get("arguments") {
+            Some(Value::String(fragment)) => self.arguments.push_str(fragment),
+            Some(Value::Null) | None => {}
+            // Gateways that send a complete arguments object in one fragment.
+            Some(other) => self.arguments.push_str(&other.to_string()),
+        }
+    }
+
+    /// Finish assembly. Returns `None` when no function name was ever seen.
+    fn finish(self, index: usize) -> Option<ToolCall> {
+        if self.name.is_empty() {
+            return None;
+        }
+        Some(ToolCall {
+            id: self
+                .id
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("call_{index}")),
+            call_type: self.call_type.unwrap_or_else(|| "function".into()),
+            function: FunctionCall {
+                name: self.name,
+                arguments: self.arguments,
+            },
+        })
+    }
+}
+
+/// Accumulated state across OpenAI-compatible SSE chunks.
+#[derive(Debug, Default)]
+struct OpenAiStreamState {
+    /// A choice has reported its `finish_reason`.
+    finished: bool,
+    /// Tool calls keyed by wire `index`.
+    calls: std::collections::BTreeMap<usize, PartialToolCall>,
+}
+
+impl OpenAiStreamState {
+    /// Flush every assembled tool call in index order, resetting the buffer.
+    fn flush_calls(&mut self) -> Vec<AiResult<StreamEvent>> {
+        std::mem::take(&mut self.calls)
+            .into_iter()
+            .filter_map(|(index, call)| call.finish(index))
+            .map(|call| Ok(StreamEvent::ToolCall { call }))
+            .collect()
+    }
+}
+
+/// Events carried by one OpenAI-style SSE chunk. `state` accumulates tool-call
+/// fragments and records that a choice has reported its `finish_reason`
+/// (tool calls are emitted once complete, on the finishing chunk or `[DONE]`).
 fn parse_stream_chunk(
     v: &Value,
     provider: &ProviderId,
-    finished: &mut bool,
+    state: &mut OpenAiStreamState,
 ) -> Vec<AiResult<StreamEvent>> {
     let mut out = Vec::new();
     if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
@@ -434,11 +524,11 @@ fn parse_stream_chunk(
         .get("choices")
         .and_then(|c| c.as_array())
         .and_then(|a| a.first());
-    if choice
+    let finishing = choice
         .and_then(|c| c.get("finish_reason"))
-        .is_some_and(|f| !f.is_null())
-    {
-        *finished = true;
+        .is_some_and(|f| !f.is_null());
+    if finishing {
+        state.finished = true;
     }
     // Non-final chunks carry `"usage": null` when include_usage is on. Usage is
     // final only once generation finished: OpenAI sends it in a chunk without
@@ -446,7 +536,7 @@ fn parse_stream_chunk(
     // unfinished choice is a running count (continuous usage stats); forwarding
     // it would let a dropped stream be charged that partial count instead of its
     // reservation.
-    if choice.is_none() || *finished {
+    if choice.is_none() || state.finished {
         if let Some(usage) = v.get("usage").and_then(parse_wire_usage) {
             out.push(Ok(StreamEvent::Usage { usage }));
         }
@@ -462,17 +552,23 @@ fn parse_stream_chunk(
                 }));
             }
         }
-        // TODO(streaming-tool-calls): OpenAI streams tool calls as fragments keyed
-        // by `index` (id/name first, then partial `arguments`). This forwards only
-        // chunks that parse as a whole call; incremental accumulation is not
-        // implemented yet, so agents use the non-streaming tool loop.
+        // OpenAI streams tool calls as fragments keyed by `index`: the first
+        // fragment carries `id` + function `name`, later ones append partial
+        // `arguments` JSON. Accumulate them and flush complete calls once the
+        // choice finishes (or on the terminal `[DONE]` marker).
         if let Some(calls) = delta.get("tool_calls").and_then(|t| t.as_array()) {
-            for call in calls {
-                if let Ok(tc) = serde_json::from_value::<ToolCall>(call.clone()) {
-                    out.push(Ok(StreamEvent::ToolCall { call: tc }));
-                }
+            for (position, call) in calls.iter().enumerate() {
+                let index = call
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .map(|i| i as usize)
+                    .unwrap_or(position);
+                state.calls.entry(index).or_default().merge(call);
             }
         }
+    }
+    if finishing {
+        out.extend(state.flush_calls());
     }
     out
 }
@@ -639,19 +735,25 @@ impl Provider for OpenAICompatible {
         }
 
         let provider = self.provider_id.clone();
-        Ok(sse_stream(response, false, move |finished, event| {
-            if event.data.trim() == "[DONE]" {
-                return (vec![Ok(StreamEvent::Done)], true);
-            }
-            match sse_json(event) {
-                Ok(v) => {
-                    let events = parse_stream_chunk(&v, &provider, finished);
-                    let failed = events.iter().any(Result::is_err);
-                    (events, failed)
+        Ok(sse_stream(
+            response,
+            OpenAiStreamState::default(),
+            move |state, event| {
+                if event.data.trim() == "[DONE]" {
+                    let mut events = state.flush_calls();
+                    events.push(Ok(StreamEvent::Done));
+                    return (events, true);
                 }
-                Err(err) => (vec![Err(err)], true),
-            }
-        }))
+                match sse_json(event) {
+                    Ok(v) => {
+                        let events = parse_stream_chunk(&v, &provider, state);
+                        let failed = events.iter().any(Result::is_err);
+                        (events, failed)
+                    }
+                    Err(err) => (vec![Err(err)], true),
+                }
+            },
+        ))
     }
 
     async fn health(&self) -> AiResult<HealthStatus> {

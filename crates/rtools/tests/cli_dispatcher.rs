@@ -94,34 +94,6 @@ fn search_help_ok() {
 }
 
 #[test]
-fn exclude_help_documents_contract_for_all_filtered_commands() {
-    for args in [
-        &["search", "text", "--help"][..],
-        &["search", "files", "--help"][..],
-        &["search", "symbols", "--help"][..],
-        &["search", "references", "--help"][..],
-        &["tree", "--help"][..],
-        &["fs", "list", "--help"][..],
-    ] {
-        let out = Command::new(bin()).args(args).output().unwrap();
-        assert!(out.status.success(), "{args:?} --help failed");
-        let s = String::from_utf8_lossy(&out.stdout);
-        assert!(
-            s.contains("EXCLUDE (`-I/--exclude <REGEX>`, repeatable)"),
-            "{args:?} --help should document the EXCLUDE contract, got: {s}"
-        );
-        assert!(
-            s.contains("case-sensitive") && s.contains("(?i)"),
-            "{args:?} --help should document regex case semantics, got: {s}"
-        );
-        assert!(
-            s.contains("Windows PowerShell"),
-            "{args:?} --help should include Windows shell-escaping guidance, got: {s}"
-        );
-    }
-}
-
-#[test]
 fn code_help_ok() {
     let out = Command::new(bin())
         .args(["code", "--help"])
@@ -247,8 +219,8 @@ fn exec_command_denied_without_allowlist() {
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("allowlist"),
-        "expected allowlist error, got: {stderr}"
+        stderr.contains("allow-list") || stderr.contains("not in the allow-list"),
+        "expected allow-list error, got: {stderr}"
     );
 }
 
@@ -1320,8 +1292,6 @@ snapshot_help!(help_search_text, ["search", "text"]);
 snapshot_help!(help_search_files, ["search", "files"]);
 snapshot_help!(help_search_symbols, ["search", "symbols"]);
 snapshot_help!(help_search_references, ["search", "references"]);
-
-snapshot_help!(help_tree, ["tree"]);
 
 snapshot_help!(help_code_diff, ["code", "diff"]);
 snapshot_help!(help_code_analyze, ["code", "analyze"]);

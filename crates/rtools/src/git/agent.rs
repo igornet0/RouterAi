@@ -12,6 +12,9 @@ use super::changes::{git_changes, GitChangesOptions};
 use super::commit::{git_commit, GitCommitOptions};
 use super::diff::{git_diff, GitDiffOptions};
 use super::log::{git_log, GitLogOptions};
+use super::ops::{
+    git_add, git_checkout, git_show, GitAddOptions, GitCheckoutOptions, GitShowOptions,
+};
 use super::status::{git_status, GitStatusOptions};
 
 pub struct StatusTool;
@@ -287,6 +290,131 @@ impl AgentTool for CommitTool {
         let report = tokio::task::spawn_blocking(move || git_commit(&ctx, opts))
             .await
             .map_err(|e| ToolError::Execution(format!("git.commit task: {e}")))?
+            .map_err(ToolError::from)?;
+        serde_json::to_value(&report).map_err(|e| ToolError::Execution(format!("serialize: {e}")))
+    }
+    fn category(&self) -> ToolCategory {
+        ToolCategory::Git
+    }
+    fn required_permissions(&self) -> Permissions {
+        Permissions::git_write()
+    }
+}
+
+pub struct AddTool;
+
+#[async_trait]
+impl AgentTool for AddTool {
+    fn name(&self) -> &'static str {
+        "git.add"
+    }
+    fn description(&self) -> &'static str {
+        "Stage one or more workspace files in the git index. Requires GitWrite permission. \
+         Secret files and paths outside the workspace are rejected."
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "path": { "type": "string", "default": "." },
+                "files": { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+            },
+            "required": ["files"]
+        })
+    }
+    async fn execute(&self, input: Value, context: &ToolContext) -> ToolResult<Value> {
+        let opts: GitAddOptions = serde_json::from_value(input)
+            .map_err(|e| ToolError::InvalidArguments(e.to_string()))?;
+        let ctx = context.clone();
+        let report = tokio::task::spawn_blocking(move || git_add(&ctx, opts))
+            .await
+            .map_err(|e| ToolError::Execution(format!("git.add task: {e}")))?
+            .map_err(ToolError::from)?;
+        serde_json::to_value(&report).map_err(|e| ToolError::Execution(format!("serialize: {e}")))
+    }
+    fn category(&self) -> ToolCategory {
+        ToolCategory::Git
+    }
+    fn required_permissions(&self) -> Permissions {
+        Permissions::git_write()
+    }
+}
+
+pub struct ShowTool;
+
+#[async_trait]
+impl AgentTool for ShowTool {
+    fn name(&self) -> &'static str {
+        "git.show"
+    }
+    fn description(&self) -> &'static str {
+        "Show a commit (metadata, changed files, patch) or a file at a revision. \
+         `ref` defaults to HEAD; pass `file` to return the blob content at that revision."
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "path": { "type": "string", "default": "." },
+                "ref": { "type": "string", "default": "HEAD" },
+                "file": { "type": "string" },
+                "max_bytes": { "type": "integer", "minimum": 0 }
+            }
+        })
+    }
+    async fn execute(&self, input: Value, context: &ToolContext) -> ToolResult<Value> {
+        let opts: GitShowOptions = serde_json::from_value(input)
+            .map_err(|e| ToolError::InvalidArguments(e.to_string()))?;
+        let ctx = context.clone();
+        let report = tokio::task::spawn_blocking(move || git_show(&ctx, opts))
+            .await
+            .map_err(|e| ToolError::Execution(format!("git.show task: {e}")))?
+            .map_err(ToolError::from)?;
+        serde_json::to_value(&report).map_err(|e| ToolError::Execution(format!("serialize: {e}")))
+    }
+    fn category(&self) -> ToolCategory {
+        ToolCategory::Git
+    }
+    fn required_permissions(&self) -> Permissions {
+        Permissions::read()
+    }
+}
+
+pub struct CheckoutTool;
+
+#[async_trait]
+impl AgentTool for CheckoutTool {
+    fn name(&self) -> &'static str {
+        "git.checkout"
+    }
+    fn description(&self) -> &'static str {
+        "Switch to an existing branch (or commit) or create a new branch with `create=true`. \
+         Requires GitWrite permission. Refuses to switch when the working tree has \
+         uncommitted changes unless `force=true`."
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "path": { "type": "string", "default": "." },
+                "branch": { "type": "string" },
+                "create": { "type": "boolean", "default": false },
+                "start_point": { "type": "string" },
+                "force": { "type": "boolean", "default": false }
+            },
+            "required": ["branch"]
+        })
+    }
+    async fn execute(&self, input: Value, context: &ToolContext) -> ToolResult<Value> {
+        let opts: GitCheckoutOptions = serde_json::from_value(input)
+            .map_err(|e| ToolError::InvalidArguments(e.to_string()))?;
+        let ctx = context.clone();
+        let report = tokio::task::spawn_blocking(move || git_checkout(&ctx, opts))
+            .await
+            .map_err(|e| ToolError::Execution(format!("git.checkout task: {e}")))?
             .map_err(ToolError::from)?;
         serde_json::to_value(&report).map_err(|e| ToolError::Execution(format!("serialize: {e}")))
     }

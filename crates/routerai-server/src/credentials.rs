@@ -18,18 +18,50 @@ pub struct CredentialsFile {
 }
 
 /// Data directory for secrets + metadata.
+///
+/// Resolution order: `ROUTERAI_DATA_DIR`, then the platform convention
+/// (`~/Library/Application Support/routerai` on macOS, `$XDG_DATA_HOME/routerai`
+/// or `~/.local/share/routerai` on Linux, `%APPDATA%\routerai` on Windows),
+/// falling back to `./.routerai`.
 pub fn data_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("ROUTERAI_DATA_DIR") {
-        return PathBuf::from(dir);
+        if !dir.trim().is_empty() {
+            return PathBuf::from(dir);
+        }
     }
-    dirs_fallback()
+    platform_data_dir().unwrap_or_else(|| PathBuf::from(".routerai"))
 }
 
-fn dirs_fallback() -> PathBuf {
-    if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home).join(".routerai");
+fn platform_data_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME").map(PathBuf::from).map(|home| {
+            home.join("Library")
+                .join("Application Support")
+                .join("routerai")
+        })
     }
-    PathBuf::from(".routerai")
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
+            if !xdg.is_empty() {
+                return Some(PathBuf::from(xdg).join("routerai"));
+            }
+        }
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .map(|home| home.join(".local").join("share").join("routerai"))
+    }
+    #[cfg(windows)]
+    {
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .map(|appdata| appdata.join("routerai"))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        None
+    }
 }
 
 /// Encrypted secret store (AES-256-GCM, owner-only file).

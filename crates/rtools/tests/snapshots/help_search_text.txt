@@ -20,23 +20,7 @@ Options:
   -h, --help                             Print help
 
 INCLUDE: no default file filter — pass `--include <GLOBS>` to restrict (e.g. `*.rs`).
-EXCLUDE (`-I/--exclude <REGEX>`, repeatable): each expression is used as-is
-(never rewritten or stripped) and must match a whole candidate, i.e. it behaves as if
-wrapped in `^(?:...)$`. Candidates use `/` separators on every platform: the full
-relative path; every parent directory prefix ending in `/` (e.g. `target/`); the
-full path plus `/` for directories; and any single path component, with `/` appended
-for directories. Consequences: `target` or `target/` excludes every directory named
-`target` at any depth; `^src/target/` pins a path; `vendor/` matches any `vendor`
-directory. `.` and other regex metacharacters keep their regex meaning (`\.git`
-matches a literal `.git`). Patterns are case-sensitive; use `(?i)` to ignore case.
-An empty pattern matches nothing; an invalid regex is an error. Quote patterns in
-your shell. On Windows PowerShell, single quotes prevent `|` from being a pipeline.
-
-Examples (Unix / Windows PowerShell):
-  rtools search text TODO src -I 'target/'
-  rtools search text TODO src -I 'target/|\.git/'
-  rtools search text TODO src -I 'vendor/' -I 'build/'
-  rtools search text TODO src -I '^src/generated/'
+EXCLUDE: `-I/--exclude <REGEX>` restricts further.
 
 Exit codes:
   0  success

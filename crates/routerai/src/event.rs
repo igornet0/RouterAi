@@ -96,6 +96,11 @@ impl EventBus {
         }
     }
 
+    /// Configured history / broadcast capacity.
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
     /// Emit and retain in history.
     pub async fn emit(&self, event: Event) -> Result<Event> {
         {
@@ -133,6 +138,11 @@ impl EventBus {
     /// Subscribe to live events.
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.tx.subscribe()
+    }
+
+    /// Current number of live subscribers (including lagged receivers not yet dropped).
+    pub fn subscriber_count(&self) -> usize {
+        self.tx.receiver_count()
     }
 
     /// Recent history (newest last).

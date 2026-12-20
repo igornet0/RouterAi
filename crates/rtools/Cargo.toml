@@ -16,7 +16,7 @@ tempfile = "3"
 wiremock = { workspace = true }
 
 [dependencies]
-routerai-errors = { path = "../routerai-errors" }
+routerai-security = { path = "../routerai-security" }
 anyhow = "1.0.104"
 async-trait.workspace = true
 bytes.workspace = true
@@ -32,7 +32,6 @@ petgraph = "0.8.3"
 proc-macro2 = { version = "1", features = ["span-locations"] }
 regex = "1.13.1"
 reqwest = { workspace = true }
-schemars = "1.2.3"
 secrecy.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
@@ -44,7 +43,9 @@ tiktoken-rs = "0.12.1"
 tokio = { workspace = true, features = ["full"] }
 toml.workspace = true
 tracing.workspace = true
-tracing-subscriber = { workspace = true, features = ["env-filter"] }
 unicode-width = "0.2"
 url = "2"
 walkdir = "2.5.0"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

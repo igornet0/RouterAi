@@ -1,46 +1,58 @@
 //! ShellPolicy — allowlist + denylist + workspace cwd + env sanitize.
+//!
+//! Thin adapter around [`routerai_security::CommandGuard`]: the guard owns the
+//! binary allow/deny lists, deny patterns, URL/SSRF checks, workspace
+//! containment and environment sanitization.
 
 use std::collections::HashSet;
 use std::path::Path;
 
+use routerai_security::{CommandGuard, CommandGuardError};
+
 use super::error::ExecError;
 
-const DENY_SUBSTRINGS: &[&str] = &[
-    "rm -rf /",
-    "rm -rf ~",
-    "mkfs",
-    "dd of=/dev/",
-    ":(){:|:&};:",
-    "chmod -R 777 /",
-    "sudo",
-    "su -",
-    "shutdown",
-    "reboot",
-    "curl -s",
-    "curl -fs",
-    "wget -q",
-    "wget -O -",
-    "> /dev/sd",
-    "> /etc/",
-];
-
 pub struct ShellPolicy {
+    guard: CommandGuard,
     allowed: HashSet<String>,
 }
 
 impl ShellPolicy {
-    /// Build from `RTOOLS_ALLOW_CMDS` env (comma-separated). Default empty.
+    fn from_guard(guard: CommandGuard) -> Self {
+        let allowed: HashSet<String> = guard.allowed().iter().cloned().collect();
+        Self { guard, allowed }
+    }
+
+    /// Build from `RTOOLS_ALLOW_CMDS` env (comma-separated). Default empty
+    /// (deny all) — preserves CLI semantics.
     pub fn from_env() -> Self {
-        let mut allowed = HashSet::new();
+        let mut items = Vec::new();
         if let Ok(env) = std::env::var("RTOOLS_ALLOW_CMDS") {
             for s in env.split(',') {
                 let s = s.trim();
                 if !s.is_empty() {
-                    allowed.insert(s.to_string());
+                    items.push(s.to_string());
                 }
             }
         }
-        Self { allowed }
+        Self::from_guard(CommandGuard::new(items))
+    }
+
+    /// Developer-agent policy: `RTOOLS_ALLOW_CMDS` when set (non-empty),
+    /// otherwise [`CommandGuard::agent_default`].
+    pub fn for_agent() -> Self {
+        let env_items: Vec<String> = std::env::var("RTOOLS_ALLOW_CMDS")
+            .map(|env| {
+                env.split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if env_items.is_empty() {
+            Self::from_guard(CommandGuard::agent_default())
+        } else {
+            Self::from_guard(CommandGuard::new(env_items))
+        }
     }
 
     /// Build from an explicit list (CLI `--allow-cmd`).
@@ -49,8 +61,12 @@ impl ShellPolicy {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        let allowed: HashSet<String> = items.into_iter().map(Into::into).collect();
-        Self { allowed }
+        Self::from_guard(CommandGuard::new(items))
+    }
+
+    /// Underlying guard.
+    pub fn guard(&self) -> &CommandGuard {
+        &self.guard
     }
 
     pub fn allowed_commands(&self) -> &HashSet<String> {
@@ -58,53 +74,60 @@ impl ShellPolicy {
     }
 
     pub fn validate(&self, argv: &[String], cwd: &Path, workspace: &Path) -> Result<(), ExecError> {
-        if argv.is_empty() {
-            return Err(ExecError::InvalidArgument("empty command".into()));
-        }
-        let bin = &argv[0];
-        let bin_name = Path::new(bin)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .ok_or_else(|| ExecError::InvalidArgument(format!("invalid binary path: {bin}")))?;
-        if self.allowed.is_empty() || !self.allowed.contains(bin_name) {
-            return Err(ExecError::PermissionDenied(format!(
-                "binary {bin_name:?} not in allowlist; set --allow-cmd or RTOOLS_ALLOW_CMDS"
-            )));
-        }
-        let joined = argv.join(" ");
-        for pat in DENY_SUBSTRINGS {
-            if joined.contains(pat) {
-                return Err(ExecError::PermissionDenied(format!(
-                    "command matches denylist pattern: {pat:?}"
-                )));
-            }
-        }
-        let canon = std::fs::canonicalize(cwd)?;
-        let canon_ws = std::fs::canonicalize(workspace)?;
-        if !canon.starts_with(&canon_ws) {
-            return Err(ExecError::OutsideWorkspace(
-                cwd.to_string_lossy().into_owned(),
-            ));
-        }
-        Ok(())
+        self.guard
+            .validate(argv, cwd, Some(workspace))
+            .map_err(guard_error_to_exec)
     }
 
     pub fn should_sanitize_env(&self, key: &str) -> bool {
-        if ["AWS_", "AZURE_", "GOOGLE_", "SSH_"]
-            .iter()
-            .any(|p| key.starts_with(p))
-        {
-            return true;
-        }
-        if ["_TOKEN", "_KEY", "_SECRET"]
-            .iter()
-            .any(|s| key.ends_with(s))
-        {
-            return true;
-        }
-        matches!(
-            key,
-            "ROUTERAI_SECRETS_KEY" | "GITHUB_TOKEN" | "OPENAI_API_KEY" | "ANTHROPIC_API_KEY"
-        )
+        routerai_security::should_sanitize_env(key)
+    }
+}
+
+fn guard_error_to_exec(err: CommandGuardError) -> ExecError {
+    match err {
+        CommandGuardError::InvalidArgument(msg) => ExecError::InvalidArgument(msg),
+        CommandGuardError::Denied(msg) => ExecError::PermissionDenied(msg),
+        CommandGuardError::OutsideWorkspace(msg) => ExecError::OutsideWorkspace(msg),
+        CommandGuardError::UnsafeUrl(msg) => ExecError::PermissionDenied(msg),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn from_env_empty_denies_all() {
+        // The test process may have RTOOLS_ALLOW_CMDS unset (default) — an
+        // explicit with_allowed(empty) must deny everything regardless.
+        let policy = ShellPolicy::with_allowed(Vec::<String>::new());
+        let err = policy
+            .validate(&["ls".to_string()], Path::new("."), Path::new("."))
+            .unwrap_err();
+        assert!(matches!(err, ExecError::PermissionDenied(_)));
+    }
+
+    #[test]
+    fn for_agent_allows_cargo_and_denies_rm() {
+        let policy = ShellPolicy::for_agent();
+        // with an explicit allow list the workspace is optional for `ls`
+        assert!(policy
+            .validate(
+                &["cargo".to_string(), "--version".to_string()],
+                Path::new("."),
+                Path::new(".")
+            )
+            .is_ok());
+        let err = policy
+            .validate(
+                &["rm".to_string(), "-rf".to_string(), "x".to_string()],
+                Path::new("."),
+                Path::new("."),
+            )
+            .unwrap_err();
+        assert!(matches!(err, ExecError::PermissionDenied(_)));
+        assert!(policy.should_sanitize_env("OPENAI_API_KEY"));
+        assert!(!policy.should_sanitize_env("PATH"));
     }
 }

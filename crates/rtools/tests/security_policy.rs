@@ -52,7 +52,7 @@ fn extend_and_superset() {
     let mut p = Permissions::read();
     let q = Permissions::write();
     assert!(!p.is_superset_of(&q));
-    p.extend(&q);
+    p.extend_from(&q);
     assert!(p.is_superset_of(&q));
     assert!(p.is_superset_of(&Permissions::read()));
     assert!(Permissions::all().is_superset_of(&Permissions::shell()));

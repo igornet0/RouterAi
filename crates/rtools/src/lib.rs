@@ -12,12 +12,12 @@ pub mod git;
 pub mod github;
 pub mod project;
 pub mod search;
+pub mod terminal;
 
 pub use context::ToolContext;
 
 pub use registry::{
-    AgentTool, Permission, Permissions, ToolCategory, ToolDefinition, ToolError, ToolRegistry,
-    ToolResult,
+    AgentTool, Permission, Permissions, ToolCategory, ToolError, ToolRegistry, ToolResult,
 };
 
 /// Register all default tools.
@@ -33,6 +33,10 @@ pub use registry::{
 /// P7: `exec.command`, `exec.build`, `exec.test`, `exec.check`.
 /// P8: `code.analyze`, `code.lint`, `code.format`, `diagnostics.errors`,
 ///     `diagnostics.explain`, `diagnostics.health`.
+/// P9 (Phase 4): `fs.copy`, `fs.move`, `fs.stat`, `fs.edit`, `fs.tree`,
+/// `fs.search`, `fs.find`; `git.add`, `git.show`, `git.checkout`;
+/// `terminal.start`, `terminal.read`, `terminal.write`, `terminal.stop`,
+/// `terminal.list`, `terminal.execute`.
 pub fn register_default_tools(registry: &mut ToolRegistry) {
     // P0
     registry.register(crate::filesystem::tree::agent::TreeTool);
@@ -86,4 +90,31 @@ pub fn register_default_tools(registry: &mut ToolRegistry) {
     registry.register(crate::diagnostics::agent::ErrorsTool);
     registry.register(crate::diagnostics::agent::ExplainTool);
     registry.register(crate::diagnostics::agent::HealthTool);
+    // Phase 6: optional LSP diagnostics (configured via ROUTERAI_LSP_SERVERS).
+    registry.register(crate::diagnostics::agent::LspTool);
+
+    // Phase 4 — contextual IDE tools
+    registry.register(crate::filesystem::ops::CopyTool);
+    registry.register(crate::filesystem::ops::MoveTool);
+    registry.register(crate::filesystem::ops::StatTool);
+    registry.register(crate::filesystem::ops::EditTool);
+    registry.register(crate::filesystem::ops::TreeTool);
+    registry.register(crate::filesystem::ops::SearchTool);
+    registry.register(crate::filesystem::ops::FindTool);
+    registry.register(crate::git::agent::AddTool);
+    registry.register(crate::git::agent::ShowTool);
+    registry.register(crate::git::agent::CheckoutTool);
+    registry.register(crate::terminal::StartTool);
+    registry.register(crate::terminal::ReadTool);
+    registry.register(crate::terminal::WriteTool);
+    registry.register(crate::terminal::StopTool);
+    registry.register(crate::terminal::ListTool);
+    registry.register(crate::terminal::ExecuteTool);
+}
+
+/// Sorted names of every tool registered by [`register_default_tools`].
+pub fn default_tool_names() -> Vec<String> {
+    let mut registry = ToolRegistry::new();
+    register_default_tools(&mut registry);
+    registry.list()
 }

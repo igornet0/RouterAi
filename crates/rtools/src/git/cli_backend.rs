@@ -334,16 +334,8 @@ pub(crate) fn log_cli(toplevel: &Path, options: &GitLogOptions) -> Result<GitLog
         args.push(format!("--author={a}"));
     }
     if let Some(p) = &options.message_pattern {
-        // Validate before handing the pattern to git so invalid regexes fail
-        // with the same error as the libgit2 backend instead of a git CLI
-        // diagnostic. An empty pattern is ignored, matching `log_libgit2`.
-        if !p.is_empty() {
-            if let Err(e) = regex::Regex::new(p) {
-                return Err(GitError::Regex(e));
-            }
-            args.push("--extended-regexp".into());
-            args.push(format!("--grep={p}"));
-        }
+        args.push("--extended-regexp".into());
+        args.push(format!("--grep={p}"));
     }
     let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
     let out = match run_git(toplevel, &refs) {

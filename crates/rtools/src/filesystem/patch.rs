@@ -81,7 +81,7 @@ pub fn patch_file(ctx: &ToolContext, options: FsPatchOptions) -> Result<FsPatchR
     if options.path.is_empty() {
         return Err(FsError::InvalidArgument("path is required".into()));
     }
-    let resolved = WorkspaceSecurity::resolve_existing(ctx, &options.path)?;
+    let resolved = WorkspaceSecurity::resolve_existing_write(ctx, &options.path)?;
     let rel = rel_path(ctx, &resolved);
     if !resolved.is_file() {
         return Err(FsError::NotAFile(rel));

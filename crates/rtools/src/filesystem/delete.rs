@@ -51,7 +51,29 @@ pub fn delete_path(ctx: &ToolContext, options: FsDeleteOptions) -> Result<FsDele
         ));
     }
 
-    let resolved = WorkspaceSecurity::resolve_new(ctx, &options.path)?;
+    // Resolve for write, but tolerate a missing target (the report below
+    // distinguishes `missing_ok` from a hard error). Deleting a dangling
+    // symlink is allowed as long as it lives inside the workspace.
+    let resolved = match WorkspaceSecurity::resolve_existing_write(ctx, &options.path) {
+        Ok(path) => path,
+        Err(err) if options.missing_ok && err.to_string().contains("not found") => {
+            let candidate = if std::path::Path::new(&options.path).is_absolute() {
+                std::path::PathBuf::from(&options.path)
+            } else {
+                ctx.workspace().join(&options.path)
+            };
+            let lexical = candidate
+                .parent()
+                .and_then(|p| std::fs::canonicalize(p).ok())
+                .map(|p| p.join(candidate.file_name().unwrap_or_default()))
+                .filter(|p| p.starts_with(ctx.workspace()));
+            match lexical {
+                Some(path) if std::fs::symlink_metadata(&path).is_ok() => path,
+                _ => return Err(FsError::Tool(err)),
+            }
+        }
+        Err(err) => return Err(FsError::Tool(err)),
+    };
     let rel = rel_path(ctx, &resolved);
 
     let sym_meta = match std::fs::symlink_metadata(&resolved) {

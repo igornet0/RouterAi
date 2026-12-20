@@ -203,26 +203,26 @@ fn scan_directory(ctx: &mut ScanContext, dir: &Path, depth: usize) -> TreeNode {
 
         let rel = relative_path(ctx.root, &path);
         let rel_path = Path::new(&rel);
-        let entry_is_dir = if ft.is_dir() {
-            true
-        } else if ft.is_symlink() {
-            // Treat a symlink as directory-shaped when it resolves to one so
-            // directory excludes such as `target/` also cover symlinked
-            // directories that are followed or displayed by the scanner.
-            fs::metadata(&path).is_ok_and(|meta| meta.is_dir())
-        } else {
-            false
-        };
 
-        // Check excludes before the hidden skip so that a user-supplied
-        // `--exclude '\.git'` counts as matching even when `.git` would
-        // otherwise be hidden (no spurious `filter_matched_nothing` warning).
-        if ctx.filters.is_excluded_path_kind(rel_path, entry_is_dir) {
-            ctx.filter_matches.excluded_paths += 1;
+        // Secret / credential files and `.git` metadata are never listed.
+        if routerai_security::is_secret_relative(rel_path)
+            || rel_path.components().any(|c| {
+                c.as_os_str()
+                    .to_str()
+                    .map(|s| s.eq_ignore_ascii_case(".git"))
+                    .unwrap_or(false)
+            })
+        {
+            ctx.skipped.record(SkippedReason::PermissionDenied);
             continue;
         }
 
         if !ctx.options.include_hidden && is_hidden(&path) {
+            continue;
+        }
+
+        if ctx.filters.is_excluded_path(rel_path) {
+            ctx.filter_matches.excluded_paths += 1;
             continue;
         }
 

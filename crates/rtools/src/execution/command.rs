@@ -74,9 +74,13 @@ pub fn run_command(
         Stdio::null()
     });
     cmd.env_clear();
-    for (k, v) in std::env::vars() {
-        if !policy.should_sanitize_env(&k) {
-            cmd.env(k, v);
+    // `vars_os` (lossy) rather than `vars`: `std::env::vars` panics when any
+    // inherited value is not valid Unicode, and agent-spawned processes run on
+    // blocking pool threads where that panic would poison the tool call.
+    for (k, v) in std::env::vars_os() {
+        let name = k.to_string_lossy();
+        if !policy.should_sanitize_env(&name) {
+            cmd.env(name.as_ref(), v);
         }
     }
     for (k, v) in extra_env {

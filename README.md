@@ -22,6 +22,7 @@ AI models are **not** the agent runtime. Agents call models only through `univer
 | `routerai-security` | Permissions, operator policy, cooperative sandbox |
 | `routerai-plugin` | Plugin manifests, host boundary, lifecycle, tool contributions |
 | `routerai-skill` | Skill manifests, discovery, selection, activation |
+| `routerai-mcp` | Optional MCP (Streamable HTTP) adapter: connects external servers, registers `mcp.<server>.<tool>` tools into RouterAi's registry under the security policy |
 | `routerai-adapters` | Webhook (P13); Telegram later (P14) |
 | `routerai-server` | REST + SSE API (+ optional static Console) |
 | `routerai-cli` | `routerai` CLI |
@@ -32,8 +33,8 @@ cargo test --workspace
 cargo run -p routerai-cli -- doctor
 
 # API + embedded Web Console (rebuild web/dist is pulled in at compile time)
-cargo run -p routerai-server -- --port 8787
-# → http://127.0.0.1:8787/
+cargo run -p routerai-server -- --port 8080
+# → http://127.0.0.1:8080/
 
 # Optional: --host 0.0.0.0 · --bind 127.0.0.1:9000 · --web-dir ./web/dist
 
@@ -46,7 +47,7 @@ cd web && npm run dev                    # hot reload at :5173 (proxies API)
 | Toolchain | Status | Checked by |
 |---|---|---|
 | Rust **1.88** (MSRV, `rust-version`) | supported | CI `msrv`: `cargo test --locked` on Linux |
-| Rust **1.98.0** (pinned, known good) | supported | CI `lint` (fmt, clippy `-D warnings`) and `test` on Linux + macOS |
+| Rust **1.98.0** (pinned, known good) | supported | CI `lint` (fmt, clippy `-D warnings`) and `test` on Linux + macOS + Windows |
 | latest stable | expected to work | not gated (new clippy lints may appear) |
 
 The MSRV is set by the locked dependencies (`icu_*`, `home` require 1.88), not by
@@ -54,6 +55,23 @@ RouterAi's own code; older toolchains cannot even parse their manifests. It is
 proven against the committed `Cargo.lock` — every CI cargo command runs with
 `--locked`, so a dependency update that raises it fails the `msrv` job.
 Building `routerai-server` needs `web/dist` (Node 22: `cd web && npm ci && npm run build`).
+
+### Testing
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --offline --all-features --no-fail-fast -- --test-threads=1
+```
+
+The full suite is 1,681 passed / 0 failed / 4 ignored (Rust doc-test snippets) across 97 test
+binaries. The Phase 5 load/soak test is `#[ignore]` by default:
+
+```bash
+cargo test --offline -p routerai-server --bin routerai-server -- --ignored soak --nocapture
+# tune the load with ROUTERAI_SOAK_SESSIONS (4), ROUTERAI_SOAK_RUNS_PER_SESSION (3),
+# ROUTERAI_SOAK_SSE_SUBSCRIBERS (4)
+```
 
 ### Server configuration: prices and secrets
 
@@ -64,6 +82,37 @@ Building `routerai-server` needs `web/dist` (Node 22: `cd web && npm ci && npm r
 | `ROUTERAI_SKILLS_DIR` / `--skills-dir` | — | directory scanned for skill packages (`skill.toml`); loaded at startup |
 | `ROUTERAI_SECRETS_KEY` | — | 64 hex chars: AES-256-GCM key of `<data dir>/secrets.enc` |
 | `ROUTERAI_SECRETS_KEY_FILE` | `<data dir>/secrets.key` (created, `0600`, with a warning) | key file used when `ROUTERAI_SECRETS_KEY` is unset; keep it **outside** the data directory in production |
+| `ROUTERAI_WORKSPACE_ROOT` / `--workspace-root` | — | allow-list root: IDE projects must live inside this directory (canonical, symlink-aware); unset accepts any valid directory |
+| `ROUTERAI_DEFAULT_MODEL` | — | default `provider/model` for new IDE sessions when the request omits `model` |
+| `ROUTERAI_ALLOWED_ORIGINS` | — (no cross-origin) | comma-separated CORS allow-list for browser clients (e.g. `http://localhost:5173`) |
+| `ROUTERAI_AUTH_DISABLED` | — | `1`/`true` disables the `/api/v1/*` bearer-token check (local development only; logged as a warning) |
+| `ROUTERAI_MAX_CONCURRENT_RUNS` | `4` | maximum number of IDE runs executing concurrently; excess accepted runs wait in `pending` (positive integer; invalid/zero logs a warning and keeps the default) |
+| `ROUTERAI_EVENT_RETENTION_DAYS` | `30` | IDE event retention window in days; events older than this are pruned on every cleanup pass (clamped to 1–36500) |
+| `ROUTERAI_EPHEMERAL_EVENT_GRACE_SECS` | `3600` | grace period in seconds before ephemeral events (`message.delta`, `tool_call.updated`, `plan.updated`) of terminal runs may be pruned ahead of the retention window; critical and unknown event types always stay for the full window |
+| `ROUTERAI_EVENT_CLEANUP_INTERVAL_SECS` | `3600` | interval in seconds between IDE event cleanup passes; the first pass runs immediately at startup and the task stops with graceful shutdown |
+| `ROUTERAI_APPROVAL_TIMEOUT_SECS` | `300` | how long a tool permission request (`permission.requested`) stays pending before it expires and the tool call is denied with `approval request expired` (positive integer; invalid/zero logs a warning and keeps the default) |
+| `ROUTERAI_DRAIN_TIMEOUT_SECS` | `10` | graceful-shutdown drain timeout: active IDE runs are cancelled and awaited up to this many seconds (clamped 1–300) |
+| `ROUTERAI_BACKUP_INTERVAL_SECS` | `21600` | interval in seconds between SQLite backups (`VACUUM INTO`); the first backup runs after one interval (minimum 300) |
+| `ROUTERAI_BACKUP_RETENTION` | `7` | number of `routerai-*.db` backups kept in the backup directory (clamped 1–100) |
+| `ROUTERAI_BACKUP_DIR` | `<data dir>/backups` | backup directory; empty/`none`/`0` disables backups and clears the path, `false`/`off` disables the backup task |
+| `ROUTERAI_MAX_BODY_BYTES` | `2097152` (2 MiB) | request body size limit for every route (clamped 1024 B–64 MiB); larger bodies get `413` |
+| `ROUTERAI_RUN_RATE_LIMIT_MAX` | `30` | max run creations/regenerations per client per window; `0` disables. Key = bearer-token hash, else peer IP. Bypassed when auth is disabled unless this variable is set explicitly |
+| `ROUTERAI_RUN_RATE_LIMIT_WINDOW_SECS` | `60` | rate-limit window in seconds (positive integer) |
+| `ROUTERAI_WEBHOOK_SECRET` | — | optional shared secret for webhook ingress (`POST /api/v1/webhooks…`); compared in constant time against the ingress secret header or `Authorization: Bearer` |
+| `ROUTERAI_MCP_SERVERS` | — | optional JSON list of external MCP servers (`[{"id","url","enabled"?,"token"?,"headers"?,"timeout_secs"?}]` or `{"servers":[…]}`); connected at startup, discovered tools join the normal tool registry/permission pipeline as `mcp.<server>.<tool>`; invalid JSON is logged and ignored |
+| `ROUTERAI_LSP_SERVERS` | — | optional JSON map of file extension → LSP server (`{"rs":{"name":"rust-analyzer","command":["rust-analyzer"],"language_id"?,"extensions"?,"pull"?,"timeout_seconds"?}}` or the shorthand `{"rs":["rust-analyzer"]}`) used by the optional `diagnostics.lsp` tool; invalid JSON is logged and ignored |
+
+`ROUTERAI_MAX_CONCURRENT_RUNS`, `ROUTERAI_APPROVAL_TIMEOUT_SECS`, `ROUTERAI_DRAIN_TIMEOUT_SECS`, `ROUTERAI_BACKUP_INTERVAL_SECS`, `ROUTERAI_RUN_RATE_LIMIT_WINDOW_SECS` and the three event-retention variables must be positive integers; an invalid or zero value is logged as a warning and the default is kept (`ROUTERAI_BACKUP_RETENTION` must be a positive integer; `ROUTERAI_RUN_RATE_LIMIT_MAX` accepts `0`). The effective values are exposed by `GET /api/v1/settings`.
+
+**Local authentication.** On first start the server writes a random 256-bit token (`getrandom`) to
+`<data dir>/auth.token` (`0600` on Unix; temp file + fsync + rename). Every `/api/v1/*` request needs
+`Authorization: Bearer <token>` (or the HttpOnly `routerai_session` cookie issued by
+`POST /api/v1/auth/login`); `GET /health` and the embedded Console assets stay public.
+The token file's first line is the token. `POST /api/v1/auth/rotate` (authenticated) generates a new
+token, persists it to the token file and installs it immediately — the old token is rejected at once.
+`GET /api/v1/metrics` and `GET /api/v1/health` (deep readiness: DB `quick_check`, migrations version,
+AI client, disk, kill switch) require authentication. See `docs/IDE_BACKEND_API.md` §2 and §11 for the
+operational endpoints and limits.
 
 The server never loads built-in or demo prices. Every rate comes from the price
 sheet with its source and verification date (`GET /api/v1/pricing` lists them):
@@ -297,8 +346,33 @@ let rt = RouterRuntime::builder()
     .await?;
 ```
 
-Server API (read-only): `GET /api/v1/plugins`, `GET /api/v1/skills`,
-`GET /api/v1/skills/search?q=review&available_tools=fs.read`.
+Server API: `GET /api/v1/plugins` (includes `"enabled"`), `GET /api/v1/skills`,
+`GET /api/v1/skills/search?q=review&available_tools=fs.read`, and (Phase 6) the persisted
+toggles `POST /api/v1/plugins/{id}/enable|disable`, `POST /api/v1/skills/{id}/enable|disable`
+(`404 PLUGIN_NOT_FOUND` / `SKILL_NOT_FOUND` for unknown ids). Enabled plugin tools are visible
+through `/api/v1/tools` and offered to the IDE agent; disabling a plugin stops it.
+
+### MCP servers and LSP diagnostics (Phase 6)
+
+- **MCP:** `ROUTERAI_MCP_SERVERS` (or `RouterRuntime::builder().mcp_servers(…)`). The optional
+  `routerai-mcp` crate performs the Streamable HTTP handshake (`initialize` → `tools/list`) under
+  the runtime `SecurityPolicy` (`check_network_url` runs before any HTTP request), registers the
+  discovered tools as `mcp.<server>.<tool>` in the same `ToolExecutor` (`Network` permission →
+  approval gate in IDE runs) and reports per-server outcomes in `GET /api/v1/settings`
+  (`mcp_servers` with tokens redacted, `mcp_statuses`). Connection failures never abort startup.
+- **LSP:** the `diagnostics.lsp` tool in `rtools` runs the configured language server for a file
+  extension (argv, no shell, `ShellPolicy::for_agent()` allow-list, timeout/cancel kill) and returns
+  `{files, diagnostics, summary, servers, skipped}`. Without configuration it spawns nothing.
+- **Persistence (schema v4):** `StateStore`/`AgentMemoryStore` write through to `routerai.db`
+  (`agent_states`, `agent_memory` tables with four indexes) and hydrate on startup.
+
+See `docs/IDE_BACKEND_API.md` §12 for request/response shapes and limits.
+
+> Test hooks: `RuntimeBuilder::mcp_test_endpoint`, `RuntimeBuilder::mcp_servers_without_connecting_for_test`,
+> `McpRegistry::{set_test_endpoint, connect_all_for_test, connect_server_for_test}`,
+> `McpClient::with_test_endpoint` and `RunManager::attach_mcp` are `#[doc(hidden)]` public items used
+> only by the MCP wire tests (loopback wiremock reachable while the configured URL still goes through
+> `check_network_url`). They are not part of the supported API and should not be used by applications.
 
 See [docs/PLUGIN_SYSTEM.md](docs/PLUGIN_SYSTEM.md),
 [docs/SKILL_SYSTEM.md](docs/SKILL_SYSTEM.md) and the
@@ -475,4 +549,4 @@ RouterAi is an **event → agent** runtime with tools, budgets, and evaluation �
 
 ## License
 
-MIT OR Apache-2.0
+MIT

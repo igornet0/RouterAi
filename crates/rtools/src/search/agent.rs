@@ -11,6 +11,7 @@ use super::references::{search_references, SearchReferencesOptions};
 use super::symbols::{search_symbols, SearchSymbolsOptions};
 use super::text::{search_text, SearchTextOptions};
 
+#[derive(Default)]
 pub struct TextTool;
 
 #[async_trait]
@@ -57,6 +58,7 @@ impl AgentTool for TextTool {
     }
 }
 
+#[derive(Default)]
 pub struct FilesTool;
 
 #[async_trait]

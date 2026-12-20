@@ -163,9 +163,6 @@ fn read_cmd(args: FsReadArgs) -> ExitCode {
 }
 
 #[derive(Debug, Args)]
-#[command(
-    after_help = "INCLUDE: `--include <GLOBS>` filters files by name glob. Directories are always traversed.\nEXCLUDE (`-I/--exclude <REGEX>`, repeatable): each expression is used as-is\n(never rewritten or stripped) and must match a whole candidate, i.e. it behaves as if\nwrapped in `^(?:...)$`. Candidates use `/` separators on every platform: the full\nrelative path; every parent directory prefix ending in `/` (e.g. `target/`); the\nfull path plus `/` for directories; and any single path component, with `/` appended\nfor directories. Consequences: `target` or `target/` excludes every directory named\n`target` at any depth; `^src/target/` pins a path; `vendor/` matches any `vendor`\ndirectory. `.` and other regex metacharacters keep their regex meaning (`\\.git`\nmatches a literal `.git`). Patterns are case-sensitive; use `(?i)` to ignore case.\nAn empty pattern matches nothing; an invalid regex is an error. Quote patterns in\nyour shell. On Windows PowerShell, single quotes prevent `|` from being a pipeline.\nDEFAULT EXCLUDES: `.git`, `target`, `node_modules` are skipped unless `--no-default-excludes` is passed.\n\nExamples (Unix / Windows PowerShell):\n  rtools fs list . --recursive -I 'target/'\n  rtools fs list . --recursive -I 'target/|node_modules/'\n\nExit codes:\n  0  success\n  1  runtime error (io, parse, domain error)\n  2  invalid arguments / unsupported format (incl. deprecated features)"
-)]
 pub struct FsListArgs {
     #[arg(default_value = ".")]
     pub path: String,
@@ -175,8 +172,6 @@ pub struct FsListArgs {
     pub max_depth: Option<u64>,
     #[arg(long, value_name = "GLOBS")]
     pub include: Vec<String>,
-    /// Exclude regex (repeatable) matched against the relative path,
-    /// directory prefixes and components. See EXCLUDE below.
     #[arg(short = 'I', long = "exclude", value_name = "REGEX")]
     pub exclude: Vec<String>,
     #[arg(long, default_value_t = 10_000)]

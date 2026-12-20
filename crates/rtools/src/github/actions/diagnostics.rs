@@ -154,9 +154,7 @@ fn clean_line(line: &str) -> String {
     let mut s = line.trim_end_matches('\r').trim().to_string();
     // ANSI escapes.
     if s.contains('\u{1b}') {
-        static ANSI_RE: OnceLock<Regex> = OnceLock::new();
-        let re = ANSI_RE
-            .get_or_init(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").expect("valid ANSI escape regex"));
+        let re = Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").unwrap();
         s = re.replace_all(&s, "").into_owned();
     }
     // `2024-01-01T00:00:00.0000000Z ` prefix.

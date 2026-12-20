@@ -125,7 +125,10 @@ pub use balance::{
 };
 pub use budget::{BudgetScope, BudgetStatus};
 pub use capability::{Capability, ModelCapabilities, ProviderCapabilities};
-pub use client::{AiClient, AiClientBuilder, ChatBuilder, CostApi, ProviderSummary};
+pub use client::{
+    AiClient, AiClientBuilder, ChatBuilder, CostApi, ModelDiscoveryFailure, ModelDiscoveryOutcome,
+    ModelDiscoverySkip, ProviderSummary,
+};
 pub use config::{AiConfig, BudgetPolicy, MissingUsagePolicy};
 pub use cost::{Cost, CostEstimate, CostManager, EstimateBreakdown, OutputBoundSource, PricingGap};
 pub use error::{AiError, AiResult, ErrorKind, ProviderErrorDetails};

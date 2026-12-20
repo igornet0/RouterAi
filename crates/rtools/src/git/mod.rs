@@ -8,6 +8,7 @@ pub mod commit;
 pub mod diff;
 pub mod error;
 pub mod log;
+pub mod ops;
 pub mod status;
 
 pub(crate) mod backend;

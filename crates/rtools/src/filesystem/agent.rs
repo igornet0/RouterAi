@@ -15,6 +15,7 @@ use super::write::{write_file, FsWriteOptions};
 pub struct ReadTool;
 pub struct ListTool;
 pub struct WriteTool;
+#[derive(Default)]
 pub struct PatchTool;
 pub struct DeleteTool;
 

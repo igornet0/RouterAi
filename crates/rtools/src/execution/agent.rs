@@ -39,8 +39,8 @@ impl AgentTool for CommandTool {
     }
     fn description(&self) -> &'static str {
         "Run a subprocess (argv form, no shell by default) under ShellPolicy: \
-         allowlist (RTOOLS_ALLOW_CMDS), denylist substrings, workspace-confined cwd, \
-         sanitized env, 256 KiB output caps, and timeout."
+         allowlist (RTOOLS_ALLOW_CMDS or the agent default), denylist, workspace-confined \
+         cwd, sanitized env, 256 KiB output caps, and timeout."
     }
     fn schema(&self) -> Value {
         command_schema()
@@ -73,7 +73,7 @@ fn run_command_tool(
         opts.cwd.clone()
     };
     let cwd_abs = resolve_cwd(ctx.workspace(), &cwd)?;
-    let policy = ShellPolicy::from_env();
+    let policy = ShellPolicy::for_agent();
     let timeout = Duration::from_secs(if opts.timeout_seconds == 0 {
         60
     } else {
@@ -123,7 +123,7 @@ impl AgentTool for BuildTool {
             .map_err(|e| ToolError::InvalidArguments(e.to_string()))?;
         let ctx = context.clone();
         let report =
-            tokio::task::spawn_blocking(move || exec_build(&ctx, opts, &ShellPolicy::from_env()))
+            tokio::task::spawn_blocking(move || exec_build(&ctx, opts, &ShellPolicy::for_agent()))
                 .await
                 .map_err(|e| ToolError::Execution(format!("exec.build task: {e}")))?
                 .map_err(ToolError::from)?;
@@ -167,7 +167,7 @@ impl AgentTool for TestTool {
             .map_err(|e| ToolError::InvalidArguments(e.to_string()))?;
         let ctx = context.clone();
         let report =
-            tokio::task::spawn_blocking(move || exec_test(&ctx, opts, &ShellPolicy::from_env()))
+            tokio::task::spawn_blocking(move || exec_test(&ctx, opts, &ShellPolicy::for_agent()))
                 .await
                 .map_err(|e| ToolError::Execution(format!("exec.test task: {e}")))?
                 .map_err(ToolError::from)?;
@@ -208,7 +208,7 @@ impl AgentTool for CheckTool {
             .map_err(|e| ToolError::InvalidArguments(e.to_string()))?;
         let ctx = context.clone();
         let report =
-            tokio::task::spawn_blocking(move || exec_check(&ctx, opts, &ShellPolicy::from_env()))
+            tokio::task::spawn_blocking(move || exec_check(&ctx, opts, &ShellPolicy::for_agent()))
                 .await
                 .map_err(|e| ToolError::Execution(format!("exec.check task: {e}")))?
                 .map_err(ToolError::from)?;

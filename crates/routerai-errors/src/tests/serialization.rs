@@ -1,7 +1,4 @@
-use crate::{
-    ErrorEnvelope,
-    UnifiedError,
-};
+use crate::{ErrorEnvelope, UnifiedError};
 
 #[test]
 fn error_serialization() {

@@ -11,6 +11,7 @@ use crate::registry::{AgentTool, Permissions, ToolCategory, ToolError, ToolResul
 use super::report::{TreeError, TreeOptions};
 use super::{scan, TokenizerKind};
 
+#[derive(Default)]
 pub struct TreeTool;
 
 #[async_trait]

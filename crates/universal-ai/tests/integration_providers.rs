@@ -237,3 +237,175 @@ async fn fallback_skips_side_effecting() {
             )
     );
 }
+
+fn sse_body(events: &[&str]) -> String {
+    events.iter().map(|e| format!("data: {e}\n\n")).collect()
+}
+
+#[tokio::test]
+async fn openai_compatible_stream_assembles_fragmented_tool_calls() {
+    let server = MockServer::start().await;
+    let sse = sse_body(&[
+        r#"{"choices":[{"index":0,"delta":{"role":"assistant","content":"Let me "}}]}"#,
+        r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_abc","type":"function","function":{"name":"fs_read","arguments":""}}]}}]}"#,
+        r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":"}}]}}]}"#,
+        r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"a.txt\"}"}}]}}]}"#,
+        r#"{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#,
+        r#"{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}"#,
+        "[DONE]",
+    ]);
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(sse),
+        )
+        .mount(&server)
+        .await;
+
+    let provider = OpenAICompatible::builder()
+        .base_url(format!("{}/v1", server.uri()))
+        .api_key(SecretString::new("sk-test".into()))
+        .build()
+        .unwrap();
+    let mut stream = provider
+        .stream_chat(universal_ai::ChatRequest::simple("m", "x"))
+        .await
+        .unwrap();
+
+    let mut text = String::new();
+    let mut calls = Vec::new();
+    let mut usage = None;
+    let mut done = false;
+    while let Some(ev) = stream.next().await {
+        match ev.unwrap() {
+            StreamEvent::TextDelta { text: t } => text.push_str(&t),
+            StreamEvent::ToolCall { call } => calls.push(call),
+            StreamEvent::Usage { usage: u } => usage = Some(u),
+            StreamEvent::Done => {
+                done = true;
+                break;
+            }
+        }
+    }
+    assert_eq!(text, "Let me ");
+    assert_eq!(calls.len(), 1, "one assembled call: {calls:?}");
+    assert_eq!(calls[0].id, "call_abc");
+    assert_eq!(calls[0].name(), "fs_read");
+    assert_eq!(calls[0].function.arguments, r#"{"path":"a.txt"}"#);
+    assert_eq!(calls[0].arguments_json().unwrap(), json!({"path": "a.txt"}));
+    assert_eq!(usage.unwrap().total_tokens, 15);
+    assert!(done);
+}
+
+#[tokio::test]
+async fn openai_compatible_stream_flushes_tool_call_on_done_without_finish_reason() {
+    let server = MockServer::start().await;
+    let sse = sse_body(&[
+        r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"echo","arguments":"{\"a\":1}"}}]}}]}"#,
+        "[DONE]",
+    ]);
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(sse),
+        )
+        .mount(&server)
+        .await;
+    let provider = OpenAICompatible::builder()
+        .base_url(format!("{}/v1", server.uri()))
+        .api_key(SecretString::new("sk-test".into()))
+        .build()
+        .unwrap();
+    let mut stream = provider
+        .stream_chat(universal_ai::ChatRequest::simple("m", "x"))
+        .await
+        .unwrap();
+    let mut seen = Vec::new();
+    while let Some(ev) = stream.next().await {
+        let ev = ev.unwrap();
+        let done = matches!(ev, StreamEvent::Done);
+        seen.push(ev);
+        if done {
+            break;
+        }
+    }
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    match &seen[0] {
+        StreamEvent::ToolCall { call } => {
+            assert_eq!(call.name(), "echo");
+            assert_eq!(call.function.arguments, r#"{"a":1}"#);
+        }
+        other => panic!("expected tool call first, got {other:?}"),
+    }
+    assert!(matches!(seen[1], StreamEvent::Done));
+}
+
+#[tokio::test]
+async fn anthropic_stream_assembles_fragmented_tool_use() {
+    let server = MockServer::start().await;
+    let body = "\
+event: message_start\n\
+data: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"claude-3-5-haiku-latest\",\"stop_reason\":null,\"usage\":{\"input_tokens\":20,\"output_tokens\":1}}}\n\n\
+event: content_block_start\n\
+data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n\
+event: content_block_delta\n\
+data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Checking \"}}\n\n\
+event: content_block_stop\n\
+data: {\"type\":\"content_block_stop\",\"index\":0}\n\n\
+event: content_block_start\n\
+data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"read_file\",\"input\":{}}}\n\n\
+event: content_block_delta\n\
+data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\"}}\n\n\
+event: content_block_delta\n\
+data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"a.txt\\\"}\"}}\n\n\
+event: content_block_stop\n\
+data: {\"type\":\"content_block_stop\",\"index\":1}\n\n\
+event: message_delta\n\
+data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":12}}\n\n\
+event: message_stop\n\
+data: {\"type\":\"message_stop\"}\n\n";
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(body),
+        )
+        .mount(&server)
+        .await;
+
+    let http = universal_ai::http::HttpClient::new(Default::default()).unwrap();
+    let provider =
+        Anthropic::with_base_url(SecretString::new("sk-ant-test".into()), server.uri(), http)
+            .unwrap();
+    let mut stream = provider
+        .stream_chat(universal_ai::ChatRequest::simple(
+            "claude-3-5-haiku-latest",
+            "x",
+        ))
+        .await
+        .unwrap();
+    let mut text = String::new();
+    let mut calls = Vec::new();
+    let mut usage = None;
+    while let Some(ev) = stream.next().await {
+        match ev.unwrap() {
+            StreamEvent::TextDelta { text: t } => text.push_str(&t),
+            StreamEvent::ToolCall { call } => calls.push(call),
+            StreamEvent::Usage { usage: u } => usage = Some(u),
+            StreamEvent::Done => break,
+        }
+    }
+    assert_eq!(text, "Checking ");
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].id, "toolu_1");
+    assert_eq!(calls[0].name(), "read_file");
+    assert_eq!(calls[0].arguments_json().unwrap(), json!({"path": "a.txt"}));
+    let usage = usage.unwrap();
+    assert_eq!(usage.prompt_tokens, 20);
+    assert_eq!(usage.completion_tokens, 12);
+}

@@ -13,18 +13,14 @@ use crate::filesystem::tree::{
 };
 
 #[derive(Debug, Args)]
-#[command(
-    after_help = "EXCLUDE (`-I/--exclude <REGEX>`, repeatable): each expression is used as-is\n(never rewritten or stripped) and must match a whole candidate, i.e. it behaves as if\nwrapped in `^(?:...)$`. Candidates use `/` separators on every platform: the full\nrelative path; every parent directory prefix ending in `/` (e.g. `target/`); the\nfull path plus `/` for directories; and any single path component, with `/` appended\nfor directories. Consequences: `target` or `target/` excludes every directory named\n`target` at any depth; `^src/target/` pins a path; `vendor/` matches any `vendor`\ndirectory. `.` and other regex metacharacters keep their regex meaning (`\\.git`\nmatches a literal `.git`). Patterns are case-sensitive; use `(?i)` to ignore case.\nAn empty pattern matches nothing; an invalid regex is an error. Quote patterns in\nyour shell. On Windows PowerShell, single quotes prevent `|` from being a pipeline.\nDEFAULT EXCLUDES: `.git`, `target`, `node_modules` are skipped unless `--no-default-excludes` is passed.\nINCLUDE: `--include <GLOBS>` filters files only; directories are always traversed.\n\nExamples (Unix / Windows PowerShell):\n  rtools tree . -I 'target/'\n  rtools tree . -I 'target/|\\.git/'\n  rtools tree . --hidden --no-default-excludes -I '\\.git/'\n\nExit codes:\n  0  success\n  1  runtime error (io, parse, domain error)\n  2  invalid arguments / unsupported format (incl. deprecated features)"
-)]
 pub struct TreeArgs {
     /// Path to scan (must exist and be a directory).
     #[arg(default_value = ".")]
     pub path: PathBuf,
 
-    /// Exclude regex (repeatable). Matched as-is against the full relative
-    /// path, trailing-slash directory prefixes, and path components. `.` and
-    /// other metacharacters keep their regex meaning; use `\.git` for a
-    /// literal `.git`. See EXCLUDE below.
+    /// Exclude regex (repeatable). Matched against the full relative path
+    /// and each path component. `.` is a regex metacharacter; use `\.git`
+    /// to exclude the `.git` directory.
     #[arg(short = 'I', long = "exclude", value_name = "REGEX")]
     pub exclude: Vec<String>,
 

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -11,100 +11,10 @@ use crate::context::ToolContext;
 /// Result of a tool operation.
 pub type ToolResult<T> = std::result::Result<T, ToolError>;
 
-/// Permission flags for tools.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Permission {
-    Network,
-    FsRead,
-    FsWrite,
-    Shell,
-    EventEmit,
-    Ai,
-    Messaging,
-    GitWrite,
-}
-
-/// Set of permissions.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct Permissions {
-    #[serde(default)]
-    pub allow: HashSet<Permission>,
-}
-
-impl Permissions {
-    pub fn none() -> Self {
-        Self::default()
-    }
-
-    pub fn ai_safe() -> Self {
-        let mut allow = HashSet::new();
-        allow.insert(Permission::Ai);
-        allow.insert(Permission::EventEmit);
-        Self { allow }
-    }
-
-    pub fn network() -> Self {
-        let mut allow = HashSet::new();
-        allow.insert(Permission::Network);
-        Self { allow }
-    }
-
-    pub fn read() -> Self {
-        let mut allow = HashSet::new();
-        allow.insert(Permission::FsRead);
-        Self { allow }
-    }
-
-    pub fn write() -> Self {
-        let mut allow = HashSet::new();
-        allow.insert(Permission::FsRead);
-        allow.insert(Permission::FsWrite);
-        Self { allow }
-    }
-
-    pub fn shell() -> Self {
-        let mut allow = HashSet::new();
-        allow.insert(Permission::FsRead);
-        allow.insert(Permission::Shell);
-        Self { allow }
-    }
-
-    pub fn git_write() -> Self {
-        let mut allow = HashSet::new();
-        allow.insert(Permission::FsRead);
-        allow.insert(Permission::FsWrite);
-        allow.insert(Permission::GitWrite);
-        Self { allow }
-    }
-
-    pub fn all() -> Self {
-        let mut allow = HashSet::new();
-        allow.insert(Permission::Network);
-        allow.insert(Permission::FsRead);
-        allow.insert(Permission::FsWrite);
-        allow.insert(Permission::Shell);
-        allow.insert(Permission::EventEmit);
-        allow.insert(Permission::Ai);
-        allow.insert(Permission::Messaging);
-        allow.insert(Permission::GitWrite);
-        Self { allow }
-    }
-
-    pub fn allows(&self, permission: Permission) -> bool {
-        self.allow.contains(&permission)
-    }
-
-    pub fn extend(&mut self, other: &Permissions) {
-        for p in &other.allow {
-            self.allow.insert(*p);
-        }
-    }
-
-    pub fn is_superset_of(&self, other: &Permissions) -> bool {
-        self.allow.is_superset(&other.allow)
-    }
-}
+/// Permission flags for tools (unified with `routerai-security`).
+pub use routerai_security::Permission;
+/// Set of permissions (unified with `routerai-security`).
+pub use routerai_security::Permissions;
 
 /// Tool category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -209,34 +119,4 @@ impl Default for ToolRegistry {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// Tool metadata.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ToolDefinition {
-    /// Unique identifier, e.g. `filesystem.read`.
-    pub id: String,
-
-    /// Display name.
-    pub name: String,
-
-    /// Description for AI agents.
-    pub description: String,
-
-    /// JSON Schema for input.
-    pub input_schema: Value,
-
-    /// Optional output schema.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_schema: Option<Value>,
-
-    /// Required permissions.
-    #[serde(default)]
-    pub permissions: Permissions,
-
-    /// Tool category.
-    pub category: ToolCategory,
-
-    /// Tool version.
-    pub version: String,
 }

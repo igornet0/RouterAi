@@ -33,9 +33,11 @@ pub mod control;
 pub mod eval;
 pub mod event;
 pub mod handler;
+pub mod ide;
 pub mod ids;
 pub mod lifecycle;
 pub mod memory;
+pub mod rtools_adapter;
 pub mod runtime;
 pub mod scheduler;
 pub mod state;
@@ -60,7 +62,9 @@ pub use event::{Event, EventBus, EventMetadata};
 pub use handler::{
     Action, Condition, ConditionOp, ErrorPolicy, Handler, HandlerEngine, HandlerTrigger,
 };
-pub use ids::{AgentId, EventId, HandlerId, RunId, ScheduleId, ToolId};
+pub use ids::{
+    AgentId, EventId, HandlerId, MessageId, ProjectId, RunId, ScheduleId, SessionId, ToolId,
+};
 pub use lifecycle::{PublishValidationReport, ValidationCheck};
 pub use memory::{AgentMemoryStore, MemoryItem};
 pub use runtime::{
@@ -70,11 +74,12 @@ pub use scheduler::{Schedule, ScheduleKind, Scheduler};
 pub use state::{AgentState, StateStore};
 pub use store::{MemoryStore, Store};
 pub use tool::{
-    BuiltinTools, Permission, Permissions, ToolDefinition, ToolExecutor, ToolHandler, ToolRegistry,
+    BuiltinTools, CancelSignal, Permission, Permissions, ProgressReporter, ToolCallContext,
+    ToolDefinition, ToolExecutor, ToolHandler, ToolRegistry,
 };
 
 #[cfg(feature = "sqlite")]
-pub use store::SqliteStore;
+pub use store::{SqliteStore, SCHEMA_VERSION};
 
 pub use run::{AgentRun, RunStatus, RunStep, RunStepKind};
 pub use usage_bridge::{RunCost, RunUsage};

@@ -186,8 +186,8 @@ fn analyze_rust(
     lines: &[&str],
     lang: &mut FileAnalysis,
     with_complexity: bool,
-    pats: &RustPatterns,
 ) -> Result<(), CodeError> {
+    let pats = rust_patterns()?;
     let mut fn_lines: Vec<(String, u64)> = Vec::new();
     for (i, line) in lines.iter().enumerate() {
         let ln = i as u64 + 1;
@@ -260,8 +260,8 @@ fn analyze_python(
     lines: &[&str],
     lang: &mut FileAnalysis,
     with_complexity: bool,
-    pats: &PyPatterns,
 ) -> Result<(), CodeError> {
+    let pats = py_patterns()?;
     let mut fn_lines: Vec<(String, u64)> = Vec::new();
     for (i, line) in lines.iter().enumerate() {
         let ln = i as u64 + 1;
@@ -328,8 +328,8 @@ fn analyze_js(
     lines: &[&str],
     lang: &mut FileAnalysis,
     with_complexity: bool,
-    pats: &JsPatterns,
 ) -> Result<(), CodeError> {
+    let pats = js_patterns()?;
     let mut fn_lines: Vec<(String, u64)> = Vec::new();
     for (i, line) in lines.iter().enumerate() {
         let ln = i as u64 + 1;
@@ -412,9 +412,6 @@ pub fn code_analyze(
         .git_exclude(true)
         .require_git(false);
 
-    let rust_pats = rust_patterns()?;
-    let py_pats = py_patterns()?;
-    let js_pats = js_patterns()?;
     let mut files: Vec<FileAnalysis> = Vec::new();
     let mut used_ast = false;
     for entry in walker.build().filter_map(Result::ok) {
@@ -461,9 +458,9 @@ pub fn code_analyze(
             public_exports: Vec::new(),
         };
         match lang {
-            "rust" => analyze_rust(&lines, &mut fa, options.with_complexity, &rust_pats)?,
-            "python" => analyze_python(&lines, &mut fa, options.with_complexity, &py_pats)?,
-            _ => analyze_js(&lines, &mut fa, options.with_complexity, &js_pats)?,
+            "rust" => analyze_rust(&lines, &mut fa, options.with_complexity)?,
+            "python" => analyze_python(&lines, &mut fa, options.with_complexity)?,
+            _ => analyze_js(&lines, &mut fa, options.with_complexity)?,
         }
         files.push(fa);
     }

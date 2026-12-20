@@ -4,7 +4,6 @@
 //! Manifest parsing is regex MVP in P3; a proper TOML parser is deferred.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
 
 use petgraph::algo::tarjan_scc;
 use petgraph::graph::DiGraph;
@@ -161,17 +160,10 @@ fn parse_rust(root: &std::path::Path) -> Result<(String, String, Vec<Dependency>
     let manifest = "Cargo.toml".to_string();
     let content = std::fs::read_to_string(root.join("Cargo.toml"))?;
     let mut deps: Vec<Dependency> = Vec::new();
-    static SECTION_RE: OnceLock<Regex> = OnceLock::new();
-    static DEP_LINE_RE: OnceLock<Regex> = OnceLock::new();
-    let section_re = SECTION_RE.get_or_init(|| {
-        Regex::new(
-            r"(?m)^\[(dependencies|dev-dependencies|build-dependencies|workspace\.dependencies)\]\s*$",
-        )
-        .expect("valid Cargo.toml section regex")
-    });
-    let dep_line_re = DEP_LINE_RE.get_or_init(|| {
-        Regex::new(r"^\s*([A-Za-z0-9_-]+)\s*=\s*(.*)$").expect("valid dep line regex")
-    });
+    let section_re = Regex::new(
+        r"(?m)^\[(dependencies|dev-dependencies|build-dependencies|workspace\.dependencies)\]\s*$",
+    )?;
+    let dep_line_re = Regex::new(r"^\s*([A-Za-z0-9_-]+)\s*=\s*(.*)$")?;
 
     let mut current_section: Option<String> = None;
     for raw in content.lines() {
@@ -268,11 +260,7 @@ fn parse_node(root: &std::path::Path) -> Result<(String, String, Vec<Dependency>
 fn parse_python(root: &std::path::Path) -> Result<(String, String, Vec<Dependency>), ProjectError> {
     if root.join("pyproject.toml").is_file() {
         let content = std::fs::read_to_string(root.join("pyproject.toml"))?;
-        static DEP_RE: OnceLock<Regex> = OnceLock::new();
-        let dep_re = DEP_RE.get_or_init(|| {
-            Regex::new(r#"^\s*"([^"=<>!~ ]+)\s*(?:[=<>!~][^\"]*)?"\s*,?\s*$"#)
-                .expect("valid pyproject dependency regex")
-        });
+        let dep_re = Regex::new(r#"^\s*"([^"=<>!~ ]+)\s*(?:[=<>!~][^\"]*)?"\s*,?\s*$"#)?;
         let mut deps = Vec::new();
         let mut in_deps = false;
         for raw in content.lines() {
@@ -420,18 +408,12 @@ fn build_graph(
 }
 
 fn parse_workspace_members(content: &str) -> Result<Vec<String>, ProjectError> {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    static ITEM_RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| {
-        Regex::new(r"(?s)\[workspace\]\s*(?:[^\[]*?)\bmembers\s*=\s*\[([^\]]*)\]")
-            .expect("valid workspace members regex")
-    });
+    let re = Regex::new(r"(?s)\[workspace\]\s*(?:[^\[]*?)\bmembers\s*=\s*\[([^\]]*)\]")?;
     let Some(cap) = re.captures(content) else {
         return Ok(Vec::new());
     };
     let body = cap.get(1).map(|m| m.as_str()).unwrap_or_default();
-    let item_re =
-        ITEM_RE.get_or_init(|| Regex::new(r#""([^"]+)""#).expect("valid member item regex"));
+    let item_re = Regex::new(r#""([^"]+)""#)?;
     let mut out: Vec<String> = Vec::new();
     for m in item_re.captures_iter(body) {
         if let Some(g) = m.get(1) {
@@ -442,23 +424,15 @@ fn parse_workspace_members(content: &str) -> Result<Vec<String>, ProjectError> {
 }
 
 fn extract_package_name(content: &str) -> Option<String> {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| {
-        Regex::new(r#"(?m)^\s*name\s*=\s*"([^"]+)""#).expect("valid package name regex")
-    });
+    let re = Regex::new(r#"(?m)^\s*name\s*=\s*"([^"]+)""#).ok()?;
     re.captures(content)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().to_string())
 }
 
 fn extract_rust_dep_names(content: &str) -> Result<Vec<String>, ProjectError> {
-    static SECTION_RE: OnceLock<Regex> = OnceLock::new();
-    static DEP_LINE_RE: OnceLock<Regex> = OnceLock::new();
-    let section_re = SECTION_RE.get_or_init(|| {
-        Regex::new(r"(?m)^\[(?:dev-|build-)?dependencies\]\s*$").expect("valid deps section regex")
-    });
-    let dep_line_re = DEP_LINE_RE
-        .get_or_init(|| Regex::new(r"^\s*([A-Za-z0-9_-]+)\s*=").expect("valid deps line regex"));
+    let section_re = Regex::new(r"(?m)^\[(?:dev-|build-)?dependencies\]\s*$")?;
+    let dep_line_re = Regex::new(r"^\s*([A-Za-z0-9_-]+)\s*=")?;
     let mut out: Vec<String> = Vec::new();
     let mut in_deps = false;
     for raw in content.lines() {

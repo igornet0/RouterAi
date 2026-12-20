@@ -257,6 +257,70 @@ impl UnifiedError {
         )
     }
 
+    pub fn rate_limited(message: impl Into<String>) -> Self {
+        Self::new(
+            ErrorCode::ProviderRateLimited,
+            ErrorCategory::Runtime,
+            ErrorSeverity::Warning,
+            message,
+        )
+        .with_retry(RetryPolicy::Exponential {
+            max_attempts: 3,
+            initial_delay_ms: 1_000,
+            max_delay_ms: 10_000,
+        })
+    }
+
+    pub fn service_unavailable(message: impl Into<String>) -> Self {
+        Self::new(
+            ErrorCode::ProviderUnavailable,
+            ErrorCategory::Runtime,
+            ErrorSeverity::Error,
+            message,
+        )
+        .with_retry(RetryPolicy::Exponential {
+            max_attempts: 3,
+            initial_delay_ms: 250,
+            max_delay_ms: 5_000,
+        })
+    }
+
+    pub fn storage_corrupted(message: impl Into<String>) -> Self {
+        Self::new(
+            ErrorCode::StorageCorrupted,
+            ErrorCategory::Storage,
+            ErrorSeverity::Critical,
+            message,
+        )
+    }
+
+    pub fn conflict(message: impl Into<String>) -> Self {
+        Self::new(
+            ErrorCode::Conflict,
+            ErrorCategory::Runtime,
+            ErrorSeverity::Warning,
+            message,
+        )
+    }
+
+    pub fn git_not_repository(path: impl Into<String>) -> Self {
+        Self::new(
+            ErrorCode::GitNotRepository,
+            ErrorCategory::Git,
+            ErrorSeverity::Warning,
+            format!("not a git repository: {}", path.into()),
+        )
+    }
+
+    pub fn git_failed(message: impl Into<String>) -> Self {
+        Self::new(
+            ErrorCode::GitOperationFailed,
+            ErrorCategory::Git,
+            ErrorSeverity::Error,
+            message,
+        )
+    }
+
     pub fn is_retryable(&self) -> bool {
         self.retry.retryable()
     }
@@ -300,6 +364,12 @@ impl ErrorCode {
 
             CommandFailed => "COMMAND_FAILED",
             CommandTimeout => "COMMAND_TIMEOUT",
+
+            GitNotRepository => "GIT_NOT_REPOSITORY",
+            GitOperationFailed => "GIT_OPERATION_FAILED",
+            GitConflict => "GIT_CONFLICT",
+
+            Conflict => "CONFLICT",
 
             NetworkUnavailable => "NETWORK_UNAVAILABLE",
             NetworkTimeout => "NETWORK_TIMEOUT",

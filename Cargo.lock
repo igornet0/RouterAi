@@ -599,12 +599,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 
 [[package]]
-name = "dyn-clone"
-version = "1.0.20"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
-
-[[package]]
 name = "either"
 version = "1.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1862,26 +1856,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ref-cast"
-version = "1.0.27"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e440fb4e4b4147295338efb76001ab9e4efc0e5839df2c47fc5ac2381d365c3"
-dependencies = [
- "ref-cast-impl",
-]
-
-[[package]]
-name = "ref-cast-impl"
-version = "1.0.27"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.6",
-]
-
-[[package]]
 name = "regex"
 version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1967,16 +1941,18 @@ dependencies = [
 
 [[package]]
 name = "routerai"
-version = "0.1.6"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "chrono",
  "cron",
  "futures",
  "routerai-errors",
+ "routerai-mcp",
  "routerai-plugin",
  "routerai-security",
  "routerai-skill",
+ "rtools",
  "rust_decimal",
  "secrecy",
  "serde",
@@ -1992,7 +1968,7 @@ dependencies = [
 
 [[package]]
 name = "routerai-adapters"
-version = "0.1.6"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2009,7 +1985,7 @@ dependencies = [
 
 [[package]]
 name = "routerai-cli"
-version = "0.1.6"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "clap",
@@ -2025,18 +2001,31 @@ dependencies = [
 
 [[package]]
 name = "routerai-errors"
-version = "0.1.6"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "serde",
  "serde_json",
- "thiserror",
  "uuid",
 ]
 
 [[package]]
+name = "routerai-mcp"
+version = "0.1.5"
+dependencies = [
+ "reqwest",
+ "routerai-security",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "wiremock",
+]
+
+[[package]]
 name = "routerai-plugin"
-version = "0.1.6"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2053,29 +2042,33 @@ dependencies = [
 
 [[package]]
 name = "routerai-security"
-version = "0.1.6"
+version = "0.1.5"
 dependencies = [
- "routerai-errors",
+ "chrono",
  "serde",
  "serde_json",
  "thiserror",
  "tokio",
- "tracing",
  "url",
 ]
 
 [[package]]
 name = "routerai-server"
-version = "0.1.6"
+version = "0.1.5"
 dependencies = [
+ "async-trait",
  "axum",
  "chrono",
  "clap",
  "futures",
+ "getrandom 0.2.17",
  "mime_guess",
  "routerai",
  "routerai-adapters",
  "routerai-errors",
+ "routerai-mcp",
+ "routerai-security",
+ "rtools",
  "rust-embed",
  "rust_decimal",
  "secrecy",
@@ -2083,18 +2076,19 @@ dependencies = [
  "serde_json",
  "tokio",
  "toml",
+ "tower",
  "tower-http",
  "tracing",
  "tracing-subscriber",
  "universal-ai",
  "uuid",
+ "wiremock",
 ]
 
 [[package]]
 name = "routerai-skill"
-version = "0.1.6"
+version = "0.1.5"
 dependencies = [
- "async-trait",
  "routerai-errors",
  "routerai-security",
  "semver",
@@ -2128,7 +2122,7 @@ dependencies = [
 
 [[package]]
 name = "rtools"
-version = "0.1.6"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2141,12 +2135,12 @@ dependencies = [
  "globset",
  "hex",
  "ignore",
+ "libc",
  "petgraph",
  "proc-macro2",
  "regex",
  "reqwest",
- "routerai-errors",
- "schemars",
+ "routerai-security",
  "secrecy",
  "serde",
  "serde_json",
@@ -2159,7 +2153,6 @@ dependencies = [
  "tokio",
  "toml",
  "tracing",
- "tracing-subscriber",
  "unicode-width",
  "url",
  "walkdir",
@@ -2295,31 +2288,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "schemars"
-version = "1.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ab508826f74a77ca9d5aba6ff19b522583ee3eaf28a19384ff3d0e5835fadf6e"
-dependencies = [
- "dyn-clone",
- "ref-cast",
- "schemars_derive",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "schemars_derive"
-version = "1.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1c3a92094fa7d61aa124645844facb6b554dfc797136d0f5fd1f890e2bffc69"
-dependencies = [
- "proc-macro2",
- "quote",
- "serde_derive_internals",
- "syn 3.0.6",
-]
-
-[[package]]
 name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2365,17 +2333,6 @@ name = "serde_derive"
 version = "1.0.229"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.6",
-]
-
-[[package]]
-name = "serde_derive_internals"
-version = "0.30.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f852137cce035d6a4df67ccce505ff6b3e9fd3a10e3e52b24dc71e650bb1a9bd"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3220,7 +3177,7 @@ checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
 name = "universal-ai"
-version = "0.1.6"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3247,7 +3204,7 @@ dependencies = [
 
 [[package]]
 name = "universal-ai-cli"
-version = "0.1.6"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "clap",

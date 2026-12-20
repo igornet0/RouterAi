@@ -9,6 +9,7 @@ use crate::registry::{AgentTool, Permissions, ToolCategory, ToolError, ToolResul
 use super::errors::{diag_errors, DiagErrorsOptions};
 use super::explain::{diag_explain, DiagExplainOptions};
 use super::health::{diag_health, DiagHealthOptions};
+use super::lsp::{diag_lsp, DiagLspOptions};
 
 pub struct ErrorsTool;
 
@@ -127,5 +128,48 @@ impl AgentTool for HealthTool {
     }
     fn required_permissions(&self) -> Permissions {
         Permissions::read()
+    }
+}
+
+/// `diagnostics.lsp` — optional LSP diagnostics via configured language servers.
+pub struct LspTool;
+
+#[async_trait]
+impl AgentTool for LspTool {
+    fn name(&self) -> &'static str {
+        "diagnostics.lsp"
+    }
+    fn description(&self) -> &'static str {
+        "Collect diagnostics for a file (or directory) from configured language \
+         servers (ROUTERAI_LSP_SERVERS). Uses pull diagnostics when the server \
+         supports them and falls back to publishDiagnostics. Requires Shell \
+         permission; the server command must pass the agent command allow-list."
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "path": { "type": "string", "default": "." },
+                "language": { "type": "string" },
+                "timeout_seconds": { "type": "integer", "minimum": 1 }
+            }
+        })
+    }
+    async fn execute(&self, input: Value, context: &ToolContext) -> ToolResult<Value> {
+        let opts: DiagLspOptions = serde_json::from_value(input)
+            .map_err(|e| ToolError::InvalidArguments(e.to_string()))?;
+        let ctx = context.clone();
+        let report = tokio::task::spawn_blocking(move || diag_lsp(&ctx, opts))
+            .await
+            .map_err(|e| ToolError::Execution(format!("diagnostics.lsp task: {e}")))?
+            .map_err(ToolError::from)?;
+        serde_json::to_value(&report).map_err(|e| ToolError::Execution(format!("serialize: {e}")))
+    }
+    fn category(&self) -> ToolCategory {
+        ToolCategory::Diagnostics
+    }
+    fn required_permissions(&self) -> Permissions {
+        Permissions::shell()
     }
 }

@@ -29,11 +29,14 @@ pub enum Permission {
     PluginAdmin,
     /// Manage skills (install / enable / unload).
     SkillAdmin,
+    /// Write operations on a git repository (add, commit, checkout, branch
+    /// changes, reset).
+    GitWrite,
 }
 
 impl Permission {
     /// Every permission known to this host version.
-    pub const ALL: [Permission; 9] = [
+    pub const ALL: [Permission; 10] = [
         Permission::Network,
         Permission::FsRead,
         Permission::FsWrite,
@@ -43,6 +46,7 @@ impl Permission {
         Permission::Messaging,
         Permission::PluginAdmin,
         Permission::SkillAdmin,
+        Permission::GitWrite,
     ];
 }
 
@@ -80,6 +84,30 @@ impl Permissions {
         let mut allow = HashSet::new();
         allow.insert(Permission::Network);
         Self { allow }
+    }
+
+    /// Filesystem read tools (`FsRead`).
+    pub fn read() -> Self {
+        Self::from_iter([Permission::FsRead])
+    }
+
+    /// Filesystem write tools (`FsRead` + `FsWrite`).
+    pub fn write() -> Self {
+        Self::from_iter([Permission::FsRead, Permission::FsWrite])
+    }
+
+    /// Shell execution tools (`FsRead` + `Shell`).
+    pub fn shell() -> Self {
+        Self::from_iter([Permission::FsRead, Permission::Shell])
+    }
+
+    /// Git write tools (`FsRead` + `FsWrite` + `GitWrite`).
+    pub fn git_write() -> Self {
+        Self::from_iter([
+            Permission::FsRead,
+            Permission::FsWrite,
+            Permission::GitWrite,
+        ])
     }
 
     /// Does the set contain the permission?
@@ -125,6 +153,23 @@ impl Permissions {
         Permissions {
             allow: self.allow.intersection(&other.allow).copied().collect(),
         }
+    }
+
+    /// Extend this set with every permission in `other`.
+    pub fn extend(&mut self, other: impl IntoIterator<Item = Permission>) -> &mut Self {
+        self.allow.extend(other);
+        self
+    }
+
+    /// Extend this set with the permissions of `other`.
+    pub fn extend_from(&mut self, other: &Permissions) -> &mut Self {
+        self.allow.extend(other.allow.iter().copied());
+        self
+    }
+
+    /// True when every permission in `other` is also in `self`.
+    pub fn is_superset_of(&self, other: &Permissions) -> bool {
+        other.is_subset_of(self)
     }
 }
 

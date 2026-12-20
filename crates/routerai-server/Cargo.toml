@@ -16,9 +16,13 @@ axum = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true }
 futures = { workspace = true }
+getrandom = "0.2"
 mime_guess = "2"
 routerai = { workspace = true }
 routerai-adapters = { workspace = true }
+routerai-security = { workspace = true }
+routerai-mcp = { workspace = true }
+rtools = { path = "../rtools" }
 rust_decimal = { workspace = true }
 rust-embed = { version = "8", features = ["mime-guess"] }
 serde = { workspace = true }
@@ -32,4 +36,7 @@ universal-ai = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+async-trait = { workspace = true }
 secrecy = { workspace = true }
+tower = { version = "0.5", features = ["util"] }
+wiremock = { workspace = true }

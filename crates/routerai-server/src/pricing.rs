@@ -45,7 +45,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use chrono::{NaiveDate, TimeZone, Utc};
+use chrono::{NaiveDate, NaiveTime, TimeZone, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use universal_ai::{AiClient, ModelId, ModelPricing, PriceTier, ProviderId, TierMode, Tiering};
@@ -93,7 +93,11 @@ impl PriceEntry {
             cached_input_per_million: self.cached_input_per_million,
             cache_write_per_million: self.cache_write_per_million,
             reasoning_per_million: self.reasoning_per_million,
-            effective_from: Utc.from_utc_datetime(&self.as_of.and_hms_opt(0, 0, 0).unwrap()),
+            effective_from: self
+                .as_of
+                .and_hms_opt(0, 0, 0)
+                .map(|naive| Utc.from_utc_datetime(&naive))
+                .unwrap_or_else(|| Utc.from_utc_datetime(&self.as_of.and_time(NaiveTime::MIN))),
             tiering: self.tiering.clone(),
         }
     }

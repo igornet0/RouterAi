@@ -151,8 +151,14 @@ impl SecurityPolicy {
         }
     }
 
-    /// Check a concrete network URL against the configured host allow-list.
+    /// Check a concrete network URL against SSRF rules and the configured host
+    /// allow-list.
+    ///
+    /// SSRF validation ([`crate::command::check_url`]) always runs, even when
+    /// no host allow-list is configured.
     pub fn check_network_url(&self, raw: &str) -> Result<(), PolicyError> {
+        crate::command::check_url(raw)
+            .map_err(|e| PolicyError::NetworkHostDenied(e.to_string()))?;
         if self.network_hosts.is_empty() {
             return Ok(());
         }

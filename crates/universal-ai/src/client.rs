@@ -12,6 +12,7 @@ use chrono::Utc;
 use futures::future::{BoxFuture, Shared};
 use futures::FutureExt;
 use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
 use tracing::Instrument;
 
 use crate::account::{AccountManager, ApiKeyInfo, ApiKeyManager};
@@ -77,6 +78,65 @@ pub struct ProviderSummary {
     pub id: ProviderId,
     /// Advertised capabilities.
     pub capabilities: ProviderCapabilities,
+}
+
+/// Per-provider failure of one model discovery round.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelDiscoveryFailure {
+    /// Provider id.
+    pub provider: String,
+    /// Safe error message (no secrets).
+    pub message: String,
+    /// [`ErrorKind`](crate::ErrorKind) debug label.
+    pub kind: String,
+}
+
+/// Provider skipped during model discovery.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelDiscoverySkip {
+    /// Provider id.
+    pub provider: String,
+    /// Why it was skipped.
+    pub reason: String,
+}
+
+/// Result of [`AiClient::discover_models_detailed`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ModelDiscoveryOutcome {
+    /// Models discovered and upserted into the registry.
+    pub models: Vec<crate::models::ModelInfo>,
+    /// Providers whose listing succeeded.
+    pub succeeded: Vec<String>,
+    /// Providers whose listing (or key binding) failed.
+    pub failed: Vec<ModelDiscoveryFailure>,
+    /// Providers that do not advertise model listing.
+    pub skipped: Vec<ModelDiscoverySkip>,
+}
+
+impl ModelDiscoveryOutcome {
+    /// True when at least one provider failed.
+    pub fn has_failures(&self) -> bool {
+        !self.failed.is_empty()
+    }
+
+    /// True when a provider was configured but no provider could be queried
+    /// successfully (all configured providers failed or were skipped).
+    pub fn all_failed(&self) -> bool {
+        self.succeeded.is_empty() && !self.failed.is_empty()
+    }
+
+    /// Summary error for callers that expose failures over HTTP.
+    pub fn failure_summary(&self) -> Option<String> {
+        if self.failed.is_empty() {
+            return None;
+        }
+        let parts: Vec<String> = self
+            .failed
+            .iter()
+            .map(|f| format!("{}: {}", f.provider, f.message))
+            .collect();
+        Some(format!("model discovery failed for {}", parts.join("; ")))
+    }
 }
 
 /// Builder for [`AiClient`].
@@ -276,10 +336,37 @@ impl AiClient {
     }
 
     /// Refresh models from providers into registry.
+    ///
+    /// Providers that cannot be bound or whose model listing fails do not
+    /// abort the round: their errors are logged, recorded in the client's
+    /// operation log (readable through [`AiClient::discover_models_detailed`])
+    /// and skipped so the remaining providers still refresh. Use
+    /// [`AiClient::discover_models_detailed`] when the caller needs the
+    /// per-provider errors (for example the IDE refresh endpoint).
     pub async fn discover_models(&self) -> AiResult<Vec<crate::models::ModelInfo>> {
-        let mut all = Vec::new();
+        let outcome = self.discover_models_detailed().await?;
+        Ok(outcome.models)
+    }
+
+    /// Refresh models from every provider that advertises model listing and
+    /// report per-provider failures instead of only logging them.
+    ///
+    /// Returns a partial snapshot when some providers fail (the successful
+    /// models are still upserted and emitted); the top-level `Err` is reserved
+    /// for unexpected internal failures.
+    pub async fn discover_models_detailed(&self) -> AiResult<ModelDiscoveryOutcome> {
+        let mut outcome = ModelDiscoveryOutcome::default();
         for p in self.provider_snapshot() {
+            let provider = p.id().to_string();
             if !p.supports(Capability::ModelList) {
+                tracing::debug!(
+                    provider = %provider,
+                    "provider does not advertise model listing; skipped"
+                );
+                outcome.skipped.push(ModelDiscoverySkip {
+                    provider,
+                    reason: "model listing is not supported by this provider".into(),
+                });
                 continue;
             }
             let listed = match self.bind_provider(&p).await {
@@ -291,15 +378,25 @@ impl AiClient {
                     for m in list {
                         self.events.emit(AiEvent::ModelDiscovered(m.clone()));
                         self.models.upsert(m.clone());
-                        all.push(m);
+                        outcome.models.push(m);
                     }
+                    outcome.succeeded.push(provider);
                 }
                 Err(err) => {
-                    tracing::warn!(provider = %p.id(), error = %err, "model discovery failed");
+                    tracing::warn!(provider = %provider, error = %err, "model discovery failed");
+                    outcome.failed.push(ModelDiscoveryFailure {
+                        provider: provider.clone(),
+                        message: err.to_string(),
+                        kind: format!("{:?}", err.kind()),
+                    });
                 }
             }
         }
-        Ok(all)
+        outcome
+            .failed
+            .iter()
+            .for_each(|f| tracing::debug!(provider = %f.provider, kind = %f.kind, "discovery failure recorded"));
+        Ok(outcome)
     }
 
     /// Account manager.

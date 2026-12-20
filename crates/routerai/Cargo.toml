@@ -12,10 +12,12 @@ default = ["sqlite"]
 sqlite = ["dep:sqlx"]
 
 [dependencies]
+routerai-mcp = { workspace = true }
 routerai-errors = { path = "../routerai-errors" }
 routerai-security = { path = "../routerai-security" }
 routerai-plugin = { path = "../routerai-plugin" }
 routerai-skill = { path = "../routerai-skill" }
+rtools = { path = "../rtools" }
 async-trait = { workspace = true }
 chrono = { workspace = true }
 cron = { workspace = true }

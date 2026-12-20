@@ -16,6 +16,8 @@ pub enum RunStatus {
     Pending,
     /// Executing.
     Running,
+    /// Paused on an operator permission request (`permission.requested`).
+    WaitingForPermission,
     /// Success.
     Completed,
     /// Failed.
@@ -136,6 +138,11 @@ impl AgentRun {
     pub fn push_step(&mut self, kind: RunStepKind, summary: impl Into<String>) {
         let idx = self.steps.len() as u32;
         self.steps.push(RunStep::new(idx, kind, summary));
+    }
+
+    /// Mark paused waiting for an operator permission decision.
+    pub fn wait_for_permission(&mut self) {
+        self.status = RunStatus::WaitingForPermission;
     }
 
     /// Mark completed.

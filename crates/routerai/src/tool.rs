@@ -12,7 +12,9 @@ use crate::ids::ToolId;
 use routerai_errors::{Result, UnifiedError};
 use routerai_plugin::{PluginRegistry, PluginToolContribution};
 
-pub use routerai_security::{Permission, Permissions};
+pub use routerai_security::{
+    CancelSignal, Permission, Permissions, ProgressReporter, ToolCallContext,
+};
 
 /// Tool metadata.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -50,6 +52,15 @@ impl ToolDefinition {
 pub trait ToolHandler: Send + Sync {
     /// Execute.
     async fn call(&self, input: Value) -> Result<Value>;
+
+    /// Execute with the per-call context (canonical workspace, session/run ids,
+    /// cooperative cancellation and progress reporting).
+    ///
+    /// Defaults to [`ToolHandler::call`] so existing handlers keep working;
+    /// contextual tools (e.g. the `rtools` adapter) override it.
+    async fn call_with_context(&self, input: Value, _ctx: &ToolCallContext) -> Result<Value> {
+        self.call(input).await
+    }
 }
 
 /// Registry of definitions + handlers.
@@ -92,20 +103,38 @@ pub struct ToolExecutor {
     global_deny: Arc<RwLock<HashSet<Permission>>>,
     /// Optional started-plugin tools, resolved dynamically at call time.
     plugins: Option<Arc<PluginRegistry>>,
+    /// Optional MCP tool registry: `mcp.*` definitions are resolved dynamically
+    /// so the servers that were actually connected own the visible tool set.
+    mcp: Option<Arc<routerai_mcp::McpRegistry>>,
 }
 
 impl ToolExecutor {
     /// Create.
     pub fn new(registry: ToolRegistry) -> Self {
-        // Deny shell + fs write by default at runtime level.
-        let mut deny = HashSet::new();
-        deny.insert(Permission::Shell);
-        deny.insert(Permission::FsWrite);
+        // No permission is globally denied by default: the security policy,
+        // agent permissions and the IDE approval gate decide per call. The
+        // kill switch ([`ToolExecutor::deny`]) can still deny a permission at
+        // runtime.
         Self {
             registry,
-            global_deny: Arc::new(RwLock::new(deny)),
+            global_deny: Arc::new(RwLock::new(HashSet::new())),
             plugins: None,
+            mcp: None,
         }
+    }
+
+    /// Attach an MCP registry. Tools discovered from connected MCP servers
+    /// (`mcp.<server>.<tool>`) are visible in [`ToolExecutor::list`] and
+    /// executable through the same permission / approval pipeline as every
+    /// other tool.
+    pub fn with_mcp(mut self, mcp: Arc<routerai_mcp::McpRegistry>) -> Self {
+        self.mcp = Some(mcp);
+        self
+    }
+
+    /// Attached MCP registry, if any.
+    pub fn mcp(&self) -> Option<&Arc<routerai_mcp::McpRegistry>> {
+        self.mcp.as_ref()
     }
 
     /// Attach a plugin registry. Tools from started plugins are visible without
@@ -121,21 +150,35 @@ impl ToolExecutor {
         self.plugins.as_ref()
     }
 
-    async fn definition(&self, tool_id: &str) -> Option<ToolDefinition> {
+    pub(crate) async fn definition(&self, tool_id: &str) -> Option<ToolDefinition> {
         if let Some(def) = self.registry.get(tool_id).await {
             return Some(def);
+        }
+        if let Some(mcp) = &self.mcp {
+            if tool_id.starts_with(routerai_mcp::MCP_TOOL_PREFIX) {
+                let specs = mcp.tool_specs().await;
+                if let Some(spec) = specs.into_iter().find(|spec| spec.tool_id == tool_id) {
+                    return Some(definition_from_mcp(spec));
+                }
+            }
         }
         let plugins = self.plugins.as_ref()?;
         let (_, contribution) = plugins.find_tool(tool_id).await?;
         Some(definition_from_plugin(contribution))
     }
 
-    /// Definitions visible to this executor (static + started plugins).
+    /// Definitions visible to this executor (static + started plugins +
+    /// connected MCP tools).
     pub async fn list(&self) -> Vec<ToolDefinition> {
         let mut defs = self.registry.list().await;
         if let Some(plugins) = &self.plugins {
             for (_, tool) in plugins.tools().await {
                 defs.push(definition_from_plugin(tool));
+            }
+        }
+        if let Some(mcp) = &self.mcp {
+            for spec in mcp.tool_specs().await {
+                defs.push(definition_from_mcp(spec));
             }
         }
         defs.sort_by(|a, b| a.id.cmp(&b.id));
@@ -172,7 +215,8 @@ impl ToolExecutor {
             .await
             .ok_or_else(|| UnifiedError::not_found(format!("tool {tool_id}")))?;
         self.check_global_deny(&def).await?;
-        self.call_handler(tool_id, input).await
+        self.call_handler_with_context(tool_id, input, &ToolCallContext::default())
+            .await
     }
 
     /// Resolve a tool for an agent under its policy: the tool must be on the agent's
@@ -213,8 +257,22 @@ impl ToolExecutor {
         input: Value,
         agent: &Agent,
     ) -> Result<Value> {
+        self.execute_for_agent_with_context(tool_id, input, agent, &ToolCallContext::default())
+            .await
+    }
+
+    /// Execute a model-requested tool call on behalf of an agent with the
+    /// per-call context (canonical workspace root, session/run ids, cancellation
+    /// signal and progress reporter).
+    pub async fn execute_for_agent_with_context(
+        &self,
+        tool_id: &str,
+        input: Value,
+        agent: &Agent,
+        ctx: &ToolCallContext,
+    ) -> Result<Value> {
         self.authorize_for_agent(tool_id, agent).await?;
-        self.call_handler(tool_id, input).await
+        self.call_handler_with_context(tool_id, input, ctx).await
     }
 
     async fn check_global_deny(&self, def: &ToolDefinition) -> Result<()> {
@@ -227,11 +285,23 @@ impl ToolExecutor {
         Ok(())
     }
 
-    async fn call_handler(&self, tool_id: &str, input: Value) -> Result<Value> {
+    async fn call_handler_with_context(
+        &self,
+        tool_id: &str,
+        input: Value,
+        ctx: &ToolCallContext,
+    ) -> Result<Value> {
         let handler = self.registry.handlers.read().await.get(tool_id).cloned();
         if let Some(handler) = handler {
             tracing::info!(tool_id, "executing static tool");
-            return handler.call(input).await;
+            return handler.call_with_context(input, ctx).await;
+        }
+
+        if let Some(mcp) = &self.mcp {
+            if tool_id.starts_with(routerai_mcp::MCP_TOOL_PREFIX) {
+                tracing::info!(tool_id, "executing MCP tool");
+                return call_mcp_tool(mcp, tool_id, input).await;
+            }
         }
 
         let plugins = self
@@ -244,6 +314,54 @@ impl ToolExecutor {
             .ok_or_else(|| UnifiedError::not_found(format!("tool handler {tool_id}")))?;
         tracing::info!(tool_id, plugin_id, "executing plugin tool");
         plugins.invoke_tool(&plugin_id, tool_id, input).await
+    }
+}
+
+/// Call an MCP-discovered tool through the attached registry, mapping MCP
+/// failures onto the unified error model (policy denial -> permission denied,
+/// timeouts -> timeout, everything else -> tool failure).
+async fn call_mcp_tool(
+    mcp: &Arc<routerai_mcp::McpRegistry>,
+    tool_id: &str,
+    input: Value,
+) -> Result<Value> {
+    let call = mcp.call_tool(tool_id, input);
+    // MCP clients enforce their own per-request timeout; this outer bound also
+    // covers the handshake/list calls that run with the same configured
+    // timeout, keeping cancellation deterministic.
+    let timeout = mcp
+        .servers()
+        .iter()
+        .map(|config| config.timeout())
+        .max()
+        .unwrap_or_else(|| std::time::Duration::from_secs(30));
+    match tokio::time::timeout(timeout.saturating_mul(2), call).await {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(routerai_mcp::McpError::PolicyDenied(message))) => {
+            Err(UnifiedError::permission_denied(format!(
+                "MCP tool {tool_id} denied by security policy: {message}"
+            )))
+        }
+        Ok(Err(routerai_mcp::McpError::Rpc { code, message })) => Err(UnifiedError::tool_failed(
+            format!("MCP tool {tool_id} failed (RPC error {code}): {message}"),
+        )),
+        Ok(Err(err)) => Err(UnifiedError::tool_failed(format!(
+            "MCP tool {tool_id} failed: {err}"
+        ))),
+        Err(_) => Err(UnifiedError::timeout(format!(
+            "MCP tool {tool_id} timed out"
+        ))),
+    }
+}
+
+fn definition_from_mcp(spec: routerai_mcp::McpToolSpec) -> ToolDefinition {
+    ToolDefinition {
+        id: spec.tool_id,
+        name: spec.tool,
+        description: spec.description,
+        input_schema: spec.input_schema,
+        output_schema: spec.output_schema,
+        permissions: routerai_mcp::mcp_tool_permissions(),
     }
 }
 

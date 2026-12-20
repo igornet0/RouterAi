@@ -10,6 +10,7 @@ members = [
     "crates/routerai-security",
     "crates/routerai-plugin",
     "crates/routerai-skill",
+    "crates/routerai-mcp",
     "crates/routerai-cli",
     "crates/rtools",
 ]
@@ -21,6 +22,7 @@ default-members = [
     "crates/routerai-security",
     "crates/routerai-plugin",
     "crates/routerai-skill",
+    "crates/routerai-mcp",
     "crates/routerai-adapters",
     "crates/routerai-server",
     "crates/routerai-cli",
@@ -28,10 +30,9 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.1.6"
+version = "0.1.5"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/igornet0/RouterAi"
 rust-version = "1.88"
 
 [workspace.dependencies]
@@ -46,10 +47,9 @@ futures = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 routerai = { path = "crates/routerai" }
 routerai-adapters = { path = "crates/routerai-adapters" }
+routerai-mcp = { path = "crates/routerai-mcp" }
 routerai-errors = { path = "crates/routerai-errors" }
 routerai-security = { path = "crates/routerai-security" }
-routerai-plugin = { path = "crates/routerai-plugin" }
-routerai-skill = { path = "crates/routerai-skill" }
 rust_decimal = { version = "1", features = ["serde-with-str"] }
 secrecy = { version = "0.10", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }

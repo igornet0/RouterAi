@@ -16,8 +16,8 @@ use crate::models::ModelInfo;
 use crate::provider::{DynProvider, Provider, ProviderCredential};
 use crate::providers::openai_compatible::{sse_json, sse_stream};
 use crate::types::{
-    ChatRequest, ChatResponse, ChatStream, FinishReason, Message, ModelId, ProviderId, RequestId,
-    Role, StreamEvent, ToolCall,
+    ChatRequest, ChatResponse, ChatStream, FinishReason, FunctionCall, Message, ModelId,
+    ProviderId, RequestId, Role, StreamEvent, ToolCall,
 };
 use crate::usage::Usage;
 
@@ -259,11 +259,65 @@ fn anthropic_usage(u: &Value) -> Option<Usage> {
     Some(usage)
 }
 
+/// One Anthropic `tool_use` content block being assembled.
+#[derive(Debug, Default, Clone)]
+struct PartialAnthropicTool {
+    id: Option<String>,
+    name: String,
+    arguments: String,
+    /// `content_block_start.input` already carried an object; the first
+    /// `input_json_delta` replaces it instead of appending to it.
+    start_object: bool,
+}
+
+impl PartialAnthropicTool {
+    fn finish(self, index: usize) -> Option<ToolCall> {
+        if self.name.is_empty() {
+            return None;
+        }
+        let arguments = if self.arguments.is_empty() {
+            "{}".to_string()
+        } else {
+            self.arguments
+        };
+        Some(ToolCall {
+            id: self
+                .id
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("toolu_{index}")),
+            call_type: "function".into(),
+            function: FunctionCall {
+                name: self.name,
+                arguments,
+            },
+        })
+    }
+}
+
 /// Streaming state: `message_start` carries input usage, `message_delta` the
-/// final (cumulative) output usage.
+/// final (cumulative) output usage, and `tool_use` blocks are accumulated from
+/// `content_block_start` + `input_json_delta` fragments keyed by block `index`.
 #[derive(Default)]
 struct AnthropicStreamState {
     usage: Option<Usage>,
+    tool_calls: std::collections::BTreeMap<usize, PartialAnthropicTool>,
+}
+
+impl AnthropicStreamState {
+    fn flush_one(&mut self, index: usize) -> Vec<AiResult<StreamEvent>> {
+        match self.tool_calls.remove(&index).and_then(|c| c.finish(index)) {
+            Some(call) => vec![Ok(StreamEvent::ToolCall { call })],
+            None => Vec::new(),
+        }
+    }
+
+    fn flush_all(&mut self) -> Vec<AiResult<StreamEvent>> {
+        std::mem::take(&mut self.tool_calls)
+            .into_iter()
+            .filter_map(|(index, call)| call.finish(index))
+            .map(|call| Ok(StreamEvent::ToolCall { call }))
+            .collect()
+    }
 }
 
 fn parse_anthropic_event(
@@ -271,14 +325,53 @@ fn parse_anthropic_event(
     v: &Value,
 ) -> (Vec<AiResult<StreamEvent>>, bool) {
     let etype = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
-    // TODO(streaming-tool-calls): `tool_use` blocks arrive as
-    // content_block_start + input_json_delta fragments; only text deltas are
-    // forwarded today. Agents use the non-streaming tool loop.
+    let index = v
+        .get("index")
+        .and_then(Value::as_u64)
+        .map(|i| i as usize)
+        .unwrap_or(0);
     match etype {
+        "content_block_start" => {
+            let block = v.get("content_block").cloned().unwrap_or(Value::Null);
+            if block.get("type").and_then(Value::as_str) == Some("tool_use") {
+                let mut tool = PartialAnthropicTool {
+                    id: block
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string),
+                    name: block
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    ..Default::default()
+                };
+                if let Some(input) = block.get("input") {
+                    if input.as_object().is_some_and(|o| !o.is_empty()) {
+                        tool.arguments = input.to_string();
+                        tool.start_object = true;
+                    }
+                }
+                state.tool_calls.insert(index, tool);
+            }
+            (Vec::new(), false)
+        }
         "content_block_delta" => {
-            let events = v
-                .pointer("/delta/text")
+            let delta = v.get("delta").cloned().unwrap_or(Value::Null);
+            if let Some(partial) = delta.get("partial_json").and_then(Value::as_str) {
+                let tool = state.tool_calls.entry(index).or_default();
+                if tool.start_object {
+                    tool.arguments.clear();
+                    tool.start_object = false;
+                }
+                tool.arguments.push_str(partial);
+                return (Vec::new(), false);
+            }
+            let events = delta
+                .get("text")
                 .and_then(|t| t.as_str())
+                .filter(|t| !t.is_empty())
                 .map(|text| {
                     vec![Ok(StreamEvent::TextDelta {
                         text: text.to_string(),
@@ -287,6 +380,7 @@ fn parse_anthropic_event(
                 .unwrap_or_default();
             (events, false)
         }
+        "content_block_stop" => (state.flush_one(index), false),
         "message_start" => {
             state.usage = v.pointer("/message/usage").and_then(anthropic_usage);
             (Vec::new(), false)
@@ -303,7 +397,11 @@ fn parse_anthropic_event(
             state.usage = Some(usage.clone());
             (vec![Ok(StreamEvent::Usage { usage })], false)
         }
-        "message_stop" => (vec![Ok(StreamEvent::Done)], true),
+        "message_stop" => {
+            let mut events = state.flush_all();
+            events.push(Ok(StreamEvent::Done));
+            (events, true)
+        }
         "error" => {
             let message = v
                 .pointer("/error/message")

@@ -29,6 +29,14 @@ pub enum ErrorCode {
     CommandFailed,
     CommandTimeout,
 
+    // Git
+    GitNotRepository,
+    GitOperationFailed,
+    GitConflict,
+
+    // Request / state conflicts (e.g. active run already exists)
+    Conflict,
+
     // Network
     NetworkUnavailable,
     NetworkTimeout,

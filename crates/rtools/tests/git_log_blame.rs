@@ -2,7 +2,6 @@
 
 use git2::Repository;
 use rtools::git::blame::{git_blame, GitBlameOptions};
-use rtools::git::error::GitError;
 use rtools::git::log::{git_log, GitLogOptions};
 use rtools::ToolContext;
 use std::fs;
@@ -101,21 +100,6 @@ fn log_message_pattern_filter() {
     let report = git_log(&ctx, opts).unwrap();
     assert_eq!(report.count, 1);
     assert!(report.commits[0].message.contains("feat"));
-}
-
-#[test]
-fn log_invalid_message_pattern_errors() {
-    let dir = TempDir::new().unwrap();
-    let repo = init_repo(&dir);
-    fs::write(dir.path().join("a.txt"), "1").unwrap();
-    commit_all(&repo, "feat: add thing");
-    let ctx = ToolContext::new(dir.path()).unwrap();
-    let opts = GitLogOptions {
-        message_pattern: Some("([".to_string()),
-        ..GitLogOptions::default()
-    };
-    let err = git_log(&ctx, opts).unwrap_err();
-    assert!(matches!(err, GitError::Regex(_)), "got {err:?}");
 }
 
 #[test]

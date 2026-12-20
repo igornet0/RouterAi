@@ -59,6 +59,9 @@ pub fn ingress_event(event_type: &str, payload: Value, opts: WebhookIngressOptio
 }
 
 /// Optional shared-secret check for ingress (`X-RouterAi-Webhook-Secret` or Bearer).
+///
+/// Both candidate headers are compared in constant time so a wrong secret
+/// never leaks matching-prefix length through response timing.
 pub fn authorize_ingress(
     expected: Option<&str>,
     header_secret: Option<&str>,
@@ -67,13 +70,25 @@ pub fn authorize_ingress(
     let Some(expected) = expected.filter(|s| !s.is_empty()) else {
         return true;
     };
-    if header_secret == Some(expected) {
-        return true;
+    let expected = expected.as_bytes();
+    let header_ok = header_secret.is_some_and(|v| constant_time_eq(v.as_bytes(), expected));
+    let bearer_ok = bearer.is_some_and(|v| constant_time_eq(v.as_bytes(), expected));
+    // `|` (not `||`) so both comparisons always run.
+    header_ok | bearer_ok
+}
+
+/// Constant-time byte comparison (length difference is not a secret for
+/// shared secrets of a fixed size, but the loop still scans the full expected
+/// value so matching-prefix timing is uniform).
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let max = a.len().max(b.len());
+    let mut diff = (a.len() ^ b.len()) as u8;
+    for i in 0..max {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
+        diff |= x ^ y;
     }
-    if bearer == Some(expected) {
-        return true;
-    }
-    false
+    diff == 0
 }
 
 #[cfg(test)]
@@ -92,6 +107,19 @@ mod tests {
             normalize_event_type("webhook.message.received"),
             "webhook.message.received"
         );
+    }
+
+    #[test]
+    fn authorize_ingress_compares_in_constant_time_semantics() {
+        assert!(authorize_ingress(None, None, None));
+        assert!(authorize_ingress(Some(""), None, None));
+        assert!(!authorize_ingress(Some("secret"), None, None));
+        assert!(!authorize_ingress(Some("secret"), Some("secre"), None));
+        assert!(!authorize_ingress(Some("secret"), Some("secreX"), None));
+        assert!(!authorize_ingress(Some("secret"), Some("secret2"), None));
+        assert!(authorize_ingress(Some("secret"), None, Some("secret")));
+        assert!(constant_time_eq(b"", b""));
+        assert!(!constant_time_eq(b"a", b""));
     }
 
     #[test]

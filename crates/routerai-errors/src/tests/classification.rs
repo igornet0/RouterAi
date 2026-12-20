@@ -1,9 +1,4 @@
-use crate::{
-    ErrorCategory,
-    ErrorCode,
-    ErrorSeverity,
-    UnifiedError,
-};
+use crate::{ErrorCategory, ErrorCode, ErrorSeverity, UnifiedError};
 
 #[test]
 fn error_classification() {
@@ -16,15 +11,11 @@ fn error_classification() {
 
 #[test]
 fn error_context_is_preserved() {
-    let error = UnifiedError::internal("Test")
-        .with_context(
-            crate::ErrorContext::new()
-                .component("routerai")
-                .operation("execute"),
-        );
-
-    assert_eq!(
-        error.context.component.as_deref(),
-        Some("routerai")
+    let error = UnifiedError::internal("Test").with_context(
+        crate::ErrorContext::new()
+            .component("routerai")
+            .operation("execute"),
     );
+
+    assert_eq!(error.context.component.as_deref(), Some("routerai"));
 }

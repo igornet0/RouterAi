@@ -89,3 +89,18 @@ id_type!(
     ScheduleId,
     "sch"
 );
+id_type!(
+    /// IDE project id.
+    ProjectId,
+    "prj"
+);
+id_type!(
+    /// IDE session id.
+    SessionId,
+    "ses"
+);
+id_type!(
+    /// IDE message id.
+    MessageId,
+    "msg"
+);

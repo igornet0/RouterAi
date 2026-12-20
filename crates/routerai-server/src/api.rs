@@ -17,6 +17,7 @@ use routerai_adapters::webhook::{
 };
 use serde::Deserialize;
 use serde_json::Value;
+
 use universal_ai::{
     provider_catalog, AccountId, AddKeyRequest, KeyId, ProviderId, RequestId, SecretString,
 };
@@ -33,6 +34,20 @@ pub struct AppState {
     pub credentials_path: PathBuf,
     /// Price sheet in effect (rates with source and verification date).
     pub prices: Arc<PriceSheet>,
+}
+
+/// Serialize a JSON value for a console handler, mapping an unexpected
+/// serialization failure to a 500 instead of panicking.
+fn json_value<T: serde::Serialize>(
+    value: &T,
+) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
+    serde_json::to_value(value).map(Json).map_err(|err| {
+        tracing::error!(error = %err, "failed to serialize API response");
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "response serialization failed".to_string(),
+        )
+    })
 }
 
 pub fn router(state: AppState) -> Router {
@@ -97,7 +112,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/agents/{id}/runs", post(start_run))
         .route("/api/v1/agents/{id}/playground", post(playground))
         .route("/api/v1/runs", get(list_runs))
-        .route("/api/v1/runs/{id}", get(get_run))
+        .route("/api/v1/runs/{id}", get(get_run).delete(delete_run))
         .route("/api/v1/runs/{id}/cancel", post(cancel_run))
         .route("/api/v1/runs/{id}/retry", post(retry_run))
         .route("/api/v1/tools", get(list_tools))
@@ -118,8 +133,14 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-async fn health() -> Json<Value> {
-    Json(serde_json::json!({ "ok": true, "service": "routerai" }))
+async fn health(State(state): State<AppState>) -> Json<Value> {
+    let schema_version = state.runtime.store().schema_version().await.unwrap_or(0);
+    Json(serde_json::json!({
+        "ok": true,
+        "service": "routerai",
+        "version": env!("CARGO_PKG_VERSION"),
+        "schema_version": schema_version,
+    }))
 }
 
 async fn list_pricing(State(state): State<AppState>) -> Json<Value> {
@@ -134,7 +155,7 @@ async fn dashboard(
     State(state): State<AppState>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
     let snap = state.runtime.dashboard().await.map_err(map_err)?;
-    Ok(Json(serde_json::to_value(snap).unwrap()))
+    json_value(&snap)
 }
 
 async fn get_kill(State(state): State<AppState>) -> Json<Value> {
@@ -214,7 +235,7 @@ async fn create_account(
         .await
         .map_err(map_ai_err)?;
     persist_creds(&state).await?;
-    Ok(Json(serde_json::to_value(account).unwrap()))
+    json_value(&account)
 }
 
 #[derive(Deserialize)]
@@ -244,7 +265,7 @@ async fn set_credit_budget(
         .await
         .map_err(map_ai_err)?;
     persist_creds(&state).await?;
-    Ok(Json(serde_json::to_value(account).unwrap()))
+    json_value(&account)
 }
 
 async fn list_balances(
@@ -282,7 +303,7 @@ async fn get_ai_request(
     let ai = require_ai(&state)?;
     let request_id = id.parse::<RequestId>().map_err(map_ai_err)?;
     match ai.get_ai_request(&request_id).await.map_err(map_ai_err)? {
-        Some(row) => Ok(Json(serde_json::to_value(row).unwrap())),
+        Some(row) => json_value(&row),
         None => Err((axum::http::StatusCode::NOT_FOUND, format!("request {id}"))),
     }
 }
@@ -303,7 +324,7 @@ async fn set_ai_request_importance(
         .set_request_importance(&request_id, body.importance)
         .await
         .map_err(map_ai_err)?;
-    Ok(Json(serde_json::to_value(row).unwrap()))
+    json_value(&row)
 }
 
 async fn list_keys(
@@ -364,7 +385,7 @@ async fn create_key(
         .await
         .map_err(map_ai_err)?;
     persist_creds(&state).await?;
-    Ok(Json(serde_json::to_value(info).unwrap()))
+    json_value(&info)
 }
 
 async fn delete_key(
@@ -619,7 +640,7 @@ async fn get_event(
         .get(&EventId::from_string(id))
         .await
         .ok_or_else(|| (axum::http::StatusCode::NOT_FOUND, "event not found".into()))?;
-    Ok(Json(serde_json::to_value(ev).unwrap()))
+    json_value(&ev)
 }
 
 async fn upsert_handler(
@@ -738,7 +759,7 @@ async fn validate_agent(
         .validate_publish(&AgentId::from_string(id))
         .await
         .map_err(map_err)?;
-    Ok(Json(serde_json::to_value(report).unwrap()))
+    json_value(&report)
 }
 
 #[derive(Deserialize)]
@@ -783,7 +804,7 @@ async fn publish_agent(
                 .unwrap_or_else(|_| "validation failed".into()),
         ));
     }
-    Ok(Json(serde_json::to_value(result).unwrap()))
+    json_value(&result)
 }
 
 async fn revise_agent(
@@ -949,7 +970,7 @@ async fn start_run(
         .start_run_with_mode(&AgentId::from_string(id), body.input, None, mode)
         .await
         .map_err(map_err)?;
-    Ok(Json(serde_json::to_value(run).unwrap()))
+    json_value(&run)
 }
 
 #[derive(Deserialize)]
@@ -969,7 +990,7 @@ async fn playground(
         .playground_message(&AgentId::from_string(id), body.message, body.context)
         .await
         .map_err(map_err)?;
-    Ok(Json(serde_json::to_value(run).unwrap()))
+    json_value(&run)
 }
 
 async fn list_runs(
@@ -995,19 +1016,50 @@ async fn get_run(
         .await
         .map_err(map_err)?
         .ok_or_else(|| (axum::http::StatusCode::NOT_FOUND, "run not found".into()))?;
-    Ok(Json(serde_json::to_value(run).unwrap()))
+    let mut value = serde_json::to_value(&run).map_err(|err| {
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            err.to_string(),
+        )
+    })?;
+    if let Some(object) = value.as_object_mut() {
+        for key in ["session_id", "project_id"] {
+            if let Some(field) = run.input.get(key).and_then(Value::as_str) {
+                object.insert(key.to_string(), Value::String(field.to_string()));
+            }
+        }
+    }
+    Ok(Json(value))
 }
 
 async fn cancel_run(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
-    state
+    let result = state
         .runtime
-        .cancel_run(&RunId::from_string(id))
+        .runs()
+        .cancel_run(&state.runtime, &RunId::from_string(id))
         .await
         .map_err(map_err)?;
-    Ok(Json(serde_json::json!({ "cancelled": true })))
+    Ok(Json(serde_json::json!({
+        "run_id": result.run_id,
+        "status": result.status,
+        "cancelled": result.cancelled,
+    })))
+}
+
+async fn delete_run(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
+    state
+        .runtime
+        .runs()
+        .delete_run(&state.runtime, &RunId::from_string(id))
+        .await
+        .map_err(map_err)?;
+    Ok(Json(serde_json::json!({ "deleted": true })))
 }
 
 async fn retry_run(
@@ -1019,13 +1071,55 @@ async fn retry_run(
         .retry_run(&RunId::from_string(id))
         .await
         .map_err(map_err)?;
-    Ok(Json(serde_json::to_value(run).unwrap()))
+    json_value(&run)
 }
 
 async fn list_tools(State(state): State<AppState>) -> Json<Value> {
-    Json(serde_json::json!({
-        "tools": state.runtime.tools().registry().list().await
-    }))
+    // `ToolExecutor::list` returns static registry tools (builtin + rtools)
+    // plus started plugin tools. Each entry is annotated with its permission
+    // names, category and whether the IDE approval gate applies (Phase 4).
+    let tools: Vec<Value> = state
+        .runtime
+        .tools()
+        .list()
+        .await
+        .into_iter()
+        .map(|definition| {
+            let mut value = serde_json::to_value(&definition).unwrap_or_default();
+            let permission_names: Vec<String> = definition
+                .permissions
+                .allow
+                .iter()
+                .map(|permission| {
+                    serde_json::to_value(permission)
+                        .ok()
+                        .and_then(|v| v.as_str().map(str::to_string))
+                        .unwrap_or_else(|| format!("{permission:?}").to_lowercase())
+                })
+                .collect();
+            let category = definition
+                .id
+                .split_once('.')
+                .map(|(prefix, _)| prefix.to_string())
+                .unwrap_or_else(|| "core".to_string());
+            if let Some(object) = value.as_object_mut() {
+                object.insert(
+                    "permission_names".to_string(),
+                    serde_json::json!(permission_names),
+                );
+                object.insert("category".to_string(), serde_json::json!(category));
+                object.insert(
+                    "requires_approval".to_string(),
+                    serde_json::json!(permission_names.iter().any(|p| matches!(
+                        p.as_str(),
+                        "shell" | "git_write" | "fs_write" | "network" | "fs_read"
+                    ))),
+                );
+            }
+            value
+        })
+        .collect();
+    Json(serde_json::json!({ "tools": tools }))
 }
 
 async fn list_plugins(State(state): State<AppState>) -> Json<Value> {
@@ -1039,6 +1133,7 @@ async fn list_plugins(State(state): State<AppState>) -> Json<Value> {
             serde_json::json!({
                 "manifest": plugin.manifest,
                 "state": plugin.state,
+                "enabled": plugin.state == routerai::PluginState::Started,
                 "granted": plugin.granted,
             })
         })
@@ -1202,22 +1297,58 @@ async fn run_regression(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
     let report = state.runtime.run_regression(&id).await.map_err(map_err)?;
-    Ok(Json(serde_json::to_value(report).unwrap()))
+    json_value(&report)
 }
 
 async fn sse_events(
     State(state): State<AppState>,
 ) -> Sse<impl futures::Stream<Item = Result<SseEvent, std::convert::Infallible>>> {
+    /// State of the legacy event stream.
+    struct StreamState {
+        rx: tokio::sync::broadcast::Receiver<Event>,
+        /// Last event id sent to the client.
+        last: Option<EventId>,
+        /// Events recovered from bus history after a lag, sent before
+        /// resuming the live channel.
+        backlog: std::collections::VecDeque<Event>,
+    }
     let rx = state.runtime.events().subscribe();
-    let stream = futures::stream::unfold(rx, |mut rx| async move {
-        loop {
-            match rx.recv().await {
-                Ok(event) => {
-                    let data = serde_json::to_string(&event).unwrap_or_else(|_| "{}".into());
-                    return Some((Ok(SseEvent::default().event("event").data(data)), rx));
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(_) => return None,
+    let events = state.runtime.events().clone();
+    let initial = StreamState {
+        rx,
+        last: None,
+        backlog: std::collections::VecDeque::new(),
+    };
+    let stream = futures::stream::unfold(initial, move |mut st| {
+        let events = events.clone();
+        async move {
+            loop {
+                let event = if let Some(ev) = st.backlog.pop_front() {
+                    if st.last.as_ref().is_some_and(|last| *last == ev.id) {
+                        continue;
+                    }
+                    ev
+                } else {
+                    match st.rx.recv().await {
+                        Ok(event) => event,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                            // Some events were dropped from the bounded
+                            // channel: replay the ones the client has not seen
+                            // from the bus history (oldest first).
+                            tracing::warn!(
+                                skipped,
+                                "legacy SSE subscriber lagged; resyncing from event history"
+                            );
+                            let history = events.list(events.capacity()).await;
+                            st.backlog = history.into_iter().collect();
+                            continue;
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+                    }
+                };
+                st.last = Some(event.id.clone());
+                let data = serde_json::to_string(&event).unwrap_or_else(|_| "{}".into());
+                return Some((Ok(SseEvent::default().event("event").data(data)), st));
             }
         }
     });
@@ -1244,7 +1375,9 @@ fn map_err(err: routerai::UnifiedError) -> (axum::http::StatusCode, String) {
         | ErrorCode::ToolInvalidInput
         | ErrorCode::ToolOutputInvalid => StatusCode::BAD_REQUEST,
         ErrorCode::BudgetExceeded => StatusCode::PAYMENT_REQUIRED,
-        ErrorCode::RuntimeCancelled => StatusCode::CONFLICT,
+        ErrorCode::Conflict | ErrorCode::RuntimeCancelled | ErrorCode::GitConflict => {
+            StatusCode::CONFLICT
+        }
         ErrorCode::RuntimeTimeout | ErrorCode::NetworkTimeout | ErrorCode::CommandTimeout => {
             StatusCode::GATEWAY_TIMEOUT
         }

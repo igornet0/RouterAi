@@ -4,12 +4,12 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use rust_decimal::Decimal;
 use serde_json::{json, Value};
-use tokio::sync::RwLock;
+use tokio::sync::{broadcast, RwLock};
 use universal_ai::{AiClient, Message, ToolCall, ToolResult};
 
 use crate::adapter::{SinkRegistry, SinkTarget};
@@ -21,17 +21,21 @@ use crate::control::ControlPlane;
 use crate::eval::{Dataset, EvaluationReport, RegressionReport, TestCase, TestCaseStore, TestLab};
 use crate::event::{Event, EventBus};
 use crate::handler::{Action, ErrorPolicy, Handler, HandlerEngine};
-use crate::ids::{AgentId, HandlerId, RunId};
+use crate::ide::{
+    IdeEvent, Metrics, PermissionManager, RunManager, SharedMetrics, DEFAULT_APPROVAL_TIMEOUT_SECS,
+};
+use crate::ids::{AgentId, HandlerId, RunId, SessionId};
 use crate::lifecycle::{self, PublishContext, PublishValidationReport};
 use crate::memory::AgentMemoryStore;
 use crate::plugin_host::RuntimePluginHost;
+use crate::rtools_adapter::register_rtools_tools;
 use crate::run::{AgentRun, RunStatus, RunStepKind};
 use crate::scheduler::{Schedule, Scheduler};
 use crate::state::StateStore;
 use crate::store::{MemoryStore, Store, SETTING_KILL_SWITCH};
 use crate::tool::{BuiltinTools, ToolExecutor, ToolRegistry};
 use crate::usage_bridge::{RunCost, RunUsage};
-use routerai_errors::{Result, UnifiedError};
+use routerai_errors::{ErrorEnvelope, Result, UnifiedError};
 use routerai_plugin::{PluginFactory, PluginManifest, PluginRegistry};
 use routerai_security::SecurityPolicy;
 use routerai_skill::{
@@ -48,6 +52,12 @@ pub struct RuntimeBuilder {
     security_policy: SecurityPolicy,
     skills: Vec<(SkillManifest, Option<PathBuf>)>,
     skill_roots: Vec<PathBuf>,
+    max_concurrent_runs: usize,
+    workspace_root: Option<PathBuf>,
+    approval_timeout_secs: u64,
+    mcp_servers: Vec<routerai_mcp::McpServerConfig>,
+    mcp_test_endpoints: std::collections::HashMap<String, String>,
+    mcp_unconnected: bool,
 }
 
 impl Default for RuntimeBuilder {
@@ -68,6 +78,12 @@ impl RuntimeBuilder {
             security_policy: SecurityPolicy::default(),
             skills: Vec::new(),
             skill_roots: Vec::new(),
+            max_concurrent_runs: crate::ide::DEFAULT_MAX_CONCURRENT_RUNS,
+            workspace_root: None,
+            approval_timeout_secs: DEFAULT_APPROVAL_TIMEOUT_SECS,
+            mcp_servers: Vec::new(),
+            mcp_test_endpoints: std::collections::HashMap::new(),
+            mcp_unconnected: false,
         }
     }
 
@@ -120,17 +136,101 @@ impl RuntimeBuilder {
         self
     }
 
+    /// Maximum number of IDE agent runs executing concurrently (clamped to at least 1).
+    pub fn max_concurrent_runs(mut self, max: usize) -> Self {
+        self.max_concurrent_runs = max.max(1);
+        self
+    }
+
+    /// Default workspace root for tool calls when a session is not attached to
+    /// a project (the IDE coding tools resolve relative paths against it).
+    pub fn workspace_root(mut self, root: Option<PathBuf>) -> Self {
+        self.workspace_root = root;
+        self
+    }
+
+    /// Configure one external MCP server (Streamable HTTP). Servers are
+    /// connected during [`RuntimeBuilder::build`] under the runtime security
+    /// policy; discovered tools (`mcp.<server>.<tool>`) join the same tool
+    /// registry and permission pipeline as builtin tools. Connection failures
+    /// never abort startup: inspect [`RouterRuntime::mcp_statuses`].
+    pub fn mcp_server(mut self, config: routerai_mcp::McpServerConfig) -> Self {
+        self.mcp_servers.push(config);
+        self
+    }
+
+    /// Configure several external MCP servers.
+    pub fn mcp_servers(
+        mut self,
+        configs: impl IntoIterator<Item = routerai_mcp::McpServerConfig>,
+    ) -> Self {
+        self.mcp_servers.extend(configs);
+        self
+    }
+
+    /// Test hook: record configured MCP servers without connecting them; the
+    /// runtime reports them as `"not connected"` / `"disabled"` in
+    /// [`RouterRuntime::mcp_statuses`] and performs no network I/O. Not part
+    /// of the public API.
+    #[doc(hidden)]
+    pub fn mcp_servers_without_connecting_for_test(
+        mut self,
+        configs: impl IntoIterator<Item = routerai_mcp::McpServerConfig>,
+    ) -> Self {
+        self.mcp_unconnected = true;
+        self.mcp_servers.extend(configs);
+        self
+    }
+
+    /// Test hook: route HTTP for the MCP server `id` to `endpoint` during
+    /// [`RuntimeBuilder::build`] while the configured URL is still validated
+    /// by the security policy before any request. Not part of the public API.
+    #[doc(hidden)]
+    pub fn mcp_test_endpoint(mut self, id: impl Into<String>, endpoint: impl Into<String>) -> Self {
+        self.mcp_test_endpoints.insert(id.into(), endpoint.into());
+        self
+    }
+
+    /// How long an approval request may wait for an operator decision before
+    /// it expires (clamped to at least 1 second).
+    pub fn approval_timeout_secs(mut self, secs: u64) -> Self {
+        self.approval_timeout_secs = secs.max(1);
+        self
+    }
+
     /// Build runtime (registers builtin tools, plugins and skills).
     pub async fn build(self) -> Result<RouterRuntime> {
         let store = self
             .store
             .unwrap_or_else(|| Arc::new(MemoryStore::new()) as Arc<dyn Store>);
         let bus = EventBus::new(self.config.event_capacity);
+        let (ide_events, _) = broadcast::channel(1024);
+        // Phase 6: optional MCP adapter. The registry is created before the
+        // run manager because the IDE run loop resolves `mcp.*` tools from it.
+        let security_policy = self.security_policy;
+        let configured_mcp_servers = self.mcp_servers.clone();
+        let mcp = if self.mcp_servers.is_empty()
+            || (self.mcp_unconnected && self.mcp_test_endpoints.is_empty())
+        {
+            None
+        } else {
+            let mcp_registry = routerai_mcp::McpRegistry::new(security_policy.clone())
+                .with_servers(self.mcp_servers);
+            for (id, endpoint) in &self.mcp_test_endpoints {
+                mcp_registry.set_test_endpoint(id, endpoint.clone()).await;
+            }
+            mcp_registry.connect_all().await;
+            Some(Arc::new(mcp_registry))
+        };
         let handlers = HandlerEngine::new();
         let agents = AgentStore::new();
         let scheduler = Scheduler::new();
         let registry = ToolRegistry::new();
         BuiltinTools::register_all(&registry).await?;
+        // Phase 4: register the rtools coding-tool catalogue (fs, git, exec,
+        // terminal, code, format, lint). Each tool declares its permission.
+        let rtools_registered = register_rtools_tools(&registry).await?;
+        tracing::debug!(rtools_registered, "registered rtools tools");
         let sinks = SinkRegistry::new();
         let cancelled = Arc::new(RwLock::new(HashSet::<String>::new()));
         let kill_switch = Arc::new(AtomicBool::new(self.config.kill_switch));
@@ -141,7 +241,7 @@ impl RuntimeBuilder {
             sinks.clone(),
             self.config.persist_events,
         ));
-        let plugins = Arc::new(PluginRegistry::new(self.security_policy, plugin_host));
+        let plugins = Arc::new(PluginRegistry::new(security_policy, plugin_host));
         for (manifest, factory) in self.plugins {
             plugins.register(manifest, factory).await?;
         }
@@ -150,7 +250,13 @@ impl RuntimeBuilder {
                 plugins.start(&plugin.manifest.id).await?;
             }
         }
-        let tools = ToolExecutor::new(registry).with_plugins(Arc::clone(&plugins));
+        let mut tools = ToolExecutor::new(registry).with_plugins(Arc::clone(&plugins));
+        // Phase 6: when MCP servers are configured, the runtime-wide executor
+        // carries the registry so REST, agents and the IDE run loop all see the
+        // same `mcp.*` tools through one permission-checked path.
+        if let Some(registry) = &mcp {
+            tools = tools.with_mcp(Arc::clone(registry));
+        }
 
         let skills = Arc::new(SkillRegistry::new());
         for (manifest, dir) in self.skills {
@@ -163,10 +269,26 @@ impl RuntimeBuilder {
             skills.register_discovered(discovered).await?;
         }
 
+        let audit = AuditLog::new(2000).with_store(Arc::clone(&store));
+        let permissions = PermissionManager::new(
+            Arc::clone(&store),
+            ide_events.clone(),
+            audit.clone(),
+            Duration::from_secs(self.approval_timeout_secs.max(1)),
+        );
+        let metrics: SharedMetrics = Arc::new(Metrics::new());
+        #[cfg(feature = "sqlite")]
+        {
+            let busy_metrics = Arc::clone(&metrics);
+            crate::store::sqlite::set_busy_retry_hook(move || {
+                busy_metrics.record_storage_busy_retry();
+            });
+        }
         let rt = RouterRuntime {
             config: self.config,
             store: Arc::clone(&store),
             bus,
+            ide_events,
             handlers,
             agents,
             scheduler,
@@ -175,12 +297,19 @@ impl RuntimeBuilder {
             cancelled,
             kill_switch,
             tests: TestCaseStore::new(),
-            state: StateStore::new(),
-            memory: AgentMemoryStore::new(),
-            audit: AuditLog::new(2000).with_store(Arc::clone(&store)),
+            state: StateStore::with_store(Arc::clone(&store) as Arc<dyn Store>),
+            memory: AgentMemoryStore::with_store(Arc::clone(&store) as Arc<dyn Store>),
+            audit,
             sinks,
             plugins,
             skills,
+            runs: RunManager::with_max_concurrent(self.max_concurrent_runs),
+            workspace_root: self.workspace_root,
+            permissions,
+            metrics,
+            mcp: mcp.clone(),
+            ide_mcp: mcp,
+            mcp_configured: configured_mcp_servers,
         };
         rt.hydrate_from_store().await?;
         Ok(rt)
@@ -193,6 +322,7 @@ pub struct RouterRuntime {
     config: RuntimeConfig,
     store: Arc<dyn Store>,
     bus: EventBus,
+    ide_events: broadcast::Sender<IdeEvent>,
     handlers: HandlerEngine,
     agents: AgentStore,
     scheduler: Scheduler,
@@ -207,6 +337,18 @@ pub struct RouterRuntime {
     sinks: SinkRegistry,
     plugins: Arc<PluginRegistry>,
     skills: Arc<SkillRegistry>,
+    runs: RunManager,
+    workspace_root: Option<PathBuf>,
+    permissions: PermissionManager,
+    metrics: SharedMetrics,
+    mcp: Option<Arc<routerai_mcp::McpRegistry>>,
+    /// Same registry as `mcp`, handed to the IDE run loop so the default agent
+    /// is offered `mcp.*` tools and calls are executed through the universal
+    /// `ToolExecutor` path (permission intersection + approval gate).
+    ide_mcp: Option<Arc<routerai_mcp::McpRegistry>>,
+    /// Servers passed to the builder, kept so [`RouterRuntime::mcp_statuses`]
+    /// can still report configured-but-unconnected servers.
+    mcp_configured: Vec<routerai_mcp::McpServerConfig>,
 }
 
 impl RouterRuntime {
@@ -237,6 +379,34 @@ impl RouterRuntime {
     /// Event bus.
     pub fn events(&self) -> &EventBus {
         &self.bus
+    }
+
+    /// Subscribe to live IDE events (`IdeEvent` broadcasts) for SSE streams.
+    ///
+    /// The broadcast is a wake-up hint only: receivers must still replay from
+    /// the durable store by cursor, and handle `RecvError::Lagged` by reloading
+    /// from the store rather than skipping events.
+    pub fn subscribe_ide_events(&self) -> broadcast::Receiver<IdeEvent> {
+        self.ide_events.subscribe()
+    }
+
+    /// Persist a new IDE event (assigning its `seq`/`session_seq` atomically in
+    /// the store) and wake live SSE subscribers.
+    ///
+    /// The event envelope must carry a `session_id` or a `run_id`. When a
+    /// `session_id` is supplied it must reference an existing session.
+    pub async fn emit_ide_event(
+        &self,
+        event_type: &str,
+        session_id: Option<SessionId>,
+        run_id: Option<RunId>,
+        payload: Value,
+    ) -> Result<IdeEvent> {
+        let mut event = IdeEvent::new(event_type, session_id, run_id, payload)?;
+        self.store.append_ide_event(&mut event).await?;
+        // No live subscribers is the normal case (e.g. during startup recovery).
+        let _ = self.ide_events.send(event.clone());
+        Ok(event)
     }
 
     /// Handlers.
@@ -284,6 +454,16 @@ impl RouterRuntime {
         &self.audit
     }
 
+    /// Default workspace root for tool calls when a session has no project.
+    pub fn workspace_root(&self) -> Option<&PathBuf> {
+        self.workspace_root.as_ref()
+    }
+
+    /// Operator approval manager for gated tool calls.
+    pub fn permission_manager(&self) -> &PermissionManager {
+        &self.permissions
+    }
+
     /// Outbound sink registry (webhook targets, etc.).
     pub fn sinks(&self) -> &SinkRegistry {
         &self.sinks
@@ -297,6 +477,142 @@ impl RouterRuntime {
     /// Skill registry.
     pub fn skills(&self) -> &Arc<SkillRegistry> {
         &self.skills
+    }
+
+    /// IDE run manager (background streaming agent runs).
+    pub fn runs(&self) -> &RunManager {
+        &self.runs
+    }
+
+    /// In-process runtime metrics (shared handle).
+    pub fn metrics(&self) -> &SharedMetrics {
+        &self.metrics
+    }
+
+    /// Check that `dir` exists (creating it if needed) and is writable by
+    /// creating and removing a small probe file. Returns the free space in
+    /// bytes when the platform can report it.
+    pub async fn probe_disk(dir: &std::path::Path) -> Result<u64> {
+        tokio::fs::create_dir_all(dir)
+            .await
+            .map_err(|e| UnifiedError::storage(format!("data dir {}: {e}", dir.display())))?;
+        let probe = dir.join(format!(".health-{}", uuid::Uuid::new_v4()));
+        tokio::fs::write(&probe, b"ok")
+            .await
+            .map_err(|e| UnifiedError::storage(format!("data dir not writable: {e}")))?;
+        let _ = tokio::fs::remove_file(&probe).await;
+        Ok(free_space_bytes(dir).unwrap_or(0))
+    }
+
+    /// Check every IDE subsystem for `GET /api/v1/health`.
+    ///
+    /// The database check runs `PRAGMA quick_check` (and rejects a schema that
+    /// is newer than this binary), the migration check compares the stored
+    /// schema version with [`SCHEMA_VERSION`], and the disk check verifies the
+    /// data directory is writable. Any failure makes the whole report
+    /// unhealthy (`ok: false`).
+    pub async fn deep_health(&self, store: &dyn Store, dir: &std::path::Path) -> HealthReport {
+        let now = Utc::now();
+        let mut report = HealthReport {
+            ok: false,
+            database: DatabaseCheck {
+                ok: false,
+                schema_version: 0,
+                detail: String::new(),
+            },
+            migrations: MigrationCheck {
+                ok: false,
+                schema_version: 0,
+                latest_supported: 0,
+                detail: String::new(),
+            },
+            ai_client: AiClientCheck {
+                ok: false,
+                configured_providers: 0,
+                detail: String::new(),
+            },
+            disk: DiskCheck {
+                ok: false,
+                path: dir.display().to_string(),
+                free_bytes: 0,
+                detail: String::new(),
+            },
+            kill_switch: self.kill_switch(),
+            metrics: self.metrics_snapshot(),
+            checked_at: now,
+        };
+
+        match store.schema_version().await {
+            Ok(version) => {
+                report.database.schema_version = version;
+                report.migrations.schema_version = version;
+                report.migrations.latest_supported = crate::store::SCHEMA_VERSION;
+                if version > crate::store::SCHEMA_VERSION {
+                    report.database.detail =
+                        format!("schema version {version} is newer than supported");
+                    report.migrations.detail = report.database.detail.clone();
+                } else {
+                    report.migrations.ok = true;
+                    report.migrations.detail = "schema version is supported".to_string();
+                    report.database.ok = true;
+                    report.database.detail = "ok".to_string();
+                }
+            }
+            Err(err) => {
+                report.database.detail = err.to_string();
+                report.migrations.detail = "cannot read schema version".to_string();
+            }
+        }
+
+        if report.database.ok {
+            #[cfg(feature = "sqlite")]
+            if let Some(sqlite) = store_as_sqlite(store) {
+                if let Err(err) = sqlite.verify_integrity().await {
+                    report.database.ok = false;
+                    report.database.detail = err.to_string();
+                }
+            }
+        }
+
+        report.ai_client.configured_providers = self
+            .ai()
+            .map(|client| client.provider_summaries().len())
+            .unwrap_or(0);
+        report.ai_client.ok = self.ai().is_some();
+        report.ai_client.detail = if report.ai_client.ok {
+            format!(
+                "{} provider(s) configured",
+                report.ai_client.configured_providers
+            )
+        } else {
+            "no AI client configured".to_string()
+        };
+
+        match Self::probe_disk(dir).await {
+            Ok(free_bytes) => {
+                report.disk.ok = true;
+                report.disk.free_bytes = free_bytes;
+                report.disk.detail = "ok".to_string();
+            }
+            Err(err) => {
+                report.disk.detail = err.to_string();
+            }
+        }
+
+        report.ok = report.database.ok
+            && report.migrations.ok
+            && report.ai_client.ok
+            && report.disk.ok
+            && !report.kill_switch;
+        report
+    }
+
+    /// Point-in-time metrics snapshot including active run/session gauges.
+    pub fn metrics_snapshot(&self) -> crate::ide::MetricsSnapshot {
+        self.metrics.snapshot(
+            self.runs.active_run_count() as u64,
+            self.runs.active_session_count() as u64,
+        )
     }
 
     /// Select and activate a skill for this agent + run input.
@@ -404,6 +720,16 @@ impl RouterRuntime {
             self.tests.upsert_dataset(ds).await?;
         }
 
+        // Long-lived agent state and memory (Phase 6): reload persisted
+        // documents into the write-through hot caches.
+        self.state.hydrate().await?;
+        self.memory.hydrate().await?;
+
+        // Phase 6: persisted enable/disable flags for plugins and skills.
+        self.hydrate_plugin_flags().await?;
+        self.hydrate_skill_flags().await?;
+        self.runs.attach_mcp(self.ide_mcp.clone());
+
         // Store returns newest-first; seed oldest→newest within capacity.
         let mut audit = self.store.list_audit(2000).await?;
         audit.reverse();
@@ -414,16 +740,201 @@ impl RouterRuntime {
             self.bus.seed_history(events).await;
         }
 
+        // Requests left pending by a previous process can never be decided
+        // any more: expire the overdue ones so the approval inbox is truthful.
+        match self.permissions.expire_stale().await {
+            Ok(n) if n > 0 => tracing::info!(expired = n, "expired stale permission requests"),
+            Ok(_) => {}
+            Err(err) => tracing::warn!(error = %err, "failed to expire stale permission requests"),
+        }
+
         // Incomplete runs cannot resume — mark failed so the console stays truthful.
-        let runs = self.store.list_runs(500).await?;
+        // Query every non-terminal run (not only the newest page) so a run that
+        // was interrupted long ago is never left stuck in `running`.
+        let runs = self.store.list_active_runs(usize::MAX).await?;
         for mut run in runs {
-            if matches!(run.status, RunStatus::Pending | RunStatus::Running) {
+            if matches!(
+                run.status,
+                RunStatus::Pending | RunStatus::Running | RunStatus::WaitingForPermission
+            ) {
                 run.fail("interrupted by process restart");
                 self.store.save_run(&run).await?;
+                // Attach the session only when it still exists (runs may outlive
+                // their session or be seeded without one in tests/imports).
+                let session_id = match run.input.get("session_id").and_then(Value::as_str) {
+                    Some(raw) => {
+                        let sid = SessionId::from_string(raw.to_string());
+                        if self.store.get_session(&sid).await?.is_some() {
+                            Some(sid)
+                        } else {
+                            None
+                        }
+                    }
+                    None => None,
+                };
+                let error = UnifiedError::internal("interrupted by process restart");
+                let envelope = ErrorEnvelope::from(&error);
+                self.emit_ide_event(
+                    "run.failed",
+                    session_id,
+                    Some(run.id.clone()),
+                    json!({ "status": "failed", "error": envelope }),
+                )
+                .await?;
             }
         }
 
         Ok(())
+    }
+
+    /// Setting key holding the persisted enabled flag of a plugin.
+    pub fn plugin_enabled_key(id: &str) -> String {
+        format!("plugin:{id}:enabled")
+    }
+
+    /// Setting key holding the persisted enabled flag of a skill.
+    pub fn skill_enabled_key(id: &str) -> String {
+        format!("skill:{id}:enabled")
+    }
+
+    /// Apply persisted plugin flags. A plugin whose flag is explicitly `false`
+    /// is stopped (even when it was autostarted); every other registered
+    /// plugin gets the flag `true` written so the state survives a plugin
+    /// that is added later.
+    async fn hydrate_plugin_flags(&self) -> Result<()> {
+        for plugin in self.plugins.list().await {
+            let id = plugin.manifest.id.clone();
+            let key = Self::plugin_enabled_key(&id);
+            match self.store.get_setting(&key).await? {
+                Some(raw) if raw == "false" || raw == "0" => {
+                    if let Err(err) = self.plugins.stop(&id).await {
+                        tracing::warn!(plugin = %id, error = %err, "failed to stop disabled plugin");
+                    }
+                }
+                Some(_) => {}
+                None => {
+                    let enabled = plugin.state == routerai_plugin::PluginState::Started;
+                    self.store
+                        .set_setting(&key, if enabled { "true" } else { "false" })
+                        .await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Apply persisted skill enable/disable flags.
+    async fn hydrate_skill_flags(&self) -> Result<()> {
+        for entry in self.skills.list().await {
+            let id = entry.manifest.id.clone();
+            let key = Self::skill_enabled_key(&id);
+            match self.store.get_setting(&key).await? {
+                Some(raw) if raw == "false" || raw == "0" => {
+                    if let Err(err) = self.skills.set_enabled(&id, false).await {
+                        tracing::warn!(skill = %id, error = %err, "failed to disable skill");
+                    }
+                }
+                Some(_) => {}
+                None => {
+                    self.store
+                        .set_setting(&key, if entry.enabled { "true" } else { "false" })
+                        .await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a plugin exists and is currently started (tool contributions
+    /// visible).
+    pub async fn plugin_enabled(&self, id: &str) -> Option<bool> {
+        let plugin = self.plugins.get(id).await?;
+        Some(plugin.state == routerai_plugin::PluginState::Started)
+    }
+
+    /// Enable (start) or disable (stop) a plugin and persist the choice.
+    ///
+    /// Disabling stops the plugin; its contributed tools disappear from
+    /// [`Self::tools`] immediately. Starting a plugin runs its load/start
+    /// hooks (and required dependencies). Errors from the plugin lifecycle are
+    /// returned unchanged and the persisted flag is not changed.
+    pub async fn set_plugin_enabled(&self, id: &str, enabled: bool) -> Result<bool> {
+        if enabled {
+            self.plugins.start(id).await?;
+        } else {
+            self.plugins.stop(id).await?;
+        }
+        self.store
+            .set_setting(
+                &Self::plugin_enabled_key(id),
+                if enabled { "true" } else { "false" },
+            )
+            .await?;
+        Ok(enabled)
+    }
+
+    /// Whether a skill exists and is currently enabled.
+    pub async fn skill_enabled(&self, id: &str) -> Option<bool> {
+        let entry = self
+            .skills
+            .list()
+            .await
+            .into_iter()
+            .find(|entry| entry.manifest.id == id)?;
+        Some(entry.enabled)
+    }
+
+    /// Enable or disable a skill and persist the choice. Disabled skills are
+    /// not selected by the automatic skill router and are rejected when an
+    /// agent explicitly activates them.
+    pub async fn set_skill_enabled(&self, id: &str, enabled: bool) -> Result<bool> {
+        self.skills.set_enabled(id, enabled).await?;
+        self.store
+            .set_setting(
+                &Self::skill_enabled_key(id),
+                if enabled { "true" } else { "false" },
+            )
+            .await?;
+        Ok(enabled)
+    }
+
+    /// Optional MCP adapter registry, present when at least one MCP server
+    /// was configured on the builder.
+    pub fn mcp(&self) -> Option<&Arc<routerai_mcp::McpRegistry>> {
+        self.mcp.as_ref()
+    }
+
+    /// Connection status of every configured MCP server (empty when MCP is
+    /// not configured).
+    pub async fn mcp_statuses(&self) -> Vec<routerai_mcp::McpServerStatus> {
+        match &self.mcp {
+            Some(mcp) => mcp.statuses().await,
+            None => routerai_mcp::McpRegistry::unconnected_statuses(&self.mcp_configured),
+        }
+    }
+
+    /// Tool ids contributed by currently started plugins (not part of the
+    /// static registry).
+    pub async fn plugin_tool_ids(&self) -> Vec<String> {
+        let static_ids: std::collections::HashSet<String> = self
+            .tools
+            .registry()
+            .list()
+            .await
+            .into_iter()
+            .map(|def| def.id)
+            .collect();
+        let mut ids: Vec<String> = self
+            .plugins
+            .tools()
+            .await
+            .into_iter()
+            .map(|(_, tool)| tool.id)
+            .filter(|id| !static_ids.contains(id))
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
     }
 
     /// Validate agent for publish.
@@ -586,7 +1097,7 @@ impl RouterRuntime {
     }
 
     /// Emit to bus (+ sinks) without re-entering handler dispatch (avoids loops).
-    async fn emit_bus_only(&self, event: Event) -> Result<Event> {
+    pub(crate) async fn emit_bus_only(&self, event: Event) -> Result<Event> {
         let event = self.bus.emit(event).await?;
         if self.config.persist_events {
             self.store.save_event(&event).await?;
@@ -1133,7 +1644,10 @@ impl RouterRuntime {
     pub async fn cancel_run(&self, id: &RunId) -> Result<()> {
         self.cancelled.write().await.insert(id.to_string());
         if let Some(mut run) = self.store.get_run(id).await? {
-            if matches!(run.status, RunStatus::Pending | RunStatus::Running) {
+            if matches!(
+                run.status,
+                RunStatus::Pending | RunStatus::Running | RunStatus::WaitingForPermission
+            ) {
                 run.cancel();
                 self.store.save_run(&run).await?;
             }
@@ -1250,7 +1764,10 @@ impl RouterRuntime {
         let mut failed_today = 0u64;
         let mut cost_today = Decimal::ZERO;
         for r in &runs {
-            if matches!(r.status, RunStatus::Running | RunStatus::Pending) {
+            if matches!(
+                r.status,
+                RunStatus::Running | RunStatus::Pending | RunStatus::WaitingForPermission
+            ) {
                 active += 1;
             }
             if r.started_at.date_naive() == today {
@@ -1260,9 +1777,11 @@ impl RouterRuntime {
                 }
             }
         }
+        // `dashboard` is covered by runtime tests; the legacy snapshot reads
+        // the bus history bounded by its capacity (2,048).
         let events_hour = self
             .bus
-            .list(10_000)
+            .list(self.bus.capacity())
             .await
             .into_iter()
             .filter(|e| (Utc::now() - e.timestamp).num_minutes() < 60)
@@ -1305,10 +1824,10 @@ impl RouterRuntime {
 }
 
 /// Upper bound on tool calls executed from a single model response.
-const MAX_TOOL_CALLS_PER_TURN: usize = 16;
+pub(crate) const MAX_TOOL_CALLS_PER_TURN: usize = 16;
 
 /// Error content returned to the model as a tool result.
-fn tool_error_payload(message: &str) -> String {
+pub(crate) fn tool_error_payload(message: &str) -> String {
     json!({ "error": message }).to_string()
 }
 
@@ -1387,7 +1906,7 @@ pub fn published_agent(name: &str, instructions: &str) -> Agent {
 /// What one logical model request (all its physical attempts) was charged, as
 /// persisted (independent of the client's bounded in-memory rows). Falls back to
 /// the in-memory rows only if storage cannot answer.
-async fn logical_charge(
+pub(crate) async fn logical_charge(
     ai: &universal_ai::AiClient,
     request_id: &universal_ai::RequestId,
 ) -> Decimal {
@@ -1403,6 +1922,106 @@ async fn logical_charge(
         .iter()
         .map(universal_ai::RequestUsage::budget_charge)
         .sum()
+}
+
+/// Downcast the store trait object to [`crate::SqliteStore`] when it is backed
+/// by SQLite, so the deep health check can run integrity verification.
+#[cfg(feature = "sqlite")]
+fn store_as_sqlite(store: &dyn Store) -> Option<&crate::SqliteStore> {
+    let any: &dyn std::any::Any = store.as_any();
+    any.downcast_ref::<crate::SqliteStore>()
+}
+
+/// Database portion of a deep health report.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct DatabaseCheck {
+    /// `false` when `PRAGMA quick_check` failed or reported corruption.
+    pub ok: bool,
+    /// Schema version currently stored in the database.
+    pub schema_version: i64,
+    /// Human-readable detail (`ok` or the failure message).
+    pub detail: String,
+}
+
+/// Migration portion of a deep health report.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct MigrationCheck {
+    /// `true` when the stored schema version is supported by this binary.
+    pub ok: bool,
+    /// Schema version currently stored in the database.
+    pub schema_version: i64,
+    /// Newest schema version this binary knows how to migrate to.
+    pub latest_supported: i64,
+    /// Human-readable detail.
+    pub detail: String,
+}
+
+/// AI client portion of a deep health report.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct AiClientCheck {
+    /// `true` when an AI client is attached to the runtime.
+    pub ok: bool,
+    /// Number of providers with at least one configured key.
+    pub configured_providers: usize,
+    /// Human-readable detail.
+    pub detail: String,
+}
+
+/// Disk portion of a deep health report.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct DiskCheck {
+    /// `true` when the data directory exists and is writable.
+    pub ok: bool,
+    /// Data directory that was probed.
+    pub path: String,
+    /// Free bytes reported by the OS (0 when unavailable).
+    pub free_bytes: u64,
+    /// Human-readable detail.
+    pub detail: String,
+}
+
+/// Result of [`RouterRuntime::deep_health`], exposed as `GET /api/v1/health`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct HealthReport {
+    /// Overall health: every check passed and the kill switch is off.
+    pub ok: bool,
+    /// SQLite integrity check.
+    pub database: DatabaseCheck,
+    /// Schema version / migration check.
+    pub migrations: MigrationCheck,
+    /// AI client check.
+    pub ai_client: AiClientCheck,
+    /// Data directory writability check.
+    pub disk: DiskCheck,
+    /// Global kill switch state.
+    pub kill_switch: bool,
+    /// Current metrics snapshot.
+    pub metrics: crate::ide::MetricsSnapshot,
+    /// Time the report was produced.
+    pub checked_at: chrono::DateTime<Utc>,
+}
+
+/// Best-effort free-space probe for `path` using `df -Pk` (Unix). Returns
+/// `None` on non-Unix platforms or when the command fails.
+#[cfg(unix)]
+fn free_space_bytes(path: &std::path::Path) -> Option<u64> {
+    let output = std::process::Command::new("df")
+        .arg("-Pk")
+        .arg(path)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let line = text.lines().nth(1)?;
+    let available_kb: u64 = line.split_whitespace().nth(3)?.parse().ok()?;
+    available_kb.checked_mul(1024)
+}
+
+#[cfg(not(unix))]
+fn free_space_bytes(_path: &std::path::Path) -> Option<u64> {
+    None
 }
 
 #[cfg(test)]
@@ -1522,5 +2141,180 @@ mod tests {
         assert_eq!(err.code, routerai_errors::ErrorCode::AccessDenied);
         let resumed = rt.control().resume(&id, "ops").await.unwrap();
         assert_eq!(resumed.status, AgentStatus::Published);
+    }
+
+    #[tokio::test]
+    async fn emit_ide_event_persists_and_broadcasts() {
+        use crate::ide::{ModelRef, Session};
+
+        let rt = RouterRuntime::builder().build().await.unwrap();
+        let session = Session::new(
+            None,
+            "Chat",
+            ModelRef::new("deepseek", "deepseek-chat"),
+            None,
+        );
+        rt.store().save_session(&session).await.unwrap();
+        let run_id = RunId::new();
+
+        let mut rx = rt.subscribe_ide_events();
+        let first = rt
+            .emit_ide_event(
+                "run.started",
+                Some(session.id.clone()),
+                Some(run_id.clone()),
+                json!({"status": "running"}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(first.seq, 1);
+        assert_eq!(first.session_seq(), 1);
+        assert_eq!(first.event_type, "run.started");
+        assert_eq!(first.session_id.as_ref(), Some(&session.id));
+        assert_eq!(first.run_id.as_ref(), Some(&run_id));
+
+        // Persisted and broadcast.
+        let stored = rt.store().get_ide_event(&first.id).await.unwrap().unwrap();
+        assert_eq!(stored.seq, 1);
+        assert_eq!(stored.payload, json!({"status": "running"}));
+        let live = rx.recv().await.unwrap();
+        assert_eq!(live.id, first.id);
+        assert_eq!(live.seq, 1);
+
+        // Next event on the same run continues seq and session_seq.
+        let second = rt
+            .emit_ide_event(
+                "message.delta",
+                Some(session.id.clone()),
+                Some(run_id.clone()),
+                json!({"delta": "hi"}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(second.seq, 2);
+        assert_eq!(second.session_seq(), 2);
+        let live2 = rx.recv().await.unwrap();
+        assert_eq!(live2.id, second.id);
+
+        // Emitting without any subscriber still persists (no receivers is fine).
+        drop(rx);
+        let third = rt
+            .emit_ide_event(
+                "run.completed",
+                Some(session.id.clone()),
+                Some(run_id.clone()),
+                json!({}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(third.seq, 3);
+
+        // Invalid envelopes are rejected before touching the store.
+        assert!(rt
+            .emit_ide_event("x.y", None, None, json!({}))
+            .await
+            .is_err());
+        assert!(rt
+            .emit_ide_event(
+                "x.y",
+                Some(SessionId::from_string("ses_missing")),
+                None,
+                json!({})
+            )
+            .await
+            .is_err());
+        // Run-only events need no session.
+        let run_only = rt
+            .emit_ide_event("run.failed", None, Some(RunId::new()), json!({}))
+            .await
+            .unwrap();
+        assert_eq!(run_only.seq, 1);
+        assert_eq!(run_only.session_seq(), 0);
+    }
+
+    #[tokio::test]
+    async fn hydration_recovers_interrupted_runs_and_emits_run_failed() {
+        use crate::ide::{ModelRef, Session};
+
+        let store = Arc::new(MemoryStore::new());
+        let session = Session::new(
+            None,
+            "Chat",
+            ModelRef::new("deepseek", "deepseek-chat"),
+            None,
+        );
+        store.save_session(&session).await.unwrap();
+        let agent_id = AgentId::new();
+
+        let mut running = AgentRun::new(
+            agent_id.clone(),
+            json!({"session_id": session.id.to_string()}),
+            None,
+        );
+        running.status = RunStatus::Running;
+        let mut pending =
+            AgentRun::new(agent_id.clone(), json!({"session_id": "ses_missing"}), None);
+        pending.status = RunStatus::Pending;
+        let mut done = AgentRun::new(agent_id, json!({}), None);
+        done.status = RunStatus::Completed;
+        for run in [&running, &pending, &done] {
+            store.save_run(run).await.unwrap();
+        }
+
+        let rt = RouterRuntime::builder()
+            .store(store.clone())
+            .build()
+            .await
+            .unwrap();
+
+        let recovered_running = store.get_run(&running.id).await.unwrap().unwrap();
+        assert_eq!(recovered_running.status, RunStatus::Failed);
+        assert!(recovered_running
+            .error
+            .as_ref()
+            .unwrap()
+            .get("message")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .contains("interrupted by process restart"));
+        let recovered_pending = store.get_run(&pending.id).await.unwrap().unwrap();
+        assert_eq!(recovered_pending.status, RunStatus::Failed);
+        let untouched = store.get_run(&done.id).await.unwrap().unwrap();
+        assert_eq!(untouched.status, RunStatus::Completed);
+
+        // Each recovered run gets a terminal run.failed event.
+        let running_events = store.list_ide_run_events(&running.id, 0, 10).await.unwrap();
+        assert_eq!(running_events.len(), 1);
+        let event = &running_events[0];
+        assert_eq!(event.event_type, "run.failed");
+        assert_eq!(event.seq, 1);
+        assert_eq!(event.session_id.as_ref(), Some(&session.id));
+        assert_eq!(event.session_seq(), 1);
+        assert_eq!(event.payload["status"], "failed");
+        assert_eq!(event.payload["error"]["code"], "INTERNAL_ERROR");
+        assert!(event.payload["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("interrupted by process restart"));
+
+        // A run pointing at a nonexistent session is recovered without the
+        // session link (so the event FK cannot fail).
+        let pending_events = store.list_ide_run_events(&pending.id, 0, 10).await.unwrap();
+        assert_eq!(pending_events.len(), 1);
+        assert_eq!(pending_events[0].event_type, "run.failed");
+        assert!(pending_events[0].session_id.is_none());
+        assert_eq!(pending_events[0].session_seq(), 0);
+
+        // Completed runs did not get recovery events.
+        assert!(store
+            .list_ide_run_events(&done.id, 0, 10)
+            .await
+            .unwrap()
+            .is_empty());
+
+        // The runtime is ready to emit new events (broadcast wired).
+        let rx = rt.subscribe_ide_events();
+        assert_eq!(rx.len(), 0);
     }
 }

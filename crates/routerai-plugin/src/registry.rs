@@ -438,6 +438,9 @@ impl PluginRegistry {
         match sandbox.run(tool.handler.call(&ctx, input)).await {
             Ok(value) => Ok(value),
             Err(SandboxError::Operation(err)) => Err(err),
+            Err(err) if err.is_capacity() => Err(UnifiedError::rate_limited(format!(
+                "plugin `{plugin_id}` tool `{tool_id}`: {err}"
+            ))),
             Err(err) => Err(UnifiedError::timeout(format!(
                 "plugin `{plugin_id}` tool `{tool_id}`: {err}"
             ))),
@@ -804,6 +807,8 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.message.contains("budget"));
+        // Exhausted call budgets are a capacity limit, not a timeout.
+        assert_eq!(err.code, routerai_errors::ErrorCode::ProviderRateLimited);
     }
 
     #[tokio::test]

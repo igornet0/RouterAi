@@ -2,7 +2,6 @@
 //! missing final newlines.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -82,10 +81,7 @@ pub fn anomalies(
 
     let report = tree_scan(&root, tree_options).map_err(ProjectError::Tree)?;
 
-    static TODO_RE: OnceLock<Regex> = OnceLock::new();
-    let todo_re = TODO_RE.get_or_init(|| {
-        Regex::new(r"(?m)\b(TODO|FIXME|HACK|XXX)\b[: ]?(.*)$").expect("valid todo marker regex")
-    });
+    let todo_re = Regex::new(r"(?m)\b(TODO|FIXME|HACK|XXX)\b[: ]?(.*)$")?;
 
     let mut report_out = ProjectAnomaliesReport::default();
     let mut by_size: HashMap<u64, Vec<TreeNode>> = HashMap::new();
