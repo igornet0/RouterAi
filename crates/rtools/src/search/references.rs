@@ -6,7 +6,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::context::ToolContext;
-use crate::filesystem::tree::filters::FileFilters;
+use crate::filesystem::tree::filters::{configure_walker, FileFilters};
 use crate::security::WorkspaceSecurity;
 
 use super::error::SearchError;
@@ -292,6 +292,9 @@ pub fn search_references(
             .git_global(true)
             .git_exclude(true)
             .require_git(false);
+        if let Some(filters) = &exclude_filters {
+            configure_walker(&mut walker, &root, filters);
+        }
 
         'outer: for entry in walker.build().filter_map(Result::ok) {
             let path = entry.path();
@@ -300,7 +303,7 @@ pub fn search_references(
             }
             let rel = rel_path(ctx, path);
             if let Some(filters) = &exclude_filters {
-                if filters.is_excluded_path(std::path::Path::new(&rel)) {
+                if filters.is_excluded_path_kind(std::path::Path::new(&rel), false) {
                     continue;
                 }
             }

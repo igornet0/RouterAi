@@ -4,7 +4,7 @@ use ignore::WalkBuilder;
 use serde::{Deserialize, Serialize};
 
 use crate::context::ToolContext;
-use crate::filesystem::tree::filters::FileFilters;
+use crate::filesystem::tree::filters::{configure_walker, FileFilters};
 use crate::filesystem::tree::report::TreeOptions;
 use crate::security::WorkspaceSecurity;
 
@@ -94,6 +94,7 @@ pub fn list_files(ctx: &ToolContext, options: FsListOptions) -> Result<FsListRep
         // +1: root is depth 0, so max_depth=1 means direct children.
         walker.max_depth(Some(depth as usize + 1));
     }
+    configure_walker(&mut walker, &root, &filters);
 
     let mut entries: Vec<FsEntry> = Vec::new();
     let mut truncated = false;
@@ -105,13 +106,20 @@ pub fn list_files(ctx: &ToolContext, options: FsListOptions) -> Result<FsListRep
         }
         let rel = rel_path(ctx, path);
         let rel_p = std::path::Path::new(&rel);
-        if filters.is_excluded_path(rel_p) {
-            continue;
-        }
         let ft = match entry.file_type() {
             Some(ft) => ft,
             None => continue,
         };
+        let is_dir = if ft.is_dir() {
+            true
+        } else if ft.is_symlink() {
+            std::fs::metadata(path).is_ok_and(|meta| meta.is_dir())
+        } else {
+            false
+        };
+        if filters.is_excluded_path_kind(rel_p, is_dir) {
+            continue;
+        }
         if ft.is_file() && !filters.is_included_path(rel_p) {
             continue;
         }

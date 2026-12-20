@@ -69,7 +69,7 @@ rtools fs read src/main.rs --format json --pretty
 | `recursive` | bool | `false` | |
 | `max_depth` | `u64?` | `null` | только при `recursive=true` |
 | `include` | `[glob]` | `[]` | применяется только к файлам |
-| `exclude` | `[regex]` | дефолтные | применяется к путям и компонентам |
+| `exclude` | `[regex]` | `[]` (+ дефолтные) | `-I/--exclude`; см. [Семантика `-I/--exclude`](./Search.md#семантика--i--exclude) |
 | `max_entries` | `u64` | `10000` | `0` = без лимита |
 | `include_hidden` | bool | `false` | |
 | `respect_gitignore` | bool | `true` | |
@@ -83,7 +83,7 @@ rtools fs read src/main.rs --format json --pretty
 - Сортировка по `(lowercase(name), name)` — детерминированная.
 - `count == entries.len()`.
 - `truncated == (max_entries > 0 && count >= max_entries)`.
-- Дефолтные `exclude` — `^(?:\.git|target|node_modules)$`; сбрасываются `--no-default-excludes`.
+- Дефолтные `exclude` — `^(?:\.git|target|node_modules)$`; сбрасываются `--no-default-excludes`. Пользовательские `-I/--exclude` добавляются к ним и работают по тому же контракту, что и в `search text`/`tree` (выражение как есть, `/` на всех ОС, кандидаты: полный путь, префиксы каталогов с `/`, компоненты; см. [Семантика `-I/--exclude`](./Search.md#семантика--i--exclude)). Регистрозависимо по умолчанию (`(?i)` включает); пустой regex ничего не исключает; невалидный regex — exit 1.
 - `with_metadata=false` → `size = 0`, `mtime_ms = null`.
 
 **Errors:** `NotFound`, `NotADirectory`, `OutsideWorkspace`, `InvalidArgument`, `Io`.
@@ -95,6 +95,10 @@ rtools fs list
 rtools fs list src --recursive --max-depth 2
 rtools fs list . --include '*.rs' --format json
 rtools fs list . -I 'target|node_modules' --hidden
+rtools fs list . --recursive -I 'target/'
+rtools fs list . --recursive -I 'target/|node_modules/'
+# Windows PowerShell:
+rtools fs list . --recursive -I 'target/|node_modules/'
 rtools fs list . --with-metadata --format json
 ```
 

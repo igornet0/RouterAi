@@ -203,13 +203,26 @@ fn scan_directory(ctx: &mut ScanContext, dir: &Path, depth: usize) -> TreeNode {
 
         let rel = relative_path(ctx.root, &path);
         let rel_path = Path::new(&rel);
+        let entry_is_dir = if ft.is_dir() {
+            true
+        } else if ft.is_symlink() {
+            // Treat a symlink as directory-shaped when it resolves to one so
+            // directory excludes such as `target/` also cover symlinked
+            // directories that are followed or displayed by the scanner.
+            fs::metadata(&path).is_ok_and(|meta| meta.is_dir())
+        } else {
+            false
+        };
 
-        if !ctx.options.include_hidden && is_hidden(&path) {
+        // Check excludes before the hidden skip so that a user-supplied
+        // `--exclude '\.git'` counts as matching even when `.git` would
+        // otherwise be hidden (no spurious `filter_matched_nothing` warning).
+        if ctx.filters.is_excluded_path_kind(rel_path, entry_is_dir) {
+            ctx.filter_matches.excluded_paths += 1;
             continue;
         }
 
-        if ctx.filters.is_excluded_path(rel_path) {
-            ctx.filter_matches.excluded_paths += 1;
+        if !ctx.options.include_hidden && is_hidden(&path) {
             continue;
         }
 

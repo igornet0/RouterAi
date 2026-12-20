@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use regex::Regex;
@@ -165,8 +166,12 @@ fn parse_test_summary(kind: &str, output: &str) -> (Option<u64>, Option<u64>, Op
     match kind {
         "cargo" => {
             // 'test result: ok. 5 passed; 0 failed; 0 ignored; ...'
-            let re = Regex::new(r"test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored");
-            match re.ok().and_then(|r| r.captures(output)) {
+            static RE: OnceLock<Regex> = OnceLock::new();
+            let re = RE.get_or_init(|| {
+                Regex::new(r"test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored")
+                    .expect("valid cargo test summary regex")
+            });
+            match re.captures(output) {
                 Some(c) => {
                     let p = c.get(1).and_then(|m| m.as_str().parse().ok());
                     let f = c.get(2).and_then(|m| m.as_str().parse().ok());
@@ -178,14 +183,18 @@ fn parse_test_summary(kind: &str, output: &str) -> (Option<u64>, Option<u64>, Op
         }
         "pytest" => {
             // '5 passed, 1 failed'
-            let pass_re = Regex::new(r"(\d+) passed").ok();
-            let fail_re = Regex::new(r"(\d+) failed").ok();
+            static PASS_RE: OnceLock<Regex> = OnceLock::new();
+            static FAIL_RE: OnceLock<Regex> = OnceLock::new();
+            let pass_re = PASS_RE
+                .get_or_init(|| Regex::new(r"(\d+) passed").expect("valid pytest pass regex"));
+            let fail_re = FAIL_RE
+                .get_or_init(|| Regex::new(r"(\d+) failed").expect("valid pytest fail regex"));
             let p = pass_re
-                .and_then(|r| r.captures(output))
+                .captures(output)
                 .and_then(|c| c.get(1))
                 .and_then(|m| m.as_str().parse().ok());
             let f = fail_re
-                .and_then(|r| r.captures(output))
+                .captures(output)
                 .and_then(|c| c.get(1))
                 .and_then(|m| m.as_str().parse().ok());
             (p, f, None)

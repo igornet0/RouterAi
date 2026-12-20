@@ -38,7 +38,21 @@ Options:
           Print help
 
 FILTERS: combine `--name <GLOB>`, `--extension <EXT>`, `--min-size`, `--max-size`, `--modified-after-ms`, `--modified-before-ms`. No implicit include filter — pass `--name` / `--extension` to scope results.
-EXCLUDE: `-I/--exclude <REGEX>` restricts further.
+EXCLUDE (`-I/--exclude <REGEX>`, repeatable): each expression is used as-is
+(never rewritten or stripped) and must match a whole candidate, i.e. it behaves as if
+wrapped in `^(?:...)$`. Candidates use `/` separators on every platform: the full
+relative path; every parent directory prefix ending in `/` (e.g. `target/`); the
+full path plus `/` for directories; and any single path component, with `/` appended
+for directories. Consequences: `target` or `target/` excludes every directory named
+`target` at any depth; `^src/target/` pins a path; `vendor/` matches any `vendor`
+directory. `.` and other regex metacharacters keep their regex meaning (`\.git`
+matches a literal `.git`). Patterns are case-sensitive; use `(?i)` to ignore case.
+An empty pattern matches nothing; an invalid regex is an error. Quote patterns in
+your shell. On Windows PowerShell, single quotes prevent `|` from being a pipeline.
+
+Examples (Unix / Windows PowerShell):
+  rtools search files src -I 'target/'
+  rtools search files src -I 'target/|\.git/'
 
 Exit codes:
   0  success

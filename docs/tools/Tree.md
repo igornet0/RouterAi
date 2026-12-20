@@ -14,7 +14,7 @@ rtools tree [OPTIONS] [PATH]
 
 | Flag | Description |
 |---|---|
-| `-I, --exclude <REGEX>` | Exclude regex (repeatable). Matched against the full relative path **and** each path component. **`.` is a regex metacharacter** — use `\.git` to exclude `.git`. |
+| `-I, --exclude <REGEX>` | Exclude regex (repeatable). Each expression is used **as-is** and matched against the whole candidate: the full relative path, trailing-slash directory prefixes, and path components (see [Exclude semantics](#exclude-semantics)). **`.` is a regex metacharacter** — use `\.git` to exclude `.git`. |
 | `--include <GLOBS>` | Include glob (repeatable, comma-split at the top level; commas inside `{...}` do not split). Only files are filtered; directories are always traversed. |
 | `--depth <N>` | Directory depth (`0` = root only; omitted = unlimited). |
 | `--tokenizer <NAME>` | `approx` \| `cl100k_base` \| `o200k_base` (aliases `approximate`, `cl100k`, `o200k`; case-insensitive). |
@@ -29,13 +29,23 @@ rtools tree [OPTIONS] [PATH]
 | `--pretty` | Pretty-print JSON. Only valid with `--format json`. |
 | `--quiet` | Suppress warnings on stderr. |
 
-Default excludes: `^(?:\.git|target|node_modules)$`.
+Default excludes: `^(?:\.git|target|node_modules)$` (dropped with `--no-default-excludes`). User `--exclude` expressions are added on top; they are matched against the full relative path, every trailing-slash directory prefix, and each path component, with `/` as the separator on every platform. Patterns are regexes (`regex` crate syntax): case-sensitive by default (`(?i)` opts in), `.`/`|`/groups retain regex meaning, an empty pattern matches nothing, an invalid regex exits `2`. Quote patterns in your shell (`'target/|\.git/'`; single quotes in Windows PowerShell keep `|` from being a pipeline).
+
+### Exclude semantics
+
+Each expression behaves as if wrapped in `^(?:<expr>)$` and is tested against: the normalized full relative path; every proper directory prefix ending in `/` (e.g. `target/`); the full path plus `/` when the entry is a directory; each path component as-is; and each component with `/` when it names a directory. Therefore `target`, `target/`, `^target/` all exclude every directory named `target` at any depth; `^src/target/` pins the `src/target/` directory and its contents (only the directory prefixes with trailing `/` are multi-segment; component candidates are single names like `target/`); `vendor/` excludes any `vendor` directory; `target/build` excludes `target/build/` at the repository root plus any path whose full relative path is `target/build` (not `src/target/build/`); `build` or `build/` excludes every `build` directory; `^target/$` matches `target` directories at any depth but never a regular file named `target`. Backslashes are never path separators (`target\out\.txt` is a regex escape sequence, not `target/out.txt`), and `target\out\.txt` as a shell-supplied regex is a Rust regex escape error for `\o`.
 
 ## Examples
 
 ```bash
 rtools tree .
 rtools tree . -I 'node_modules|target|\.git'
+rtools tree . -I 'target/'
+rtools tree . -I 'target/|\.git/'
+rtools tree . --hidden --no-default-excludes -I '\.git/'
+# Windows PowerShell:
+rtools tree . -I 'target/'
+rtools tree . -I 'target/|\.git/'
 rtools tree . --include '*.rs,*.py,*.ts'
 rtools tree . --depth 3
 rtools tree . --tokenizer o200k_base
@@ -169,7 +179,7 @@ All fields are optional (`additionalProperties: false`). The resolved `path` is 
 - Comment scanning is best-effort: string literals are not parsed, so a line like `let s = "// not a comment";` is counted as code (correct), but `let s = "/* */";` is also counted as code (also acceptable).
 - UTF-16 BOM files are currently classified as `invalid_utf8`, not decoded.
 - Only `.gitignore` is read; `.ignore`, the global gitignore, and `.git/info/exclude` are not.
-- `FilterMatchedNothing` is emitted by the CLI only for `--include` (zero matching files). The equivalent check for `--exclude` (zero excluded entries) is not yet implemented.
+- `FilterMatchedNothing` is emitted by the CLI when a user-supplied `--include` glob matched no files, or a user-supplied `--exclude` regex matched no paths (`excluded_paths == 0`). Default excludes never trigger the warning. Excludes are checked before the hidden/gitignore skips so a pattern such as `\.git` counts as matched even when `.git` would otherwise be hidden.
 - `--max-nodes` uses an approximate node counter (files + skipped files + directories); the exact `omitted_nodes` count may be slightly off on very large trees. The `truncated` flag and the fact of truncation are always correct.
 - Deeply nested trees may exceed the serializer’s stack; use `--summary` or `--depth` for very large repositories.
 - Piping machine-readable output into `head` can surface an `EPIPE` error on `stderr` (`error: csv: csv error: Broken pipe`). The exit code is `1`. Wrap with `|| true`, redirect `2>/dev/null`, or read the full output if you need a clean exit.

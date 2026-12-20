@@ -5,7 +5,7 @@ use ignore::WalkBuilder;
 use serde::{Deserialize, Serialize};
 
 use crate::context::ToolContext;
-use crate::filesystem::tree::filters::FileFilters;
+use crate::filesystem::tree::filters::{configure_walker, FileFilters};
 use crate::security::WorkspaceSecurity;
 
 use super::error::SearchError;
@@ -113,7 +113,8 @@ pub fn search_files(
         };
         let rel = rel_path(ctx, path);
         if let Some(filters) = &filters {
-            if filters.is_excluded_path(std::path::Path::new(&rel)) {
+            let is_dir = std::fs::metadata(path).is_ok_and(|meta| meta.is_dir());
+            if filters.is_excluded_path_kind(std::path::Path::new(&rel), is_dir) {
                 return false;
             }
         }
@@ -180,6 +181,9 @@ pub fn search_files(
             .git_ignore(options.respect_gitignore)
             .git_global(options.respect_gitignore)
             .git_exclude(options.respect_gitignore);
+        if let Some(filters) = &filters {
+            configure_walker(&mut walker, &root, filters);
+        }
 
         'outer: for entry in walker.build().filter_map(Result::ok) {
             let path = entry.path();

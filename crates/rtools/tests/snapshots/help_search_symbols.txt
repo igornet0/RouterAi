@@ -21,7 +21,17 @@ Options:
 SYMBOL is optional. If provided, it matches by exact full name (not as a regex); use --name-pattern for regex filtering.
 
 INCLUDE: default filter = `*.rs`, `*.py`, `*.js`, `*.ts`, `*.tsx` — pass `--include <GLOBS>` to override.
-EXCLUDE: `-I/--exclude <REGEX>` restricts further.
+EXCLUDE (`-I/--exclude <REGEX>`, repeatable): each expression is used as-is
+(never rewritten or stripped) and must match a whole candidate, i.e. it behaves as if
+wrapped in `^(?:...)$`. Candidates use `/` separators on every platform: the full
+relative path; every parent directory prefix ending in `/` (e.g. `target/`); the
+full path plus `/` for directories; and any single path component, with `/` appended
+for directories. Consequences: `target` or `target/` excludes every directory named
+`target` at any depth; `^src/target/` pins a path; `vendor/` matches any `vendor`
+directory. `.` and other regex metacharacters keep their regex meaning (`\.git`
+matches a literal `.git`). Patterns are case-sensitive; use `(?i)` to ignore case.
+An empty pattern matches nothing; an invalid regex is an error. Quote patterns in
+your shell. On Windows PowerShell, single quotes prevent `|` from being a pipeline.
 
 To scan a directory without a name filter, omit SYMBOL or pass an empty one:
   rtools search symbols                          # all symbols
@@ -29,6 +39,7 @@ To scan a directory without a name filter, omit SYMBOL or pass an empty one:
   rtools search symbols cmd_scan src/            # named cmd_scan, under src/
   rtools search symbols --name-pattern '^cmd_'   # regex filter
   rtools search symbols '' src/                  # all symbols under src/
+  rtools search symbols '' src/ -I 'target/|vendor/'
 
 Exit codes:
   0  success

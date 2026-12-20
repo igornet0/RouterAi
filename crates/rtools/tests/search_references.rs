@@ -515,3 +515,108 @@ fn references_include_strings_regex_path_keeps_string_matches() {
         "--include-strings keeps matches inside string literals"
     );
 }
+
+// --- `--exclude` CLI filter semantics (same contract as `search text`) ---
+
+fn bin() -> &'static str {
+    env!("CARGO_BIN_EXE_rtools")
+}
+
+fn run_cli(dir: &std::path::Path, extra: &[&str]) -> std::process::Output {
+    let mut cmd = std::process::Command::new(bin());
+    cmd.args(["search", "references"])
+        .args(extra)
+        .arg("--workspace")
+        .arg(dir);
+    cmd.output().expect("spawn rtools")
+}
+
+/// Python files (regex fallback path) that all call `foo()`.
+const REFERENCE_FILES: &[&str] = &[
+    "keep.py",
+    "target/out.py",
+    "src/target/nested.py",
+    "src/targets/keep.py",
+    "vendor/lib.py",
+    "src/vendor/lib.py",
+    "nested/vendor/lib.py",
+    "dir with space/file.py",
+    "café/naïve.py",
+];
+
+fn reference_fixture() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    for rel in REFERENCE_FILES {
+        let path = dir.path().join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "foo()\n").unwrap();
+    }
+    dir
+}
+
+fn cli_reference_paths(dir: &std::path::Path, extra: &[&str]) -> Vec<String> {
+    let mut args = vec!["foo", "--format", "json"];
+    args.extend_from_slice(extra);
+    let out = run_cli(dir, &args);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let mut paths: Vec<String> = v["references"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["path"].as_str().unwrap().to_string())
+        .collect();
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+#[test]
+fn cli_exclude_trailing_slash_alternation_unicode_and_invalid() {
+    let dir = reference_fixture();
+    let paths = cli_reference_paths(dir.path(), &["-I", "target/"]);
+    assert!(paths.contains(&"keep.py".to_string()));
+    assert!(!paths.contains(&"target/out.py".to_string()));
+    assert!(!paths.contains(&"src/target/nested.py".to_string()));
+    assert!(paths.contains(&"src/targets/keep.py".to_string()));
+
+    let paths = cli_reference_paths(dir.path(), &["-I", r"target/|vendor/"]);
+    assert!(paths.contains(&"keep.py".to_string()));
+    assert!(!paths
+        .iter()
+        .any(|p| p.starts_with("target/") || p.starts_with("vendor/")));
+    assert!(!paths.iter().any(|p| p.starts_with("src/vendor/")));
+
+    let paths = cli_reference_paths(dir.path(), &["-I", "café/"]);
+    assert!(!paths.contains(&"café/naïve.py".to_string()));
+
+    let out = run_cli(dir.path(), &["foo", "-I", "([", "--format", "json"]);
+    assert_eq!(out.status.code(), Some(1));
+
+    let all = cli_reference_paths(dir.path(), &["-I", ""]);
+    assert_eq!(all.len(), REFERENCE_FILES.len());
+}
+
+#[test]
+fn cli_exclude_same_name_directories_at_different_depths() {
+    let dir = TempDir::new().unwrap();
+    for rel in [
+        "x/vendor/a.py",
+        "x/y/vendor/b.py",
+        "x/y/z/vendor/c.py",
+        "keep.py",
+    ] {
+        let path = dir.path().join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "foo()\n").unwrap();
+    }
+    let paths = cli_reference_paths(dir.path(), &["-I", "^x/vendor/"]);
+    assert!(paths.contains(&"keep.py".to_string()));
+    assert!(!paths.contains(&"x/vendor/a.py".to_string()));
+    assert!(paths.contains(&"x/y/vendor/b.py".to_string()));
+    assert!(paths.contains(&"x/y/z/vendor/c.py".to_string()));
+}

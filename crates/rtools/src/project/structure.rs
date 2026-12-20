@@ -190,7 +190,7 @@ fn collect_rust_modules(
     ctx: &ToolContext,
     root: &std::path::Path,
 ) -> Result<Vec<RustModuleFile>, ProjectError> {
-    let mut mod_re = Regex::new(r"(?m)^\s*(pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")?;
+    let mod_re = Regex::new(r"(?m)^\s*(pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")?;
     let mut out: Vec<RustModuleFile> = Vec::new();
     for entry in walkdir::WalkDir::new(root)
         .max_depth(6)
@@ -261,7 +261,6 @@ fn collect_rust_modules(
             });
         }
     }
-    let _ = &mut mod_re;
     out.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(out)
 }
