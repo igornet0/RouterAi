@@ -762,13 +762,117 @@ fn project_dependencies_help_ok() {
     }
 }
 
+// --- FEATURE-01: `project symbols` (was a P3 stub in 0.1.7) ---
+
+fn write_symbol_fixture(dir: &std::path::Path) {
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/lib.rs"),
+        "pub fn alpha() -> u32 { 1 }\nstruct Beta;\nimpl Beta { fn gamma(&self) {} }\n",
+    )
+    .unwrap();
+}
+
 #[test]
-fn project_symbols_is_stub_in_p3() {
+fn project_symbols_lists_symbols() {
+    let dir = tempfile::tempdir().unwrap();
+    write_symbol_fixture(dir.path());
     let out = Command::new(bin())
-        .args(["project", "symbols"])
+        .args(["project", "symbols", "--format", "json"])
+        .arg("--workspace")
+        .arg(dir.path())
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let names: Vec<&str> = v["symbols"]
+        .as_array()
+        .expect("symbols array")
+        .iter()
+        .filter_map(|s| s["name"].as_str())
+        .collect();
+    for expected in ["alpha", "Beta", "gamma"] {
+        assert!(names.contains(&expected), "missing {expected}: {names:?}");
+    }
+    assert_eq!(v["method"], "ast");
+}
+
+#[test]
+fn project_symbols_filters_and_rejects_csv() {
+    let dir = tempfile::tempdir().unwrap();
+    write_symbol_fixture(dir.path());
+    let out = Command::new(bin())
+        .args(["project", "symbols", "alpha", "--format", "json"])
+        .arg("--workspace")
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let syms = v["symbols"].as_array().unwrap();
+    assert_eq!(syms.len(), 1, "exact-name filter: {syms:?}");
+    assert_eq!(syms[0]["name"], "alpha");
+
+    let out = Command::new(bin())
+        .args(["project", "symbols", "--format", "csv"])
+        .arg("--workspace")
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "csv must be rejected for project symbols (text/json only)"
+    );
+}
+
+#[test]
+fn fs_search_delegates_to_search_text() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "hello world\n").unwrap();
+    let out = Command::new(bin())
+        .args(["fs", "search", "hello", "--format", "json", "--quiet"])
+        .arg("--workspace")
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let matches = v["matches"].as_array().expect("matches array");
+    assert!(
+        matches.iter().any(|r| r["path"] == "a.txt"),
+        "fs search should return search text matches: {v}"
+    );
+    // --quiet suppresses the deprecation warning.
+    assert!(
+        out.stderr.is_empty(),
+        "quiet should suppress warning: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn code_lint_help_documents_deny_warnings() {
+    let out = Command::new(bin())
+        .args(["code", "lint", "--help"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        s.contains("--deny-warnings"),
+        "flag --deny-warnings missing in `code lint --help`: {s}"
+    );
 }
 
 #[test]
@@ -961,6 +1065,61 @@ fn exec_command_help_documents_shell_policy() {
         s.contains("Exit codes:"),
         "exec command --help missing exit codes:\n{s}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_exec_propagates_exit_code() {
+    // BUG-04: a non-zero child exit code must be reflected in the CLI exit
+    // code (both text and JSON output), while the report is still printed.
+    let dir = tempfile::tempdir().unwrap();
+    let out = Command::new(bin())
+        .args(["exec", "command", "--allow-cmd", "sh"])
+        .arg("--workspace")
+        .arg(dir.path())
+        .args(["--", "sh", "-c", "exit 3"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("exit: 3"), "stdout: {stdout}");
+
+    let out = Command::new(bin())
+        .args(["exec", "command", "--allow-cmd", "sh", "--format", "json"])
+        .arg("--workspace")
+        .arg(dir.path())
+        .args(["--", "sh", "-c", "exit 7"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(7));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["exit_code"], 7);
+
+    // Timeout maps to 124.
+    let out = Command::new(bin())
+        .args([
+            "exec",
+            "command",
+            "--allow-cmd",
+            "sh",
+            "--timeout-seconds",
+            "1",
+            "--format",
+            "json",
+        ])
+        .arg("--workspace")
+        .arg(dir.path())
+        .args(["--", "sh", "-c", "sleep 10"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(124));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["timed_out"], true);
 }
 
 #[cfg(unix)]
@@ -1326,6 +1485,8 @@ snapshot_help!(help_fs_list, ["fs", "list"]);
 snapshot_help!(help_fs_write, ["fs", "write"]);
 snapshot_help!(help_fs_patch, ["fs", "patch"]);
 snapshot_help!(help_fs_delete, ["fs", "delete"]);
+// FEATURE-02: deprecated alias delegating to `search text`.
+snapshot_help!(help_fs_search, ["fs", "search"]);
 
 snapshot_help!(help_search_text, ["search", "text"]);
 snapshot_help!(help_search_files, ["search", "files"]);
@@ -1446,6 +1607,8 @@ snapshot_help!(help_git_pr_merge, ["git", "pr", "merge"]);
 
 snapshot_help!(help_git_actions, ["git", "actions"]);
 snapshot_help!(help_git_actions_workflows, ["git", "actions", "workflows"]);
+// FEATURE-03: `git actions list` is a short alias (same flags as `workflows`).
+snapshot_help!(help_git_actions_list, ["git", "actions", "list"]);
 snapshot_help!(help_git_actions_workflow, ["git", "actions", "workflow"]);
 snapshot_help!(
     help_git_actions_workflow_list,
@@ -1552,6 +1715,8 @@ snapshot_help!(help_project_anomalies, ["project", "anomalies"]);
 snapshot_help!(help_project_detect, ["project", "detect"]);
 snapshot_help!(help_project_structure, ["project", "structure"]);
 snapshot_help!(help_project_dependencies, ["project", "dependencies"]);
+// FEATURE-01: symbol index wrapper (same flags as `search symbols`).
+snapshot_help!(help_project_symbols, ["project", "symbols"]);
 
 snapshot_help!(help_diagnostics_errors, ["diagnostics", "errors"]);
 snapshot_help!(help_diagnostics_explain, ["diagnostics", "explain"]);

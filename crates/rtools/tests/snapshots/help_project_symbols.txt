@@ -1,0 +1,29 @@
+Symbol index (functions, structs, classes, ...) for the project
+
+Usage: rtools project symbols [OPTIONS] [SYMBOL] [PATH]
+
+Arguments:
+  [SYMBOL]  Symbol name (exact match by default; use --name-pattern for regex). Optional — omit to scan all symbols
+  [PATH]    [default: .]
+
+Options:
+      --include <GLOBS>              
+  -I, --exclude <REGEX>              
+      --kind <KIND>                  
+      --name-pattern <NAME_PATTERN>  
+      --max-symbols <MAX_SYMBOLS>    [default: 10000]
+      --workspace <WORKSPACE>        Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>              Output format: text | json [default: text]
+      --pretty                       Pretty JSON (only with --format json)
+      --quiet                        Suppress diagnostics on stderr
+  -h, --help                         Print help
+
+SYMBOL: optional exact name filter; omit to list every symbol.
+  `--name-pattern <REGEX>` is an alternative regex filter (wins over SYMBOL).
+INCLUDE: no default file filter — pass `--include <GLOBS>` to restrict; without
+  it the default source-file set is scanned (`search.symbols` defaults).
+
+Exit codes:
+  0  success
+  1  runtime error (io, parse, domain error)
+  2  invalid arguments / unsupported format (incl. deprecated features)

@@ -3,7 +3,7 @@
 //! This module only parses arguments and routes them: every network call goes
 //! through [`crate::github::releases::ReleaseService`] (which uses the shared
 //! [`crate::github::GitHubClient`]) and output is rendered by
-//! [`OutputFormatter`].
+//! `OutputFormatter`.
 //!
 //! Families:
 //!   * releases: `list`, `latest`, `view`, `create`, `edit`, `delete`;
@@ -647,8 +647,18 @@ async fn upload_cmd(args: ReleaseUploadArgs) -> ExitCode {
             );
         }))
     };
+    // SEC-11: the uploaded file must be inside the session workspace.
+    let file = match session.resolve_input(&args.file) {
+        Ok(resolved) => resolved,
+        Err(msg) => {
+            if !session.quiet {
+                eprintln!("error: {msg}");
+            }
+            return ExitCode::from(2);
+        }
+    };
     let options = ReleaseAssetUploadOptions {
-        file: args.file,
+        file,
         name: args.name,
         content_type: args.content_type,
         clobber: args.clobber,
@@ -692,8 +702,24 @@ async fn download_cmd(args: ReleaseDownloadArgs) -> ExitCode {
             );
         }))
     };
+    // SEC-11: the download directory is resolved and created inside the
+    // session workspace; absolute paths, `..` and symlink escapes are refused.
+    let output = match args.output.as_deref() {
+        Some(dir) => match session.resolve_output_dir(dir) {
+            Ok(resolved) => Some(resolved),
+            Err(msg) => {
+                if !session.quiet {
+                    eprintln!("error: {msg}");
+                }
+                // Exit-code contract: rejected arguments/paths -> 2
+                // (matches `upload <FILE>` and `--notes-file` above).
+                return ExitCode::from(2);
+            }
+        },
+        None => None,
+    };
     let options = ReleaseDownloadOptions {
-        output: args.output,
+        output,
         asset: args.asset,
         clobber: args.clobber,
         max_bytes: None,
@@ -788,7 +814,17 @@ async fn notes_generate_cmd(args: ReleaseNotesGenerateArgs) -> ExitCode {
         Err(e) => return session.fail(&e),
     };
     if let Some(path) = &args.output {
-        if let Err(e) = std::fs::write(path, &payload.markdown) {
+        // SEC-11: the changelog output stays inside the workspace.
+        let resolved = match session.resolve_output_file(path) {
+            Ok(resolved) => resolved,
+            Err(msg) => {
+                if !session.quiet {
+                    eprintln!("error: {msg}");
+                }
+                return ExitCode::from(1);
+            }
+        };
+        if let Err(e) = std::fs::write(&resolved, &payload.markdown) {
             if !session.quiet {
                 eprintln!("error: cannot write {}: {e}", path.display());
             }
@@ -860,7 +896,7 @@ fn read_body_source(
         return Ok(Some(text.to_string()));
     }
     if let Some(path) = notes_file {
-        match read_text_file(path) {
+        match read_text_file(session, path) {
             Ok(text) => return Ok(Some(text)),
             Err(msg) => {
                 return Err(session.fail(&crate::github::GitHubError::Validation {

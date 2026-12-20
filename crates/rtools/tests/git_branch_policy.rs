@@ -241,9 +241,88 @@ fn sync_dry_run_plan_lists_additions_and_removals_without_mutating() {
     let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
     assert_eq!(v["source"], "dev");
     assert_eq!(v["target"], "main");
-    assert_eq!(v["has_changes"], true);
+    // Only the policy files differ between the branches; synchronization
+    // never writes the target policy, so there are no actual sync changes.
+    assert_eq!(v["has_changes"], false);
     assert!(v["additions"].as_array().unwrap().is_empty());
     assert_eq!(v["conflicts"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn sync_differing_policy_is_never_an_addition_or_change() {
+    let dir = TempDir::new().unwrap();
+    let repo = init_repo(&dir);
+    let main_cfg = r#"
+[branch]
+name = "main"
+policy = "managed"
+
+[paths]
+include = ["src/**", "README.md", ".rtools/**"]
+exclude = ["src/only_main.rs"]
+"#;
+    let dev_cfg = r#"
+[branch]
+name = "dev"
+policy = "managed"
+
+[paths]
+include = ["src/**", "README.md", ".rtools/**"]
+"#;
+    write(dir.path(), ".rtools/branch.toml", main_cfg);
+    write(dir.path(), "src/main.rs", "fn main() {}\n");
+    write(dir.path(), "src/shared.rs", "// shared\n");
+    write(dir.path(), "src/only_main.rs", "pub fn m() {}\n");
+    write(dir.path(), "README.md", "# x\n");
+    commit_all(&repo, "main initial");
+    branch_from(&repo, "dev");
+    write(dir.path(), ".rtools/branch.toml", dev_cfg);
+    write(dir.path(), "src/from_dev.rs", "pub fn d() {}\n");
+    commit_all(&repo, "dev extra");
+    checkout(&repo, "main");
+    let out = run(
+        dir.path(),
+        &[
+            "git",
+            "branch",
+            "sync",
+            "dev",
+            "main",
+            "--dry-run",
+            "--format",
+            "json",
+        ],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["has_changes"], true);
+    let adds: Vec<&str> = v["additions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(adds, vec!["src/from_dev.rs"]);
+    let rems: Vec<&str> = v["removals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(rems, vec!["src/only_main.rs"]);
+    // Applying must succeed on a clean worktree even though the policies
+    // differ, and must leave main's policy untouched.
+    let out = run(
+        dir.path(),
+        &["git", "branch", "sync", "dev", "main", "--apply", "--yes"],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert_eq!(
+        fs::read_to_string(dir.path().join(".rtools/branch.toml")).unwrap(),
+        main_cfg
+    );
+    assert!(!dir.path().join("src/only_main.rs").exists());
+    assert!(dir.path().join("src/from_dev.rs").exists());
 }
 
 #[test]
@@ -538,9 +617,18 @@ exclude = ["Cargo.toml"]
             "json",
         ],
     );
-    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    // Conflict dry-run refuses with exit 2 in both formats. JSON mode keeps
+    // stdout parseable (the plan JSON) and sends the human plan to stderr.
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "dry-run json conflict must refuse: stdout={:?} stderr={:?}",
+        stdout(&out),
+        stderr(&out)
+    );
     let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
     assert!(!v["conflicts"].as_array().unwrap().is_empty());
+    assert!(stderr(&out).contains("Conflicts (1)"));
 
     let out = run(
         dir.path(),
@@ -552,6 +640,132 @@ exclude = ["Cargo.toml"]
         "stdout: {} stderr: {}",
         stdout(&out),
         stderr(&out)
+    );
+    // Text mode prints the plan + notice on stdout and nothing on stderr.
+    let so = stdout(&out);
+    let se = stderr(&out);
+    assert!(
+        so.contains("Policy conflicts prevent synchronization"),
+        "stdout missing notice; stdout: {so:?}\nstderr: {se:?}"
+    );
+    assert!(se.is_empty(), "stderr: {se:?}");
+
+    // JSON mode: the structured plan is the stdout contract; the human plan
+    // text goes to stderr so callers can parse the refusal.
+    let out = run(
+        dir.path(),
+        &[
+            "git", "branch", "sync", "dev", "main", "--apply", "--yes", "--format", "json",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(2));
+    let v: serde_json::Value =
+        serde_json::from_str(&stdout(&out)).expect("stdout must be valid JSON on refusal");
+    assert!(!v["conflicts"].as_array().unwrap().is_empty());
+    // The human plan (with its Conflicts section) goes to stderr; the refusal
+    // notice is not part of the JSON contract.
+    assert!(
+        stderr(&out).contains("Conflicts (1)"),
+        "stderr: {}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn staged_policy_is_effective_while_untracked_policy_is_ignored() {
+    let (dir, _repo) = setup_two_branches();
+    // Untracked working-tree policy is never read by validate/list/view.
+    write(
+        dir.path(),
+        ".rtools/branch.toml",
+        "this is = = not toml [[[",
+    );
+    let out = run(
+        dir.path(),
+        &["git", "branch", "validate", "--format", "json"],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["valid"], true);
+    let out = run(dir.path(), &["git", "branch", "list", "--format", "json"]);
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    let main = v["branches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["name"] == "main")
+        .unwrap();
+    assert_eq!(main["has_config"], true);
+    assert_eq!(main["policy"], "managed");
+
+    // Staging the corrupt policy makes validate exit 2 (staged overlay).
+    let repo = Repository::open(dir.path()).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new(".rtools/branch.toml")).unwrap();
+    index.write().unwrap();
+    let out = run(
+        dir.path(),
+        &["git", "branch", "validate", "--format", "json"],
+    );
+    assert!(
+        !out.status.success(),
+        "staged corrupt policy must fail validation"
+    );
+    let out = run(dir.path(), &["git", "branch", "list", "--format", "json"]);
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    let main = v["branches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["name"] == "main")
+        .unwrap();
+    assert!(main["config_error"].is_string(), "main: {main}");
+    // Sync with a staged corrupt target policy must refuse (exit 2).
+    let out = run(
+        dir.path(),
+        &[
+            "git", "branch", "sync", "dev", "main", "--apply", "--yes", "--format", "json",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(2), "stderr: {}", stderr(&out));
+}
+
+#[test]
+fn config_init_recreates_missing_worktree_policy_from_committed_one() {
+    let (dir, _repo) = setup_two_branches();
+    fs::remove_file(dir.path().join(".rtools/branch.toml")).unwrap();
+    // Dry-run reports creation without writing.
+    let out = run(
+        dir.path(),
+        &[
+            "git",
+            "branch",
+            "config",
+            "--init",
+            "--dry-run",
+            "--format",
+            "json",
+        ],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["created"], true);
+    assert_eq!(v["written"], false);
+    assert!(!dir.path().join(".rtools/branch.toml").exists());
+    // Apply recreates the committed policy content.
+    let out = run(
+        dir.path(),
+        &["git", "branch", "config", "--init", "--format", "json"],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["created"], true);
+    assert_eq!(v["written"], true);
+    assert_eq!(
+        fs::read_to_string(dir.path().join(".rtools/branch.toml")).unwrap(),
+        MAIN_CONFIG
     );
 }
 

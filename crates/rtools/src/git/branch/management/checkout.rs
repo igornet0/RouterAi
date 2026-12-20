@@ -21,8 +21,8 @@ use crate::git::backend::Backend;
 use crate::git::branch::management::{
     checked_out_in_other_worktree, ensure_clean_worktree, ensure_no_operation_in_progress,
     head_branch, head_commit_exists, is_ancestor, is_detached, local_branch_exists,
-    local_branch_oid, parse_remote_branch, require_valid_branch_name, upstream_of,
-    ManagementReport, ManagementResult,
+    local_branch_oid, parse_oid, parse_remote_branch, require_valid_branch_name, upstream_of,
+    CommitOid, ManagementReport, ManagementResult,
 };
 use crate::git::branch::RepoHandle;
 use crate::git::cli_backend::run_git;
@@ -76,10 +76,10 @@ pub fn checkout(ctx: &ToolContext, options: CheckoutOptions) -> Result<Managemen
             let local_oid = local_branch_oid(&handle, &target_local)?.ok_or_else(|| {
                 GitError::InvalidArgument(format!("branch not found: {target_local}"))
             })?;
-            if is_ancestor(&handle, *remote_oid, local_oid)? {
+            if is_ancestor(&handle, remote_oid, &local_oid)? {
                 // Local branch already contains the remote-tracking commit
                 // (equal or ahead): a plain switch is safe and keeps history.
-                switch_existing(&handle, &target_local, local_oid, &previous_branch)?;
+                switch_existing(&handle, &target_local, &local_oid, &previous_branch)?;
             } else {
                 return Err(GitError::InvalidArgument(format!(
                     "branch already exists: local branch {target_local} differs from {}/{}; \
@@ -120,9 +120,9 @@ pub fn checkout(ctx: &ToolContext, options: CheckoutOptions) -> Result<Managemen
             &target_local,
             remote_name,
             remote_branch,
-            *remote_oid,
+            remote_oid,
         )?;
-        if let Err(e) = switch_existing(&handle, &target_local, *remote_oid, &previous_branch) {
+        if let Err(e) = switch_existing(&handle, &target_local, remote_oid, &previous_branch) {
             let _ = force_delete_local_ref(&handle, &target_local);
             return Err(e);
         }
@@ -161,7 +161,7 @@ pub fn checkout(ctx: &ToolContext, options: CheckoutOptions) -> Result<Managemen
             "branch {target_local} is already checked out"
         )));
     }
-    switch_existing(&handle, &target_local, oid, &previous_branch)?;
+    switch_existing(&handle, &target_local, &oid, &previous_branch)?;
     let upstream = upstream_of(&handle, &target_local)?;
     Ok(ManagementReport::new(
         "checkout",
@@ -181,7 +181,7 @@ pub fn checkout(ctx: &ToolContext, options: CheckoutOptions) -> Result<Managemen
 struct RemoteSource {
     remote: String,
     branch: String,
-    oid: git2::Oid,
+    oid: CommitOid,
 }
 
 /// Resolve the checkout spec into the local branch to end up on and, for a
@@ -229,18 +229,16 @@ fn remote_tracking_oid(
     handle: &RepoHandle,
     remote: &str,
     branch: &str,
-) -> Result<Option<git2::Oid>, GitError> {
+) -> Result<Option<CommitOid>, GitError> {
     let full = format!("refs/remotes/{remote}/{branch}");
     match &handle.backend {
         Backend::Libgit2(repo) => match repo.find_reference(&full) {
-            Ok(r) => Ok(r.target()),
+            Ok(r) => Ok(r.target().map(CommitOid::from_git2)),
             Err(e) if e.code() == git2::ErrorCode::NotFound => Ok(None),
             Err(e) => Err(e.into()),
         },
         Backend::Cli { toplevel } => match run_git(toplevel, &["rev-parse", "--verify", &full]) {
-            Ok(out) => Ok(crate::git::branch::management::parse_oid(
-                &String::from_utf8_lossy(&out),
-            )),
+            Ok(out) => Ok(parse_oid(&String::from_utf8_lossy(&out))),
             Err(GitError::Cli(_)) => Ok(None),
             Err(e) => Err(e),
         },
@@ -252,11 +250,11 @@ fn create_tracking_branch(
     local: &str,
     remote: &str,
     remote_branch: &str,
-    oid: git2::Oid,
+    oid: &CommitOid,
 ) -> Result<(), GitError> {
     match &handle.backend {
         Backend::Libgit2(repo) => {
-            let commit = repo.find_commit(oid)?;
+            let commit = repo.find_commit(oid.to_git2()?)?;
             let mut branch = repo.branch(local, &commit, false)?;
             branch.set_upstream(Some(&format!("{remote}/{remote_branch}")))?;
             Ok(())
@@ -295,12 +293,12 @@ fn force_delete_local_ref(handle: &RepoHandle, name: &str) -> Result<(), GitErro
 fn switch_existing(
     handle: &RepoHandle,
     name: &str,
-    oid: git2::Oid,
+    oid: &CommitOid,
     _previous_branch: &Option<String>,
 ) -> Result<(), GitError> {
     match &handle.backend {
         Backend::Libgit2(repo) => {
-            let commit = repo.find_commit(oid)?;
+            let commit = repo.find_commit(oid.to_git2()?)?;
             let mut opts = git2::build::CheckoutBuilder::new();
             opts.safe().recreate_missing(true).remove_untracked(false);
             repo.checkout_tree(commit.as_object(), Some(&mut opts))

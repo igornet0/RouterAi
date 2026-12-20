@@ -297,10 +297,6 @@ impl IssueService {
         self.repo_path(repo, &format!("/issues/{number}"))
     }
 
-    fn label_path(&self, repo: &GitHubRepository, label: &str) -> String {
-        self.repo_path(repo, &format!("/labels/{}", urlencode_path_segment(label)))
-    }
-
     // ---- list -------------------------------------------------------------
 
     /// List issues for a repository.
@@ -782,7 +778,15 @@ impl IssueService {
             });
         }
         for label in labels {
-            let path = self.label_path(repo, label.trim());
+            // Remove the label from *this issue* (the repository label itself
+            // stays untouched): DELETE /repos/{owner}/{repo}/issues/{n}/labels/{name}.
+            let path = self.repo_path(
+                repo,
+                &format!(
+                    "/issues/{number}/labels/{}",
+                    urlencode_path_segment(label.trim())
+                ),
+            );
             self.client
                 .send_no_content(reqwest::Method::DELETE, &path)
                 .await?;

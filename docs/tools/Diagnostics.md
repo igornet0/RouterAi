@@ -133,7 +133,7 @@ rtools diagnostics explain src/main.rs 10 --context-lines 3 --format json
     "diagnostics health": ["text","json"]
   },
   "structure_ok": true,
-  "git": {"is_repo": true, "clean": false, "dirty_files": 0},
+  "git": {"is_repo": true, "clean": true, "dirty_files": 0},
   "has_tests": true,
   "has_ci": false,
   "dependencies": {"count": 15, "outdated": "unknown"},
@@ -146,10 +146,13 @@ rtools diagnostics explain src/main.rs 10 --context-lines 3 --format json
 - `config_files` — присутствие `Cargo.toml`, `package.json`, `pyproject.toml`, `setup.py`, `rustfmt.toml`, `clippy.toml`, `Makefile`.
 - `formats` — карта поддерживаемых `--format` на подкоманду (34 записи на момент P8; синхронизируется с `validate_format` вручную). Используется агентом, чтобы заранее понять, какие форматы примет подкоманда.
 - `structure_ok` — эвристика: `Cargo.toml + src/`, или `package.json`, или `pyproject.toml`, или `setup.py`.
-- `git.is_repo` — есть `.git/` в корне; `git.clean` и `git.dirty_files` — заглушки (без `git2`, чтобы `diagnostics.health` оставался без `Shell`).
+- `git` — реальное состояние репозитория через `git2` (без `Shell`):
+  - `is_repo` — `true`, если `path` является Git-репозиторием (`.git/` в корне или `path` — подкаталог рабочего дерева, обнаруженный вверх по `Repository::discover`);
+  - `clean` — `true`, только если репозиторий открыт и `git status` не показывает изменений (staged/unstaged/untracked/conflicted); для не-репозитория и при ошибке чтения — `false` (fail-closed);
+  - `dirty_files` — число изменённых/неотслеживаемых путей по `git status` (untracked-файлы считаются, как в `git status --porcelain`); `0` для не-репозитория и при ошибке.
 - `has_tests` — есть `tests/` или `test/`, или `*_test.rs` / `*_test.py` в корне.
 - `has_ci` — `.github/workflows/`, `.gitlab-ci.yml`, `.circleci/`.
-- `dependencies.count` — число записей `[dependencies]` / `[dev-dependencies]` / `[build-dependencies]` в `Cargo.toml`.
+- `dependencies.count` — для Cargo-проекта: сумма записей `[dependencies]` / `[dev-dependencies]` / `[build-dependencies]` / `[workspace.dependencies]` по всем `Cargo.toml` рабочего пространства (обход ограничен: глубина ≤ 3, ≤ 256 каталогов, пропускаются скрытые каталоги и `target`/`node_modules`); если корневого `Cargo.toml` нет — эвристика по не-Cargo манифестам (`package.json`, `pyproject.toml`, `requirements.txt` и т. п.).
 - `dependencies.outdated` — всегда `"unknown"` (P9).
 - `last_checks` — всегда `null` (задел под артефакты `exec.check`, P9).
 

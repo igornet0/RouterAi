@@ -196,7 +196,7 @@ async fn issue_list_filters_out_pull_requests_from_service() {
         .await;
     let client = GitHubClient::build(
         &server.uri(),
-        Some("test-token".into()),
+        Some(zeroize::Zeroizing::new("test-token".into())),
         Duration::from_secs(5),
     )
     .unwrap();
@@ -403,16 +403,26 @@ async fn issue_labels_add_and_remove() {
     assert_eq!(issue.labels, vec!["bug"]);
 
     Mock::given(method("DELETE"))
-        .and(path("/repos/acme/widgets/labels/bug"))
-        .respond_with(ResponseTemplate::new(204))
+        .and(path("/repos/acme/widgets/issues/2/labels/bug"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
         .mount(&server)
         .await;
     svc.unlabel(&test_repo(), 2, &["bug".into()]).await.unwrap();
-    let delete_seen = server.received_requests().await.unwrap().iter().any(|r| {
+    let requests = server.received_requests().await.unwrap();
+    let delete_seen = requests.iter().any(|r| {
+        r.method == wiremock::http::Method::DELETE
+            && r.url.path() == "/repos/acme/widgets/issues/2/labels/bug"
+    });
+    assert!(delete_seen, "DELETE issue label request not sent");
+    // The repository label must NOT be deleted (that would remove it repo-wide).
+    let repo_label_deleted = requests.iter().any(|r| {
         r.method == wiremock::http::Method::DELETE
             && r.url.path() == "/repos/acme/widgets/labels/bug"
     });
-    assert!(delete_seen, "DELETE label request not sent");
+    assert!(
+        !repo_label_deleted,
+        "unlabel must not delete the repository label"
+    );
 }
 
 #[tokio::test]
@@ -1079,7 +1089,7 @@ async fn http_timeout_is_reported() {
         .await;
     let client = GitHubClient::build(
         server.uri().as_str(),
-        Some("test-token".into()),
+        Some(zeroize::Zeroizing::new("test-token".into())),
         Duration::from_millis(100),
     )
     .unwrap();
@@ -3418,4 +3428,115 @@ fn cli_milestone_and_label_help_lists_subcommands_and_json() {
             }
         }
     }
+}
+
+// ===========================================================================
+// SEC-03: redirect policy of the GitHub client
+// ===========================================================================
+
+#[test]
+fn client_refuses_redirect_to_untrusted_host() {
+    // SEC-03: a redirect away from the configured API host must be refused
+    // explicitly, not followed, so the Authorization header can never be
+    // replayed against a foreign host (and a hostile redirect fails fast).
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let api = MockServer::start().await;
+        let foreign = MockServer::start().await;
+        let foreign_uri = foreign.uri();
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/widgets/issues/1"))
+            .respond_with(
+                ResponseTemplate::new(302)
+                    .insert_header("Location", format!("{foreign_uri}/steal")),
+            )
+            .mount(&api)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/steal"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .mount(&foreign)
+            .await;
+
+        let client = GitHubClient::with_base_and_token(&api.uri(), "secret-token").unwrap();
+        let err = client
+            .get_json::<Value>("/repos/acme/widgets/issues/1", &[])
+            .await
+            .expect_err("redirect to a foreign host must be refused");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("untrusted host"),
+            "expected explicit untrusted-host redirect error, got: {msg}"
+        );
+        let hits = foreign
+            .received_requests()
+            .await
+            .expect("foreign server records requests");
+        assert!(hits.is_empty(), "foreign host must not receive any request");
+    });
+}
+
+#[test]
+fn client_follows_redirect_within_trusted_host() {
+    // SEC-03: a redirect that stays on the configured API host is followed.
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let api = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/old"))
+            .respond_with(ResponseTemplate::new(302).insert_header("Location", "/new"))
+            .mount(&api)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/new"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ok": true })))
+            .mount(&api)
+            .await;
+
+        let client = GitHubClient::with_base_and_token(&api.uri(), "secret-token").unwrap();
+        let value: Value = client.get_json("/old", &[]).await.unwrap();
+        assert_eq!(value, json!({ "ok": true }));
+    });
+}
+
+#[test]
+fn client_streaming_redirect_to_untrusted_host_is_refused() {
+    // SEC-03: the streaming client (used for release asset transfers) has the
+    // same redirect policy, and it has an overall timeout instead of none.
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let api = MockServer::start().await;
+        let foreign = MockServer::start().await;
+        let foreign_uri = foreign.uri();
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/widgets/releases/assets/7"))
+            .respond_with(
+                ResponseTemplate::new(302)
+                    .insert_header("Location", format!("{foreign_uri}/steal")),
+            )
+            .mount(&api)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/steal"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"payload".to_vec()))
+            .mount(&foreign)
+            .await;
+
+        let client = GitHubClient::with_base_and_token(&api.uri(), "secret-token").unwrap();
+        let streaming = client.for_streaming().unwrap();
+        let err = streaming
+            .get_stream("/repos/acme/widgets/releases/assets/7", None)
+            .await
+            .expect_err("streaming redirect to a foreign host must be refused");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("untrusted host"),
+            "expected explicit untrusted-host redirect error, got: {msg}"
+        );
+        let hits = foreign
+            .received_requests()
+            .await
+            .expect("foreign server records requests");
+        assert!(hits.is_empty(), "foreign host must not receive any request");
+    });
 }

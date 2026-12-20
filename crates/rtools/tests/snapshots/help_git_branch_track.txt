@@ -1,4 +1,4 @@
-Configure the upstream (<remote>/<branch>) of a local branch
+Configure the upstream (`<remote>/<branch>`) of a local branch
 
 Usage: rtools git branch track [OPTIONS] <UPSTREAM>
 

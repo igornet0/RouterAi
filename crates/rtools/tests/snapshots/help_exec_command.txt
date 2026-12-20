@@ -39,6 +39,8 @@ For file/read/search operations, prefer the dedicated subcommands
 (`rtools fs read`, `rtools search text`, …) over shelling out.
 
 Exit codes:
-  0  success
-  1  runtime error (io, parse, domain error)
-  2  invalid arguments / unsupported format (incl. deprecated features)
+  0    success
+  1    runtime error (io, parse, domain error)
+  2    invalid arguments / unsupported format (incl. deprecated features)
+  N    the executed command exited with code N (1-255); 124 on timeout
+       (the report is still printed before exiting)

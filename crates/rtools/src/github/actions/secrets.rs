@@ -14,7 +14,9 @@
 //!     never included in errors or `--json` output, and never persisted to
 //!     `rtools` configuration;
 //!   * a value is only ever held in memory for the duration of the sealed
-//!     encryption and is wrapped in `zeroize`-like clearing afterwards;
+//!     encryption; the plaintext buffer, the ephemeral secret key and the
+//!     derived shared secret are wiped with `zeroize` as soon as they are no
+//!     longer needed;
 //!   * `set` / `delete` require explicit confirmation at the CLI layer.
 //!
 //! The sealed-box implementation is hand-rolled (no new crate): the
@@ -34,6 +36,7 @@
 //! BLAKE2b-192) are implemented directly below on top of 64-bit arithmetic.
 
 use reqwest::Method;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::github::error::GitHubError;
 use crate::github::issue::urlencode_path_segment;
@@ -155,7 +158,9 @@ pub fn blake2b(input: &[u8], out_len: usize) -> Vec<u8> {
     let mut t: u128 = 0;
     // Process all blocks except the last one (which is padded and flagged).
     while input.len().saturating_sub(offset) > 128 {
-        let block: &[u8; 128] = input[offset..offset + 128].try_into().unwrap();
+        let block: &[u8; 128] = input[offset..offset + 128]
+            .try_into()
+            .expect("invariant: slice is exactly 128 bytes");
         t += 128;
         blake2b_compress(&mut h, block, t, false);
         offset += 128;
@@ -185,7 +190,13 @@ const MASK51: u64 = (1u64 << 51) - 1;
 
 fn fe_from_bytes(b: &[u8; 32]) -> Fe {
     // Radix 2^51: limb i covers bits [51*i, 51*(i+1)).
-    let load = |off: usize| -> u64 { u64::from_le_bytes(b[off..off + 8].try_into().unwrap()) };
+    let load = |off: usize| -> u64 {
+        u64::from_le_bytes(
+            b[off..off + 8]
+                .try_into()
+                .expect("invariant: limb slice is 8 bytes"),
+        )
+    };
     let mut h = [0u64; 5];
     h[0] = load(0) & MASK51;
     h[1] = (load(6) >> 3) & MASK51;
@@ -509,7 +520,11 @@ fn chacha_rounds(s: &mut [u32; 16]) {
 }
 
 fn le_u32(b: &[u8]) -> u32 {
-    u32::from_le_bytes(b[..4].try_into().unwrap())
+    u32::from_le_bytes(
+        b[..4]
+            .try_into()
+            .expect("invariant: le_u32 slice is 4 bytes"),
+    )
 }
 
 fn chacha_block(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> [u8; 64] {
@@ -816,11 +831,12 @@ pub fn seal_open(
     }
     let (eph_pk_bytes, boxed) = sealed.split_at(32);
     let eph_pk: [u8; 32] = eph_pk_bytes.try_into().ok()?;
-    let shared = x25519(recipient_sk, &eph_pk);
+    let shared = Zeroizing::new(x25519(recipient_sk, &eph_pk));
     let mut nonce_input = Vec::with_capacity(64);
     nonce_input.extend_from_slice(&eph_pk);
     nonce_input.extend_from_slice(recipient_pk);
     let nonce_vec = blake2b(&nonce_input, 24);
+    nonce_input.zeroize();
     let nonce: [u8; 24] = nonce_vec.try_into().ok()?;
     xchacha20poly1305_decrypt(&shared, &nonce, boxed)
 }
@@ -835,7 +851,12 @@ pub fn seal_secret(recipient_pk: &[u8; 32], plaintext: &[u8], ephemeral_sk: &[u8
     nonce_input.extend_from_slice(&eph_pk);
     nonce_input.extend_from_slice(recipient_pk);
     let nonce_vec = blake2b(&nonce_input, 24);
-    let nonce: [u8; 24] = nonce_vec.try_into().unwrap();
+    nonce_input.zeroize();
+    let nonce: [u8; 24] = nonce_vec
+        .try_into()
+        .expect("invariant: blake2b output length is 24");
+    // The derived shared secret is wiped when it goes out of scope.
+    let shared = Zeroizing::new(shared);
     let boxed = xchacha20poly1305_encrypt(&shared, &nonce, plaintext);
     let mut out = Vec::with_capacity(32 + boxed.len());
     out.extend_from_slice(&eph_pk);
@@ -843,31 +864,16 @@ pub fn seal_secret(recipient_pk: &[u8; 32], plaintext: &[u8], ephemeral_sk: &[u8
     out
 }
 
-/// Generate 32 random bytes from the OS (via `getrandom`-style `/dev/urandom`
-/// on Unix, or `reqwest`'s TLS RNG is not exposed; we read the OS source).
-fn random_bytes_32() -> [u8; 32] {
-    use std::io::Read;
+/// Generate 32 cryptographically secure random bytes from the operating
+/// system via `getrandom` (works on Unix, Windows and other platforms; there
+/// is no time/PID fallback).
+fn random_bytes_32() -> Result<[u8; 32], GitHubError> {
     let mut buf = [0u8; 32];
-    #[cfg(unix)]
-    {
-        if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-            if f.read_exact(&mut buf).is_ok() {
-                return buf;
-            }
-        }
-    }
-    // Fallback: time + pid hashed (never used on normal Unix systems).
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let pid = std::process::id() as u128;
-    let mut seed = Vec::new();
-    seed.extend_from_slice(&nanos.to_le_bytes());
-    seed.extend_from_slice(&pid.to_le_bytes());
-    let hash = blake2b(&seed, 32);
-    buf.copy_from_slice(&hash);
-    buf
+    getrandom::fill(&mut buf).map_err(|e| GitHubError::Validation {
+        status: 0,
+        message: format!("operating system random number generator failed: {e}"),
+    })?;
+    Ok(buf)
 }
 
 /// Validate a secret name against GitHub's rules: `[A-Za-z_][A-Za-z0-9_]*`,
@@ -887,7 +893,9 @@ pub fn validate_secret_name(name: &str) -> Result<(), GitHubError> {
         });
     }
     let mut chars = n.chars();
-    let first = chars.next().unwrap();
+    let first = chars
+        .next()
+        .expect("invariant: empty name was rejected above");
     if !(first.is_ascii_alphabetic() || first == '_')
         || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
     {
@@ -988,8 +996,11 @@ impl ActionsService {
                         "GitHub returned a public key with an unexpected length (expected 32 bytes)"
                             .into(),
                 })?;
-        let ephemeral = random_bytes_32();
-        let sealed = seal_secret(&pk, value.as_bytes(), &ephemeral);
+        let ephemeral = Zeroizing::new(random_bytes_32()?);
+        // Copy the plaintext into a buffer that is wiped when it goes out of
+        // scope; `value` itself is owned by the caller.
+        let plaintext = Zeroizing::new(value.as_bytes().to_vec());
+        let sealed = seal_secret(&pk, &plaintext, &ephemeral);
         let encrypted_value = base64_encode(&sealed);
         let path = self.repo_path(
             repo,
@@ -1185,5 +1196,28 @@ mod tests {
         assert!(validate_secret_name("BAD-NAME").is_err());
         assert!(validate_secret_name("GITHUB_TOKEN").is_err());
         assert!(validate_secret_name(&"A".repeat(101)).is_err());
+    }
+
+    #[test]
+    fn test_random_bytes_32_uses_os_entropy() {
+        // SEC-04: ephemeral keys come from the OS CSPRNG (getrandom), never
+        // from a time/PID fallback: two draws must differ and not be zero.
+        let a = random_bytes_32().unwrap();
+        let b = random_bytes_32().unwrap();
+        assert_ne!(a, b, "two draws from the OS RNG must differ");
+        assert_ne!(a, [0u8; 32]);
+        assert_ne!(b, [0u8; 32]);
+    }
+
+    #[test]
+    fn test_seal_secret_roundtrip_after_getrandom() {
+        // SEC-04: the sealed-box construction still round-trips with keys
+        // produced by the OS RNG.
+        let recipient_sk = random_bytes_32().unwrap();
+        let recipient_pk = x25519_base(&recipient_sk);
+        let ephemeral_sk = Zeroizing::new(random_bytes_32().unwrap());
+        let sealed = seal_secret(&recipient_pk, b"super-secret-value", &ephemeral_sk);
+        let opened = seal_open(&recipient_sk, &recipient_pk, &sealed).unwrap();
+        assert_eq!(opened, b"super-secret-value");
     }
 }

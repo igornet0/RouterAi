@@ -1,9 +1,10 @@
 # `rtools git ci` — локальный CI-движок
 
 Локальный CI-движок `rtools git ci`: этапы и команды в `.github/ci.toml` (или встроенные
-дефолты), планирование, запуск с изоляцией и параллельностью, история прогонов и отчёты,
-безопасная работа с недоверенной конфигурацией и опциональная интеграция с
-`rtools git merge`.
+дефолты), планирование, запуск (очищенное окружение без секретов, лимит времени этапа,
+собственная process group и убийство дерева процессов по таймауту) и параллельность,
+история прогонов и отчёты, безопасная работа с недоверенной конфигурацией и
+опциональная интеграция с `rtools git merge`.
 
 Всё выполняется **локально**: без GitHub API, без auto-commit и без push. История
 прогонов — `.rtools/ci/runs/<run_id>/` (`run.json` + логи этапов). Персистентные
@@ -76,6 +77,11 @@ command = "echo custom"
 
 - `[ci]` — обязательная секция; `version = 1` обязателен (другая версия — ошибка).
   `fail_fast` (bool, по умолчанию `false`) — не запускать новые этапы после первого падения.
+- `[ci]` также принимает `stage_timeout_seconds` (целое > 0, по умолчанию `600` —
+  10 минут): максимальное время выполнения одного этапа. Этап, превысивший таймаут,
+  завершается статусом `failed` с ошибкой `command timed out after Ns (process tree
+  killed)`, `timed_out = true` в JSON и `exit_code = 124`; вся группа процессов этапа
+  (shell и потомки) убивается. `0` или нецелое значение — ошибка конфигурации (exit 2).
 - `[ci.environment]` — `offline = true` включает offline-режим Cargo для всех прогонов
   (аналог `--offline`).
 - `[stages.<name>]` — переопределение встроенного этапа или пользовательский этап:
@@ -129,9 +135,22 @@ rtools git ci [OPTIONS] [PATH] [COMMAND]
 - `--fail-fast` (или `fail_fast = true` в конфиге): после первого падения новые этапы не
   запускаются, оставшиеся получают `skipped` с причиной
   `fail-fast: a previous stage failed` (уже запущенные параллельно этапы дорабатывают).
-- Команда этапа выполняется через `sh -c` в корне репозитория (top-level, не в подкаталоге).
-- Переменные окружения этапа: `RTOOLS_CI=1`, `RTOOLS_CI_STAGE=<name>`,
-  `RTOOLS_CI_RUN_ID=<run_id>`; при offline — `CARGO_NET_OFFLINE=true`.
+- Команда этапа выполняется через `sh -c` (Unix) / `cmd.exe /D /S /C` (Windows) в корне
+  репозитория (top-level, не в подкаталоге), в собственной группе процессов; по истечении
+  `stage_timeout_seconds` (по умолчанию 600 s) вся группа процессов убивается
+  (`SIGKILL` на Unix, `taskkill /T /F` на Windows). Команды этапов пишутся с учётом
+  платформенного shell: POSIX-синтаксис (`&&`, `|`, кавычки) на Windows требует установленного
+  `sh` (Git Bash) или `cmd.exe`-совместимой строки в `.github/ci.toml`.
+- Переменные окружения этапа: унаследованное окружение, **очищенное от секретов** тем же
+  фильтром, что и `ShellPolicy` (SEC-06: `*_TOKEN`, `*_KEY`, `*_SECRET`, `*_PASSWORD`,
+  `*_PASS`, `*_PASSWD`, `*_PWD`, `*_AUTH`, `*_COOKIE`, `*_CREDENTIAL(S)`, `*_PRIVATE_KEY`,
+  `AWS_*`, `AZURE_*`, `GOOGLE_*`, `SSH_*`, `GITHUB_TOKEN`, `DATABASE_URL`, `PGPASSWORD` и др.),
+  плюс `RTOOLS_CI=1`, `RTOOLS_CI_STAGE=<name>`, `RTOOLS_CI_RUN_ID=<run_id>`; при offline —
+  `CARGO_NET_OFFLINE=true`.
+- Изоляции файловой системы/сети нет: после согласия на доверенный конфиг команда
+  выполняется с правами пользователя в рабочем дереве репозитория. Это модель доверия
+  «доверенный конфиг = доверенные команды»; для недоверенных конфигов требуется
+  `--yes`/`--trust`/интерактивное подтверждение.
 - Cargo cache/target: если в репозитории уже есть `target/`, используется он
   (`CARGO_TARGET_DIR=<repo>/target`), иначе — `.rtools/ci/target` (чтобы не мусорить в
   рабочем дереве). Если `CARGO_TARGET_DIR` задан в окружении, он сохраняется.
@@ -191,7 +210,7 @@ rtools git ci [OPTIONS] [PATH] [COMMAND]
 - `stages[]` (`StageReport`): `name`, `title`, `command`, `status`, `exit_code`,
   `duration_ms`, `started_at`, `finished_at`, `stdout`, `stderr`, `stdout_bytes`,
   `stderr_bytes`, `stdout_truncated`, `stderr_truncated`, `log_path`, `errors`,
-  `skipped_reason`, `depends_on`.
+  `skipped_reason`, `depends_on`, `timed_out` (присутствует в JSON только при `true`).
 - `summary`: `total`, `passed`, `failed`, `skipped`, `blocked`, `error`, `pending`.
 - `ci history` читает `run.json` всех прогонов (новые сверху), не падает на битых/чужих
   каталогах; `ci report <RUN_ID>` загружает один прогон, неизвестный/небезопасный id —
@@ -232,6 +251,15 @@ validate policy → local merge → reconciliation → local CI → PASS/FAIL
   удаляется, untracked-файлы не трогаются. Если merge не идёт — exit 2.
 - После merge с чужим `.github/ci.toml` (из другой ветки) конфиг в рабочем дереве
   отличается от `HEAD` → `untrusted`: следующий `rtools git ci run` требует согласия.
+
+## Требования к окружению
+
+- `git` должен быть в `PATH`: часть операций (проверка чистоты дерева, merge-интеграция,
+  `git diff`/`git status` в отчётах) вызывает системный `git` напрямую (COMPAT-05).
+  Проверить: `git --version`. Если `git` не найден, команда вернёт runtime error (exit 1).
+- Для этапов `format`/`check`/`clippy`/`test`/`docs` в `PATH` нужны соответствующие
+  инструменты (`cargo`, `rustfmt`, `cargo clippy`, ...); отсутствие инструмента — падение
+  этапа с понятной ошибкой.
 
 ## Exit codes
 

@@ -15,8 +15,8 @@ use crate::context::ToolContext;
 use crate::git::backend::Backend;
 use crate::git::branch::management::{
     ensure_clean_worktree, ensure_no_operation_in_progress, head_branch, head_commit_exists,
-    is_detached, local_branch_exists, local_branch_oid, nested_branch_conflicts,
-    require_valid_branch_name, ManagementReport, ManagementResult,
+    is_detached, local_branch_exists, local_branch_oid, nested_branch_conflicts, parse_oid,
+    require_valid_branch_name, CommitOid, ManagementReport, ManagementResult,
 };
 use crate::git::branch::RepoHandle;
 use crate::git::error::GitError;
@@ -93,11 +93,11 @@ pub fn create(ctx: &ToolContext, options: CreateOptions) -> Result<ManagementRep
         ensure_clean_worktree(&handle)?;
     }
 
-    create_branch_ref(&handle, name, base_oid)?;
+    create_branch_ref(&handle, name, &base_oid)?;
 
     let mut checked_out = false;
     if options.checkout {
-        if let Err(e) = switch_to_branch(&handle, name, base_oid) {
+        if let Err(e) = switch_to_branch(&handle, name, &base_oid) {
             // Roll back the freshly created branch so a failed checkout does
             // not leave unexpected state behind.
             let _ = delete_branch_ref(&handle, name);
@@ -124,7 +124,7 @@ pub fn create(ctx: &ToolContext, options: CreateOptions) -> Result<ManagementRep
 /// Resolve `--base`: a local branch first, then a remote-tracking ref
 /// `<remote>/<branch>`. A full ref name (`refs/heads/<x>`,
 /// `refs/remotes/<r>/<b>`) is accepted as well.
-fn resolve_base(handle: &RepoHandle, base: &str) -> Result<(String, git2::Oid), GitError> {
+fn resolve_base(handle: &RepoHandle, base: &str) -> Result<(String, CommitOid), GitError> {
     let base = base.trim();
     if base.is_empty() {
         return Err(GitError::InvalidArgument(
@@ -163,19 +163,17 @@ fn remote_tracking_oid(
     handle: &RepoHandle,
     remote: &str,
     branch: &str,
-) -> Result<Option<git2::Oid>, GitError> {
+) -> Result<Option<CommitOid>, GitError> {
     let full = format!("refs/remotes/{remote}/{branch}");
     match &handle.backend {
         Backend::Libgit2(repo) => match repo.find_reference(&full) {
-            Ok(r) => Ok(r.target()),
+            Ok(r) => Ok(r.target().map(CommitOid::from_git2)),
             Err(e) if e.code() == git2::ErrorCode::NotFound => Ok(None),
             Err(e) => Err(e.into()),
         },
         Backend::Cli { toplevel } => {
             match crate::git::cli_backend::run_git(toplevel, &["rev-parse", "--verify", &full]) {
-                Ok(out) => Ok(crate::git::branch::management::parse_oid(
-                    &String::from_utf8_lossy(&out),
-                )),
+                Ok(out) => Ok(parse_oid(&String::from_utf8_lossy(&out))),
                 Err(GitError::Cli(_)) => Ok(None),
                 Err(e) => Err(e),
             }
@@ -186,32 +184,32 @@ fn remote_tracking_oid(
 /// Resolve the remote-tracking spec even when the branch name contains slashes
 /// and the first component is not a remote (e.g. `origin/feature/x` split at
 /// the first slash gives remote `origin`, branch `feature/x`).
-fn current_head_oid(handle: &RepoHandle) -> Result<git2::Oid, GitError> {
+fn current_head_oid(handle: &RepoHandle) -> Result<CommitOid, GitError> {
     match &handle.backend {
-        Backend::Libgit2(repo) => Ok(repo.head()?.peel_to_commit()?.id()),
+        Backend::Libgit2(repo) => Ok(CommitOid::from_git2(repo.head()?.peel_to_commit()?.id())),
         Backend::Cli { toplevel } => {
             let out = crate::git::cli_backend::run_git(toplevel, &["rev-parse", "HEAD"])?;
-            crate::git::branch::management::parse_oid(&String::from_utf8_lossy(&out))
+            parse_oid(&String::from_utf8_lossy(&out))
                 .ok_or_else(|| GitError::Cli("git rev-parse HEAD: unexpected output".into()))
         }
     }
 }
 
-fn detached_head_oid(handle: &RepoHandle) -> Result<git2::Oid, GitError> {
+fn detached_head_oid(handle: &RepoHandle) -> Result<CommitOid, GitError> {
     current_head_oid(handle)
 }
 
-fn create_branch_ref(handle: &RepoHandle, name: &str, oid: git2::Oid) -> Result<(), GitError> {
+fn create_branch_ref(handle: &RepoHandle, name: &str, oid: &CommitOid) -> Result<(), GitError> {
     match &handle.backend {
         Backend::Libgit2(repo) => {
-            let commit = repo.find_commit(oid)?;
+            let commit = repo.find_commit(oid.to_git2()?)?;
             repo.branch(name, &commit, false)?;
             Ok(())
         }
         Backend::Cli { toplevel } => {
             crate::git::cli_backend::run_git(
                 toplevel,
-                &["branch", "--no-track", name, &oid.to_string()],
+                &["branch", "--no-track", name, oid.as_str()],
             )?;
             Ok(())
         }
@@ -237,7 +235,7 @@ fn delete_branch_ref(handle: &RepoHandle, name: &str) -> Result<(), GitError> {
 pub(super) fn switch_to_branch(
     handle: &RepoHandle,
     name: &str,
-    oid: git2::Oid,
+    oid: &CommitOid,
 ) -> Result<(), GitError> {
     match &handle.backend {
         Backend::Libgit2(repo) => {
@@ -245,7 +243,7 @@ pub(super) fn switch_to_branch(
             // modified files; the clean-worktree check already ran, and a
             // failure leaves HEAD/refs untouched (HEAD is only reappointed on
             // success).
-            let commit = repo.find_commit(oid)?;
+            let commit = repo.find_commit(oid.to_git2()?)?;
             repo.checkout_tree(commit.as_object(), None).map_err(|e| {
                 GitError::InvalidArgument(format!(
                     "checkout of branch {name} would conflict with the working tree: {e}"
@@ -255,7 +253,7 @@ pub(super) fn switch_to_branch(
             Ok(())
         }
         Backend::Cli { toplevel } => {
-            crate::git::cli_backend::run_git(toplevel, &["checkout", "--quiet", "--", name])
+            crate::git::cli_backend::run_git(toplevel, &["checkout", "--quiet", name, "--"])
                 .map(|_| ())
                 .map_err(|e| {
                     let msg = e.to_string();

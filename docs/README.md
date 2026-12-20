@@ -88,6 +88,19 @@ One file per domain. Full index and exit codes in `tools/README.md`.
 | [audits/BRANCH_POLICY_DISCOVERY.md](audits/BRANCH_POLICY_DISCOVERY.md) | аудит реализации Branch Policy Auto Discovery & Generator (`rtools git branch config discover/generate/import-legacy/check/show`, `.github/branch.toml`, `rtools git merge <source> <target>`), 2026-12-19; тесты, безопасность, вердикт |
 | [audits/CI_ENGINE.md](audits/CI_ENGINE.md) | аудит реализации локального CI-движка `rtools git ci` (`.github/ci.toml`, `list/run/plan/history/report/init`, доверие к конфигу, история в `.rtools/ci/runs/`, интеграция с `rtools git merge --ci`), 2026-12-19; тесты, безопасность, вердикт |
 
+### `rtools` audit (2026-12-20)
+
+| Document | Covers |
+|---|---|
+| [audit/RTOOLS_FULL_AUDIT.md](audit/RTOOLS_FULL_AUDIT.md) | полный аудит `rtools 0.1.7`: реестр находок, приоритеты и статусы ремедиации |
+| [audit/SECURITY_AUDIT.md](audit/SECURITY_AUDIT.md) | аудит безопасности и ремедиация SEC-01..SEC-11 |
+| [audit/TEST_COVERAGE_AUDIT.md](audit/TEST_COVERAGE_AUDIT.md) | покрытие тестами, пробелы и добавленные regression-тесты |
+| [audit/ROADMAP.md](audit/ROADMAP.md) | план ремедиации по спринтам и статус выполнения |
+| [audit/AUDIT_PROGRESS.md](audit/AUDIT_PROGRESS.md) | журнал выполнения ремедиации и финальные gate-проверки |
+| [audit/REMEDIATION_REPORT.md](audit/REMEDIATION_REPORT.md) | итоговый отчёт по ремедиации: первопричина → исправление → тест по каждому ID |
+| [audit/COMMAND_MATRIX.md](audit/COMMAND_MATRIX.md) | матрица CLI-команд и флагов `rtools` |
+| [audit/VERIFICATION_0_1_8.md](audit/VERIFICATION_0_1_8.md) | Extended Verification & Completion `rtools 0.1.8`: Stage A GitHub mock/реальный read-only GET, Stage B Branch Management, Stage C кроссплатформенность, Stage D бенчмарки, статусы находок 0.1.8 (§2 — 72 ID из реестра 0.1.7) |
+
 ## Archive
 
 Historical / one-off documents live in [`archive/`](archive/README.md).

@@ -1,5 +1,7 @@
 //! Git Branch Management: real Git branch operations behind `rtools git branch
 //! create|checkout|rename|delete|track|publish`.
+
+#![allow(rustdoc::private_intra_doc_links)]
 //!
 //! This subsystem is deliberately kept apart from the Branch Policy Management
 //! modules (`config`, `manifest`, `discovery`, `comparison`, `safety`,
@@ -8,8 +10,8 @@
 //! `.rtools/branch.toml` and never touches the file composition of a branch.
 //! It only reuses the shared infrastructure: [`RepoHandle`] (backend selection
 //! and workspace confinement), [`GitError`], `run_git` for SHA-256 repositories
-//! and read-only helpers such as [`is_safe_branch_name`] and
-//! [`BranchSafety::dirty_state`].
+//! and read-only helpers such as `is_safe_branch_name` and
+//! `BranchSafety::dirty_state`.
 //!
 //! Every operation validates its preconditions centrally before touching any
 //! ref or the working tree; mutating commands never run a destructive Git
@@ -32,6 +34,7 @@ mod publish;
 mod rename;
 mod track;
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -43,6 +46,45 @@ use crate::git::branch::safety::BranchSafety;
 use crate::git::branch::RepoHandle;
 use crate::git::cli_backend::run_git;
 use crate::git::error::GitError;
+
+/// A commit object id as a hex string. Both SHA-1 (40 hex chars) and SHA-256
+/// (64 hex chars) repositories are supported: the id is validated as a full
+/// hex object id rather than parsed into `git2::Oid`, which is SHA-1 only.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct CommitOid(String);
+
+impl CommitOid {
+    /// Parse a full hex object id (40 or 64 hex chars, either case).
+    pub fn parse(text: &str) -> Option<Self> {
+        let t = text.trim();
+        if (t.len() == 40 || t.len() == 64) && t.bytes().all(|b| b.is_ascii_hexdigit()) {
+            Some(Self(t.to_ascii_lowercase()))
+        } else {
+            None
+        }
+    }
+
+    /// The hex object id.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Parse a `git2::Oid` (SHA-1 backend only) into a commit id.
+    pub(super) fn from_git2(oid: git2::Oid) -> Self {
+        Self(oid.to_string())
+    }
+
+    /// The libgit2 object id (SHA-1 backend only).
+    pub(super) fn to_git2(&self) -> Result<git2::Oid, GitError> {
+        git2::Oid::from_str(&self.0).map_err(GitError::Git)
+    }
+}
+
+impl fmt::Display for CommitOid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 pub use checkout::{checkout, CheckoutOptions, CheckoutReport};
 pub use create::{create, CreateOptions, CreateReport};
@@ -376,16 +418,16 @@ pub(super) fn local_branch_exists(handle: &RepoHandle, branch: &str) -> Result<b
 pub(super) fn local_branch_oid(
     handle: &RepoHandle,
     branch: &str,
-) -> Result<Option<git2::Oid>, GitError> {
+) -> Result<Option<CommitOid>, GitError> {
     let full = format!("refs/heads/{branch}");
     match &handle.backend {
         Backend::Libgit2(repo) => match repo.find_reference(&full) {
-            Ok(r) => Ok(r.target()),
+            Ok(r) => Ok(r.target().map(CommitOid::from_git2)),
             Err(e) if e.code() == git2::ErrorCode::NotFound => Ok(None),
             Err(e) => Err(e.into()),
         },
         Backend::Cli { toplevel } => match run_git(toplevel, &["rev-parse", "--verify", &full]) {
-            Ok(out) => Ok(git2::Oid::from_str(String::from_utf8_lossy(&out).trim()).ok()),
+            Ok(out) => Ok(parse_oid(String::from_utf8_lossy(&out).trim())),
             Err(GitError::Cli(_)) => Ok(None),
             Err(e) => Err(e),
         },
@@ -590,14 +632,16 @@ pub(super) fn upstream_of(
 /// `true` when `ancestor` is an ancestor of (or equal to) `descendant`.
 pub(super) fn is_ancestor(
     handle: &RepoHandle,
-    ancestor: git2::Oid,
-    descendant: git2::Oid,
+    ancestor: &CommitOid,
+    descendant: &CommitOid,
 ) -> Result<bool, GitError> {
     if ancestor == descendant {
         return Ok(true);
     }
     match &handle.backend {
-        Backend::Libgit2(repo) => Ok(repo.graph_descendant_of(descendant, ancestor)?),
+        Backend::Libgit2(repo) => {
+            Ok(repo.graph_descendant_of(descendant.to_git2()?, ancestor.to_git2()?)?)
+        }
         Backend::Cli { toplevel } => {
             let out = Command::new("git")
                 .arg("-C")
@@ -605,8 +649,8 @@ pub(super) fn is_ancestor(
                 .args([
                     "merge-base",
                     "--is-ancestor",
-                    &ancestor.to_string(),
-                    &descendant.to_string(),
+                    ancestor.as_str(),
+                    descendant.as_str(),
                 ])
                 .env("GIT_TERMINAL_PROMPT", "0")
                 .stdin(Stdio::null())
@@ -678,7 +722,7 @@ pub(super) fn remote_branch_oid(
     toplevel: &Path,
     remote: &str,
     branch: &str,
-) -> Result<Option<git2::Oid>, GitError> {
+) -> Result<Option<CommitOid>, GitError> {
     let refs = format!("refs/heads/{branch}");
     let out = run_git_net(toplevel, &["ls-remote", "--heads", remote, &refs])?;
     let text = String::from_utf8_lossy(&out);
@@ -688,7 +732,7 @@ pub(super) fn remote_branch_oid(
             continue;
         };
         if name == refs {
-            if let Ok(parsed) = git2::Oid::from_str(oid) {
+            if let Some(parsed) = CommitOid::parse(oid) {
                 return Ok(Some(parsed));
             }
         }
@@ -696,10 +740,9 @@ pub(super) fn remote_branch_oid(
     Ok(None)
 }
 
-/// `git branch --list` patterns / glob resolution is not needed here; helper
-/// to build a commit object oid from a string.
-pub(super) fn parse_oid(s: &str) -> Option<git2::Oid> {
-    git2::Oid::from_str(s.trim()).ok()
+/// Parse a full hex commit id (SHA-1 or SHA-256) from Git CLI output.
+pub(super) fn parse_oid(s: &str) -> Option<CommitOid> {
+    CommitOid::parse(s)
 }
 
 /// Parse `<remote>/<branch>` for operations that take an explicit remote spec

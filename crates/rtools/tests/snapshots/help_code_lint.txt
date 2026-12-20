@@ -10,6 +10,8 @@ Options:
           [default: auto]
       --timeout-seconds <TIMEOUT_SECONDS>
           [default: 120]
+      --deny-warnings
+          FEATURE-06: treat warnings as errors — exit 1 when any warning is found (default exit code is 1 only when there are errors)
       --workspace <WORKSPACE>
           Workspace root (canonicalized). Defaults to `.` [default: .]
       --format <FORMAT>

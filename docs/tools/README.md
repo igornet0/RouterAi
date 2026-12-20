@@ -1,6 +1,6 @@
 # `rtools` — инструменты
 
-`rtools` — developer-toolkit: один и тот же инструмент доступен из CLI (`rtools <domain> <sub> ...`) и как `AgentTool` (`project.tree`, `fs.read`, ...) для AI-агентов через `rtools::ToolRegistry`.
+`rtools` — developer-toolkit: один и тот же инструмент доступен из CLI (`rtools <domain> <sub> ...`) и как `AgentTool` (`filesystem.tree`, `fs.read`, ...) для AI-агентов через `rtools::ToolRegistry`.
 
 ## Статус инструментов
 
@@ -57,7 +57,7 @@
 3. **Единый контракт.** `XxxOptions -> XxxReport`; CLI и `AgentTool` используют один и тот же код.
 4. **Полнота или явное предупреждение.** Никаких «частичных» результатов без `truncated` / `skipped`.
 5. **Детерминизм.** Один и тот же вход → одинаковый вывод при одинаковых опциях и ФС.
-6. **No `unwrap`/`panic!` в non-test.** Ошибки возвращаются как `XxxError`; `ToolError` — только на уровне `AgentTool`.
+6. **Контролируемый `panic!`/`unwrap` в non-test.** Ошибки возвращаются как `XxxError`; `ToolError` — только на уровне `AgentTool`. В non-test коде не допускаются `unwrap`/`expect`/`panic!` на пользовательских данных; остаются только локальные инварианты с проверенным предусловием: `assert!` на длину вывода `blake2b` (1..=64 байта, внутренняя функция) и `expect("invariant: ...")` на фиксированных срезах (`try_into` из массива 128/32/24/4 байт) и на уже проверенном непустом имени секрета в `github/actions/secrets.rs` (`blake2b`, `x25519`, `chacha_rounds`, `seal_secret`/`open_secret`). Эти места не достижимы из CLI-ввода и задокументированы (DOC-07).
 
 ## Форматы вывода
 

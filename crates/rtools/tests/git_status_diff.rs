@@ -173,3 +173,124 @@ fn diff_max_bytes_truncates() {
     assert!(report.truncated);
     assert!(report.patch.len() <= 50);
 }
+
+#[test]
+fn test_git_diff_is_valid_unified_diff() {
+    // BUG-07: the patch must not contain libgit2 origin markers (`F`/`H`)
+    // and must be applicable with `git apply --check` against the same base.
+    let dir = TempDir::new().unwrap();
+    let repo = init_repo(&dir);
+    fs::write(dir.path().join("mod.txt"), "a\nb\nc\n").unwrap();
+    fs::write(dir.path().join("del.txt"), "gone\n").unwrap();
+    fs::write(dir.path().join("uni.txt"), "héllo\n").unwrap();
+    commit_all(&repo, "base");
+
+    fs::write(dir.path().join("mod.txt"), "a\nB\nc\nd\n").unwrap();
+    fs::remove_file(dir.path().join("del.txt")).unwrap();
+    fs::write(dir.path().join("new.txt"), "brand new\n").unwrap();
+    fs::write(dir.path().join("uni.txt"), "héllo wörld\n").unwrap();
+    {
+        let mut idx = repo.index().unwrap();
+        idx.remove_path(std::path::Path::new("del.txt")).unwrap();
+        idx.write().unwrap();
+    }
+
+    let ctx = ToolContext::new(dir.path()).unwrap();
+    let report = git_diff(&ctx, GitDiffOptions::default()).unwrap();
+    let patch = &report.patch;
+    assert!(patch.contains("diff --git "), "patch: {patch}");
+    assert!(patch.contains("@@ "), "patch: {patch}");
+    assert!(
+        !patch
+            .lines()
+            .any(|l| l.starts_with("Fdiff ") || l.starts_with("H@@ ")),
+        "patch still contains libgit2 origin markers:\n{patch}"
+    );
+    assert!(patch.contains("+B\n"), "patch: {patch}");
+    assert!(patch.contains("-b\n"), "patch: {patch}");
+    // `new.txt` is untracked, so a default unstaged diff does not include it;
+    // the tracked delete/modify/unicode changes must all be present.
+    assert!(
+        !patch.contains("+brand new"),
+        "untracked file leaked: {patch}"
+    );
+    assert!(patch.contains("-gone"), "patch: {patch}");
+    assert!(patch.contains("+héllo wörld"), "patch: {patch}");
+
+    // Verify the patch applies cleanly to the base commit with real `git`.
+    if std::process::Command::new("git")
+        .arg("--version")
+        .output()
+        .is_ok()
+    {
+        let work = TempDir::new().unwrap();
+        let status = std::process::Command::new("git")
+            .args(["clone", "--quiet"])
+            .arg(dir.path())
+            .arg(work.path())
+            .status()
+            .unwrap();
+        assert!(status.success(), "git clone failed");
+        let patch_file = work.path().join("rtools.patch");
+        fs::write(&patch_file, patch).unwrap();
+        let check = std::process::Command::new("git")
+            .arg("-C")
+            .arg(work.path())
+            .args(["apply", "--check"])
+            .arg(&patch_file)
+            .output()
+            .unwrap();
+        assert!(
+            check.status.success(),
+            "git apply --check rejected the patch:\n{}\npatch:\n{patch}",
+            String::from_utf8_lossy(&check.stderr)
+        );
+    }
+}
+
+#[test]
+fn test_git_diff_empty_file_changes_are_valid() {
+    // BUG-07 edge case: adding to / emptying a file (no trailing newline).
+    let dir = TempDir::new().unwrap();
+    let repo = init_repo(&dir);
+    fs::write(dir.path().join("empty.txt"), "").unwrap();
+    commit_all(&repo, "base");
+    fs::write(dir.path().join("empty.txt"), "now has content\n").unwrap();
+    let ctx = ToolContext::new(dir.path()).unwrap();
+    let report = git_diff(&ctx, GitDiffOptions::default()).unwrap();
+    let patch = &report.patch;
+    assert!(
+        !patch
+            .lines()
+            .any(|l| l.starts_with("Fdiff ") || l.starts_with("H@@ ")),
+        "patch: {patch}"
+    );
+    if std::process::Command::new("git")
+        .arg("--version")
+        .output()
+        .is_ok()
+    {
+        let work = TempDir::new().unwrap();
+        assert!(std::process::Command::new("git")
+            .args(["clone", "--quiet"])
+            .arg(dir.path())
+            .arg(work.path())
+            .status()
+            .unwrap()
+            .success());
+        let patch_file = work.path().join("rtools.patch");
+        fs::write(&patch_file, patch).unwrap();
+        let check = std::process::Command::new("git")
+            .arg("-C")
+            .arg(work.path())
+            .args(["apply", "--check"])
+            .arg(&patch_file)
+            .output()
+            .unwrap();
+        assert!(
+            check.status.success(),
+            "git apply --check rejected the patch:\n{}\npatch:\n{patch}",
+            String::from_utf8_lossy(&check.stderr)
+        );
+    }
+}

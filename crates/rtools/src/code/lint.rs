@@ -104,7 +104,7 @@ pub fn code_lint(ctx: &ToolContext, options: CodeLintOptions) -> Result<CodeLint
         options.timeout_seconds
     });
 
-    let result = run_command(
+    let result = match run_command(
         &policy,
         ctx.workspace(),
         &root,
@@ -112,7 +112,18 @@ pub fn code_lint(ctx: &ToolContext, options: CodeLintOptions) -> Result<CodeLint
         timeout,
         &BTreeMap::new(),
         None,
-    )?;
+    ) {
+        Ok(r) => r,
+        Err(crate::execution::error::ExecError::Io(e))
+            if e.kind() == std::io::ErrorKind::NotFound =>
+        {
+            return Err(CodeError::InvalidArgument(format!(
+                "linter `{}` not found in PATH; install it or pass --kind with an available linter",
+                argv[0]
+            )));
+        }
+        Err(e) => return Err(e.into()),
+    };
 
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     match kind.as_str() {

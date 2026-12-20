@@ -51,29 +51,10 @@ pub fn write_file(ctx: &ToolContext, options: FsWriteOptions) -> Result<FsWriteR
         return Err(FsError::InvalidArgument("path is required".into()));
     }
 
-    // Guard `create_dirs` against absolute paths and `..` before touching disk.
-    if options.create_dirs {
-        let rel = std::path::Path::new(&options.path);
-        if rel.is_absolute() {
-            return Err(FsError::InvalidArgument(
-                "absolute paths are not allowed".into(),
-            ));
-        }
-        if rel
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
-        {
-            return Err(FsError::InvalidArgument(
-                "'..' components are not allowed when create_dirs=true".into(),
-            ));
-        }
-        let candidate = ctx.workspace().join(rel);
-        if let Some(parent) = candidate.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-    }
-
-    let resolved = WorkspaceSecurity::resolve_new(ctx, &options.path)?;
+    // Resolve component by component; missing parent directories are only
+    // created after every component is verified to stay inside the workspace.
+    let (resolved, _created_dirs) =
+        WorkspaceSecurity::resolve_new_creating(ctx, &options.path, options.create_dirs)?;
     let rel = rel_path(ctx, &resolved);
     let existed_before = resolved.exists();
 

@@ -77,11 +77,29 @@ exclude = ["target/**", ".env", "*.log"]
     `.rtools/branch.toml`), только если у `source` есть политика; `removed_paths` —
     свёрнутый список каталогов для пользовательского вывода;
   - `preserved` — совпадающие допущенные файлы; `conflicts` — конфликты политик.
-- Конфликты политик (`detect_policy_conflicts`), план не применяется и `--apply`
-  завершается exit 2: `target-contradiction` (include и exclude `target` указывают на
-  один literal-паттерн), `source-excludes-target-include` (источник исключает файл,
-  который `target` включает literal-паттерном), `empty-target-name`/`empty-source-name`,
+- Конфликты политик (`detect_policy_conflicts`), план не применяется и завершается exit 2
+  **как в dry-run, так и в `--apply`**: `target-contradiction` (include и exclude `target`
+  указывают на один literal-паттерн), `source-excludes-target-include` (источник исключает
+  файл, который `target` включает literal-паттерном), `empty-target-name`/`empty-source-name`,
   `invalid-target-config`/`invalid-source-config`.
+- **Контракт отказа `sync`/`merge` (0.1.8):**
+  - `sync`: при непустом `conflicts` в `--format json` на stdout печатается JSON плана
+    (с `conflicts`), человекочитаемый план — в stderr (если не `--quiet`); в текстовом
+    режиме — план + строка `Policy conflicts would prevent synchronization.` (dry-run)
+    или `Policy conflicts prevent synchronization.` (`--apply`) в stdout. Код возврата 2
+    в обоих режимах, ничего не изменяется.
+  - `sync --apply` по грязному дереву без `--force`: `--format json` — JSON плана на stdout
+    + план и `error: ...` в stderr; текст — план + сообщение + `error:` в stderr; exit 2.
+  - `branch_sync_fail` (ошибки применения уже после подтверждения): в JSON-режиме на
+    stdout печатается `ManagementError` JSON (`{"error": {...}}`), `error:` — в stderr; exit 2.
+  - `merge`: `policy_conflicts` — информационны (не блокируют); отказ только при
+    `policy_valid: false` / непустом `policy_errors`. В JSON-режиме отказ печатает
+    отчёт/план JSON на stdout + `error: ...` в stderr; exit 2.
+  - **Параллельные запуски:** `BranchSynchronizer::apply` сериализуется по репозиторию —
+    внутрипроцессный mutex + межпроцессный lock-файл `<git-dir>/rtools-branch.lock`
+    (атомарный `create_new`, удаляется на drop; «протухший» старше 120 s перехватывается;
+    если `.git` недоступен для записи, используется только внутрипроцессный mutex).
+    `sync` без `--apply` (dry-run) блокировку не берёт.
 - **Effective target (идемпотентность):** если `target` сейчас checkout, его git-дерево
   накладывается на index (staged изменения) и staged `.rtools/branch.toml`; `apply`
   вносит изменения в working tree и index (без commit), поэтому повторный `plan`
@@ -94,9 +112,13 @@ exclude = ["target/**", ".env", "*.log"]
    preserve`, `Exclude patterns`, `Files to add/modify/remove`, `Summary`, отметка
    `Dry-run: completed` / `Use --apply to execute synchronization.`, статус working
    tree) и ничего не меняется. В JSON: `has_changes`, `additions`, `modifications`,
-   `removals`, `removed_paths`, `conflicts`, `preserved` и т. д.; `has_changes`
-   отражает любые записи в плане (включая policy-only modification), тогда как
-   `sync --apply` для policy-only плана выводит `Nothing to synchronize`.
+   `removals`, `removed_paths`, `conflicts`, `preserved` и т. д. `has_changes`
+   (и `has_sync_changes`) **не учитывают** policy-only расхождение `.rtools/branch.toml`:
+   политика `target` при синхронизации не переписывается, поэтому единственное отличие
+   политик не делает план применимым — `sync --apply` для такого плана выводит
+   `Nothing to synchronize: target already matches the policy.` и выходит с кодом 0.
+   В плане `.rtools/branch.toml` может присутствовать в `modifications` с пояснением
+   `policy file differs between branches; target policy is kept`.
 2. **`--apply`:** конфликты политик → exit 2 до любых изменений. Цель `target`
    должна быть checkout (иначе exit 2: `target branch <T> is not checked out ...`) —
    проверяется до запроса подтверждения; `--force` снимает эту проверку.

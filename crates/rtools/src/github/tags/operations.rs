@@ -1,4 +1,4 @@
-//! Tag operations on top of the shared [`GitHubClient`] (Git Data API):
+//! Tag operations on top of the shared `GitHubClient` (Git Data API):
 //!
 //! * `tag list` — `GET /repos/{o}/{r}/tags` (name + commit SHA), enriched per
 //!   tag with ref / annotated tag object / commit metadata;

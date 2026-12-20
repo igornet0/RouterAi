@@ -19,7 +19,7 @@ CLI-набор для работы с GitHub Issues через REST API (по у
 | `rtools git issue close <N>` | Закрыть issue (`--reason completed\|not_planned`) |
 | `rtools git issue reopen <N>` | Переоткрыть issue |
 | `rtools git issue search <QUERY...>` | Поиск через `/search/issues` в рамках repo (`--type issue\|pr`, `--state`, `--reason completed\|not_planned`) |
-| `rtools git issue comment <N>` | Добавить комментарий (`--message`, `--file` или stdin; Markdown сохраняется) |
+| `rtools git issue comment <N>` | Добавить комментарий (`--message`, `--file` (путь относительно `--workspace`) или stdin; Markdown сохраняется) |
 | `rtools git issue comments <N>` | Список комментариев (`--limit`, `--page`) |
 | `rtools git issue label <N> --label L...` | Добавить labels (повторяемый флаг или через запятую) |
 | `rtools git issue unlabel <N> --label L...` | Удалить labels |
@@ -54,7 +54,7 @@ CLI-набор для работы с GitHub Issues через REST API (по у
 ### Интерактивное создание и редактирование issue
 
 - **Неинтерактивно** (`--title` задан у `create`, либо хотя бы один флаг редактирования у
-  `edit`): `--title`, `--body`, `--body-file`, `--labels`, `--assignees`, `--milestone`
+  `edit`): `--title`, `--body`, `--body-file` (путь относительно `--workspace`, вне workspace отклоняется), `--labels`, `--assignees`, `--milestone`
   передаются флагами. `create --interactive` или `create` без `--title` в TTY запускают
   wizard: Title → Description → Labels → Assignees → Milestone → подтверждение. Уже заданные
   флагами поля не запрашиваются.

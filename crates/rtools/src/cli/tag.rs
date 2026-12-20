@@ -3,7 +3,7 @@
 //! This module only parses arguments and routes them: every network call goes
 //! through [`crate::github::tags::TagService`] (which uses the shared
 //! [`crate::github::GitHubClient`]) and output is rendered by
-//! [`OutputFormatter`].
+//! `OutputFormatter`.
 //!
 //! Families:
 //!   * `list`   — list repository tags (lightweight + annotated);

@@ -22,7 +22,8 @@ use serde::{Deserialize, Serialize};
 use crate::context::ToolContext;
 use crate::git::branch::management::{
     is_ancestor, local_branch_exists, local_branch_oid, remote_branch_oid, require_remote,
-    require_valid_branch_name, run_git_net, upstream_of, ManagementReport, ManagementResult,
+    require_valid_branch_name, run_git_net, upstream_of, CommitOid, ManagementReport,
+    ManagementResult,
 };
 use crate::git::branch::RepoHandle;
 use crate::git::error::GitError;
@@ -74,8 +75,8 @@ pub fn publish(ctx: &ToolContext, options: PublishOptions) -> Result<ManagementR
     // Query the remote (network, read-only): checks reachability/auth and
     // whether the branch already exists there.
     let remote_oid = remote_branch_oid(&handle.toplevel, remote, name)?;
-    if let Some(remote_oid) = remote_oid {
-        if remote_oid != local_oid {
+    if let Some(remote_oid) = &remote_oid {
+        if *remote_oid != local_oid {
             // A remote commit that was never fetched is not in the local
             // object database, so ancestry cannot be computed: it is
             // necessarily not reachable from the local branch, i.e. the local
@@ -84,11 +85,11 @@ pub fn publish(ctx: &ToolContext, options: PublishOptions) -> Result<ManagementR
                 Some(
                     "the remote branch contains commits that are not in the local repository (fetch it first)",
                 )
-            } else if is_ancestor(&handle, remote_oid, local_oid)? {
+            } else if is_ancestor(&handle, remote_oid, &local_oid)? {
                 // Existing remote tip is an ancestor of the local tip: a
                 // plain fast-forward push is safe.
                 None
-            } else if is_ancestor(&handle, local_oid, remote_oid)? {
+            } else if is_ancestor(&handle, &local_oid, remote_oid)? {
                 Some("the local branch is behind the remote branch")
             } else {
                 Some("the local and remote branches have diverged")
@@ -118,7 +119,7 @@ pub fn publish(ctx: &ToolContext, options: PublishOptions) -> Result<ManagementR
 
     // Verify the remote now points at the pushed commit.
     let after_oid = remote_branch_oid(&handle.toplevel, remote, name)?;
-    if after_oid != Some(local_oid) {
+    if after_oid.as_ref() != Some(&local_oid) {
         return Err(GitError::Cli(format!(
             "git CLI error: remote {remote}/{name} did not update to {local_oid} after push (got {after_oid:?})"
         )));
@@ -132,7 +133,7 @@ pub fn publish(ctx: &ToolContext, options: PublishOptions) -> Result<ManagementR
             remote: remote.to_string(),
             upstream: upstream.map(|(r, b)| format!("{r}/{b}")),
             commit: local_oid.to_string(),
-            previous_remote_commit: remote_oid.map(|o| o.to_string()),
+            previous_remote_commit: remote_oid.as_ref().map(|o| o.to_string()),
             remote_branch_existed: remote_oid.is_some(),
             pushed: true,
             updated_existing: remote_oid.is_some(),
@@ -142,9 +143,9 @@ pub fn publish(ctx: &ToolContext, options: PublishOptions) -> Result<ManagementR
 
 /// Whether the local object database contains `oid` (always true for
 /// libgit2 commits; false for a remote commit that was never fetched).
-fn handle_has_commit(handle: &RepoHandle, oid: git2::Oid) -> Result<bool, GitError> {
+fn handle_has_commit(handle: &RepoHandle, oid: &CommitOid) -> Result<bool, GitError> {
     match &handle.backend {
-        crate::git::backend::Backend::Libgit2(repo) => Ok(repo.find_commit(oid).is_ok()),
+        crate::git::backend::Backend::Libgit2(repo) => Ok(repo.find_commit(oid.to_git2()?).is_ok()),
         crate::git::backend::Backend::Cli { toplevel } => {
             let out = std::process::Command::new("git")
                 .arg("-C")

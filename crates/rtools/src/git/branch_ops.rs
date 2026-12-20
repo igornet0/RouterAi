@@ -16,9 +16,9 @@ use crate::git::branch::config::{
     read_worktree_config, BranchConfig, BranchPolicy, BRANCH_CONFIG_PATH,
 };
 use crate::git::branch::discovery::{
-    list_branches, view_branch, BranchListReport, BranchViewReport,
+    list_branches_effective, view_branch, BranchListReport, BranchViewReport,
 };
-use crate::git::branch::manifest::{is_safe_branch_name, load_manifest};
+use crate::git::branch::manifest::{is_safe_branch_name, load_manifest, read_blob};
 use crate::git::branch::report::BranchReport;
 use crate::git::branch::safety::{BackupRecord, BranchSafety, DirtyState, RestoreReport};
 use crate::git::branch::synchronization::{ApplyOptions, BranchSynchronizer, SyncResult};
@@ -46,7 +46,7 @@ pub fn list(
     include_remote: bool,
 ) -> Result<BranchListReport, GitError> {
     let repo = handle(ctx, path)?;
-    list_branches(&repo.backend, include_remote)
+    list_branches_effective(&repo.backend, &repo.toplevel, include_remote)
 }
 
 /// `rtools git branch view <branch>`
@@ -97,10 +97,42 @@ pub fn config_cmd(
     let worktree_text = read_worktree_config(&repo.toplevel)?;
     let branch_manifest = load_manifest(&repo.backend, &branch)?;
     let is_checked_out = current_branch(&repo)?.as_deref() == Some(branch.as_str());
-    let mut created = false;
 
     let mut cfg: BranchConfig = match &branch_manifest.config {
-        Some(c) => c.clone(),
+        Some(c) => {
+            // `--init` never overwrites an existing committed policy on the
+            // checked-out branch, but when the working-tree policy file is
+            // missing it recreates it from the committed one.
+            if init && is_checked_out && worktree_text.is_none() {
+                if !dry_run {
+                    // Preserve the exact committed blob (formatting and
+                    // comments) instead of re-serializing the parsed config.
+                    // Writing the raw blob here is the only write this branch
+                    // of `--init` performs.
+                    let committed_text = read_blob(&repo.backend, &branch, BRANCH_CONFIG_PATH)?
+                        .and_then(|blob| String::from_utf8(blob.bytes).ok())
+                        .ok_or_else(|| {
+                            GitError::InvalidArgument(format!(
+                                "branch {branch} has a committed {BRANCH_CONFIG_PATH} but its content could not be read"
+                            ))
+                        })?;
+                    let dir = repo.toplevel.join(".rtools");
+                    std::fs::create_dir_all(&dir)?;
+                    std::fs::write(repo.toplevel.join(BRANCH_CONFIG_PATH), committed_text)?;
+                }
+                return Ok(ConfigReport {
+                    branch: branch.clone(),
+                    path: format!("{branch}/{BRANCH_CONFIG_PATH}"),
+                    config: c.clone(),
+                    created: true,
+                    written: !dry_run,
+                    valid: true,
+                    errors: Vec::new(),
+                    warnings: Vec::new(),
+                });
+            }
+            c.clone()
+        }
         None => {
             if let Some(err) = &branch_manifest.config_error {
                 return Err(GitError::InvalidArgument(format!(
@@ -138,7 +170,6 @@ pub fn config_cmd(
                         "{BRANCH_CONFIG_PATH} already exists in the working tree"
                     )));
                 }
-                created = true;
                 BranchConfig::parse(&default_config_template(&branch))?
             } else {
                 return Err(GitError::NotFound(format!(
@@ -147,6 +178,9 @@ pub fn config_cmd(
             }
         }
     };
+    // The policy did not exist before this call (covers both the `--init`
+    // recreation path, which returns early above, and a fresh init below).
+    let created = branch_manifest.config.is_none();
 
     let mut modified = created;
     if let Some(inc) = set_include {
@@ -245,9 +279,9 @@ pub fn validate(
     match branch {
         Some(b) => {
             check_branch(b)?;
-            BranchValidator::validate_branch(&repo.backend, b)
+            BranchValidator::validate_branch_effective(&repo.backend, &repo.toplevel, b)
         }
-        None => BranchValidator::validate_all(&repo.backend),
+        None => BranchValidator::validate_all_effective(&repo.backend, &repo.toplevel),
     }
 }
 

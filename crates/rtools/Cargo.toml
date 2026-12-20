@@ -26,8 +26,10 @@ csv = "1"
 futures = { workspace = true }
 git2 = "0.21.0"
 globset = "0.4.21"
+getrandom = "0.3"
 hex = "0.4.3"
 ignore = "0.4.34"
+libc = "0.2"
 petgraph = "0.8.3"
 proc-macro2 = { version = "1", features = ["span-locations"] }
 regex = "1.13.1"
@@ -47,4 +49,5 @@ tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
 unicode-width = "0.2"
 url = "2"
+zeroize = { workspace = true }
 walkdir = "2.5.0"

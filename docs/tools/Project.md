@@ -8,16 +8,17 @@
 | `project.detect` | `FsRead` | ✅ | ✅ | ✅ |
 | `project.structure` | `FsRead` | ✅ | ✅ | ✅ |
 | `project.dependencies` | `FsRead` | ✅ | ✅ | ✅ |
+| `project symbols` (CLI, FEATURE-01) | `FsRead` | ✅ (через `search.symbols`) | — | ✅ |
 
 Все `project.*` — read-only (`Permissions::read()`), используют `WorkspaceSecurity::resolve_existing`; путь вне workspace → `OutsideWorkspace`. `anyhow` в публичный API не протекает — только `ProjectError`.
 
 ## `project.scan`
 
-Лёгкий скан: `TreeReport` без `children` (top-level dirs + агрегаты). Оборачивает `filesystem.tree::scan` с `summary=true` и `max_depth=1` по умолчанию (`max_depth` / `--max-depth` переопределяет).
+Лёгкий скан: `TreeReport` с top-level `children` (без вложенных `children`) и агрегатами. Оборачивает `filesystem.tree::scan` с `summary=true` и `max_depth=1` по умолчанию (`max_depth` / `--max-depth` переопределяет); число опущенных потомков — в `omitted_nodes`.
 
 **Input:** `path`, `exclude`, `include`, `max_depth`, `include_hidden`, `respect_gitignore`, `max_file_size`, `tokenizer`.
 
-**Output:** `TreeReport` (схема — в [`Tree.md`](./Tree.md), `root_node.children == []`).
+**Output:** `TreeReport` (схема — в [`Tree.md`](./Tree.md); `root_node.children` содержит только элементы верхнего уровня — у каждого `children == []`, а `omitted_nodes` равно числу опущенных потомков; `options.summary == true`).
 
 ## `project.stats`
 
@@ -129,7 +130,39 @@
   - `ci` — `.github`.
 - `rust_modules=true` — regex-разбор `mod` / `pub mod` для Rust (MVP, без AST); `path` у `RustModDecl` — `src/<name>.rs` или `<name>/mod.rs`, если файл существует.
 
+## `rtools project symbols` (CLI, FEATURE-01)
+
+`rtools project symbols [OPTIONS] [SYMBOL] [PATH]` — тонкая обёртка над
+`rtools search symbols` (тот же движок `search_symbols` и те же флаги: `--include`,
+`-I/--exclude`, `--kind`, `--name-pattern`, `--max-symbols`, `--workspace`, `--format`,
+`--pretty`, `--quiet`). Отличия от `search symbols`:
+
+- позиционный `SYMBOL` необязателен (без него выводятся все найденные символы);
+  `SYMBOL` — точное имя, `--name-pattern <REGEX>` — regex-фильтр и **побеждает** над
+  `SYMBOL`, если заданы оба (в stderr печатается предупреждение, подавляется `--quiet`);
+- поддерживаются только `--format text|json`; `csv`/`ndjson` → exit 2.
+
 ## Семантика
+
+### Матрица форматов вывода (FEATURE-04)
+
+| Команда | text | json | csv | ndjson |
+|---|---|---|---|---|
+| `tree`, `project scan` | ✅ | ✅ | ✅ | ✅ |
+| `project stats/anomalies/detect/structure/dependencies`, `project symbols` | ✅ | ✅ | exit 2 | exit 2 |
+| `search text/files/symbols/references`, `fs search` | ✅ | ✅ | exit 2 | exit 2 |
+| `fs read/list/write/patch/delete`, `diagnostics errors/explain/health`, `git status/diff/log/blame` | ✅ | ✅ | exit 2 | exit 2 |
+| `code analyze/lint/format`, `git branch`, `git merge`, `git ci` | ✅ | ✅ | exit 2 | exit 2 |
+| `code diff`, `git issue/pr/actions/milestone/label/tag/release/repo/github`, `git commit`, `git changes` | ✅ | ✅ (`--json`/`--format json`) | exit 2 | exit 2 |
+
+Неподдерживаемый формат отклоняется валидатором аргументов (`validate_format` /
+`reject_unsupported_format`; для `code diff` — явная ветка `csv`/`ndjson`) с exit 2
+ещё до выполнения команды; для `tree`/`project scan` csv/ndjson являются полноценными
+форматами (`TreeReport`). FEATURE-04 (csv/ndjson для остальных команд)
+не реализована в 0.1.8: формат потока для плоских отчётов с вложенными объектами
+(диффы, деревья диагностик, списки с полями) требует отдельного дизайна колонок;
+статус — `OPEN`, матрица зафиксирована выше.
+
 
 - Каждый инструмент возвращает `XxxReport`; CLI и `AgentTool` используют один и тот же код.
 - `text | json | csv | ndjson` — где применимо (`project.scan` поддерживает все четыре через `TreeReport`; остальные — `text | json`).

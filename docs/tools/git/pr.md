@@ -21,7 +21,7 @@ HTTP-ошибок/exit codes — те же, что у [`rtools git issue`](./iss
 | `rtools git pr diff <N>` | Унифицированный diff всех файлов PR (`--max-bytes`, по умолчанию `1048576`, `0` — без ограничения; обрезка по границе строки/UTF-8, флаг `truncated` в JSON) |
 | `rtools git pr commits <N>` | Коммиты PR (`--limit` по умолчанию `0` — все, `--page`) |
 | `rtools git pr files <N>` | Изменённые файлы (`--limit` по умолчанию `0` — все, `--page`); в JSON — суммарные `total_additions`/`total_deletions` |
-| `rtools git pr create` | Создать PR (`--title`, `--body`/`--body-file`, `--head`, `--base` (по умолчанию default branch репозитория), `--draft`, `--reviewers`, `--assignees`, `--labels`, `--milestone` (номер или название)); без флагов — интерактивный wizard в TTY; **никогда не делает push** |
+| `rtools git pr create` | Создать PR (`--title`, `--body`/`--body-file` (путь относительно `--workspace`, вне workspace отклоняется), `--head`, `--base` (по умолчанию default branch репозитория), `--draft`, `--reviewers`, `--assignees`, `--labels`, `--milestone` (номер или название)); без флагов — интерактивный wizard в TTY; **никогда не делает push** |
 | `rtools git pr edit <N>` | Изменить `--title`, `--body`/`--body-file`, `--base` (смена base-ветки), `--labels`/`--assignees`/`--reviewers` (полная замена) или аддитивно `--add-label`/`--remove-label`, `--add-assignee`/`--remove-assignee`, `--add-reviewer`/`--remove-reviewer` (замещающие и аддитивные флаги одной категории взаимно исключаются) |
 | `rtools git pr close <N>` | Закрыть PR (`PATCH /pulls/{n}` `{state: "closed"}`) |
 | `rtools git pr reopen <N>` | Переоткрыть PR (`PATCH /pulls/{n}` `{state: "open"}`) |

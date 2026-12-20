@@ -1,4 +1,4 @@
-//! Release CRUD on top of the shared [`GitHubClient`]:
+//! Release CRUD on top of the shared `GitHubClient`:
 //!
 //! * `GET /repos/{o}/{r}/releases` — list (paginated);
 //! * `GET /repos/{o}/{r}/releases/latest` — latest published release;

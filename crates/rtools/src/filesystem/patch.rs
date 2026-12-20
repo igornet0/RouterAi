@@ -153,6 +153,46 @@ fn patch_replace(
     Ok((after, Some(count), changed.unsigned_abs()))
 }
 
+/// Detect the dominant line ending of a text file. Empty files and files
+/// without any newline default to LF.
+fn detect_eol(before: &str) -> &'static str {
+    let crlf = before.matches("\r\n").count();
+    if crlf == 0 {
+        return "\n";
+    }
+    let lf = before.matches('\n').count();
+    if crlf * 2 >= lf {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
+/// Split text into lines without their terminators (`\n` or `\r\n`), matching
+/// `str::lines()` semantics for the trailing newline.
+fn split_lines(text: &str) -> Vec<&str> {
+    text.lines().collect()
+}
+
+/// Join `lines` with `eol`, preserving whether the original text ended with a
+/// newline. An empty result stays empty (deleting every line yields "").
+fn join_lines(lines: &[String], eol: &str, trailing_newline: bool) -> String {
+    if lines.is_empty() {
+        return String::new();
+    }
+    let mut out = lines.join(eol);
+    if trailing_newline {
+        out.push_str(eol);
+    }
+    out
+}
+
+/// Split inserted/replacement content into lines (any `\n` / `\r\n` input),
+/// so joining with the target file's EOL yields a consistent file.
+fn split_new_content(new: &str) -> Vec<String> {
+    new.lines().map(|l| l.to_string()).collect()
+}
+
 fn patch_line_range(
     before: &str,
     options: &FsPatchOptions,
@@ -170,7 +210,7 @@ fn patch_line_range(
     if start == 0 || end < start {
         return Err(FsError::InvalidArgument("invalid line range".into()));
     }
-    let lines: Vec<&str> = before.lines().collect();
+    let lines = split_lines(before);
     let total = lines.len() as u64;
     if start > total {
         return Err(FsError::InvalidArgument(format!(
@@ -178,16 +218,12 @@ fn patch_line_range(
         )));
     }
     let end = end.min(total);
+    let eol = detect_eol(before);
     let mut result: Vec<String> = Vec::new();
     result.extend(lines[..(start - 1) as usize].iter().map(|s| s.to_string()));
-    for l in new.lines() {
-        result.push(l.to_string());
-    }
+    result.extend(split_new_content(new));
     result.extend(lines[end as usize..].iter().map(|s| s.to_string()));
-    let mut after = result.join("\n");
-    if before.ends_with('\n') {
-        after.push('\n');
-    }
+    let after = join_lines(&result, eol, before.ends_with('\n'));
     Ok((after, None, end - start + 1))
 }
 
@@ -199,8 +235,11 @@ fn patch_insert(
     let new = options.new_content.as_deref().ok_or_else(|| {
         FsError::InvalidArgument("new_content is required for insert mode".into())
     })?;
-    let lines: Vec<&str> = before.lines().collect();
+    let lines = split_lines(before);
     let total = lines.len();
+    // BUG-02: `idx` is the insertion index in `0..=total`. Inserting *after*
+    // the last line of a file (including an empty file, where line 1 is the
+    // virtual end) yields `idx == total`, which must be a valid slice bound.
     let idx = if let Some(line) = options.line {
         let line = line as usize;
         if line == 0 || line > total + 1 {
@@ -239,16 +278,13 @@ fn patch_insert(
             "either line or anchor is required for insert mode".into(),
         ));
     };
+    let idx = idx.min(total);
+    let eol = detect_eol(before);
     let mut result: Vec<String> = Vec::new();
     result.extend(lines[..idx].iter().map(|s| s.to_string()));
-    for l in new.lines() {
-        result.push(l.to_string());
-    }
+    result.extend(split_new_content(new));
     result.extend(lines[idx..].iter().map(|s| s.to_string()));
-    let mut after = result.join("\n");
-    if before.ends_with('\n') {
-        after.push('\n');
-    }
+    let after = join_lines(&result, eol, before.ends_with('\n'));
     let changed = new.lines().count() as u64;
     Ok((after, None, changed))
 }
@@ -267,7 +303,7 @@ fn patch_delete(
     if start == 0 || end < start {
         return Err(FsError::InvalidArgument("invalid line range".into()));
     }
-    let lines: Vec<&str> = before.lines().collect();
+    let lines = split_lines(before);
     let total = lines.len() as u64;
     if start > total {
         return Err(FsError::InvalidArgument(format!(
@@ -275,13 +311,11 @@ fn patch_delete(
         )));
     }
     let end = end.min(total);
+    let eol = detect_eol(before);
     let mut result: Vec<String> = Vec::new();
     result.extend(lines[..(start - 1) as usize].iter().map(|s| s.to_string()));
     result.extend(lines[end as usize..].iter().map(|s| s.to_string()));
-    let mut after = result.join("\n");
-    if before.ends_with('\n') {
-        after.push('\n');
-    }
+    let after = join_lines(&result, eol, before.ends_with('\n'));
     Ok((after, None, end - start + 1))
 }
 

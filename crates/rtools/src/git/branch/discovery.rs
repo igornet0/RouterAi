@@ -9,7 +9,7 @@ use crate::git::cli_backend::run_git;
 use crate::git::error::GitError;
 
 use super::config::{BranchConfig, BranchPolicy, BRANCH_CONFIG_PATH};
-use super::manifest::{load_manifest, BranchManifest};
+use super::manifest::{load_effective_manifest, load_manifest, BranchManifest};
 
 /// Summary row for `rtools git branch list`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,6 +43,35 @@ pub(crate) fn list_branches(
         Backend::Libgit2(repo) => list_libgit2(repo, include_remote),
         Backend::Cli { toplevel } => list_cli(toplevel, include_remote),
     }
+}
+
+/// List branches using the effective manifest of the checked-out branch
+/// (committed tree overlaid with the index, never untracked files) so a
+/// freshly staged policy edit is reflected immediately.
+pub(crate) fn list_branches_effective(
+    backend: &Backend,
+    toplevel: &std::path::Path,
+    include_remote: bool,
+) -> Result<BranchListReport, GitError> {
+    let mut report = list_branches(backend, include_remote)?;
+    let Some(current) = report.current.clone() else {
+        return Ok(report);
+    };
+    for b in &mut report.branches {
+        if !b.is_remote && b.name == current {
+            let manifest = load_effective_manifest(backend, toplevel, &current)?;
+            *b = branch_info(&current, true, &manifest);
+        }
+    }
+    Ok(report)
+}
+
+fn manifest_for_branch(
+    backend: &Backend,
+    toplevel: &std::path::Path,
+    branch: &str,
+) -> Result<BranchManifest, GitError> {
+    load_effective_manifest(backend, toplevel, branch)
 }
 
 /// Open the repository that contains `workdir` (a fresh handle for the same
@@ -170,7 +199,7 @@ fn list_cli(
             });
             continue;
         }
-        let manifest = load_manifest(&backend, &name)?;
+        let manifest = manifest_for_branch(&backend, toplevel, &name)?;
         branches.push(branch_info(
             &name,
             current.as_deref() == Some(&name),
@@ -215,7 +244,14 @@ pub struct BranchViewReport {
 
 /// View a single branch's policy and composition.
 pub(crate) fn view_branch(backend: &Backend, branch: &str) -> Result<BranchViewReport, GitError> {
-    let manifest = load_manifest(backend, branch)?;
+    let toplevel = match backend {
+        Backend::Libgit2(repo) => repo.workdir().map(|w| w.to_path_buf()),
+        Backend::Cli { toplevel } => Some(toplevel.clone()),
+    };
+    let manifest = match toplevel {
+        Some(top) => manifest_for_branch(backend, &top, branch)?,
+        None => load_manifest(backend, branch)?,
+    };
     let files = manifest.paths();
     let mut allowed = Vec::new();
     let mut disallowed = Vec::new();

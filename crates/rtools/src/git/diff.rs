@@ -128,9 +128,17 @@ fn finalize(diff: &git2::Diff<'_>, max_bytes: u64) -> Result<GitDiffReport, GitE
         });
     }
 
+    // BUG-07: `git2::DiffLine::origin()` uses `F` for file headers and `H`
+    // for hunk headers (and a space for context), which are libgit2-internal
+    // markers. A real unified diff only prefixes added/removed/context lines
+    // with `+`/`-`/` ` and emits headers verbatim; otherwise `git apply` and
+    // `patch` reject the output (`Fdiff --git ...`, `H@@ ...`).
     let mut patch = String::new();
     diff.print(DiffFormat::Patch, |_d, _h, line| {
-        patch.push(line.origin());
+        let origin = line.origin();
+        if matches!(origin, '+' | '-' | ' ') {
+            patch.push(origin);
+        }
         if let Ok(content) = std::str::from_utf8(line.content()) {
             patch.push_str(content);
         }
@@ -139,7 +147,12 @@ fn finalize(diff: &git2::Diff<'_>, max_bytes: u64) -> Result<GitDiffReport, GitE
 
     let truncated = patch.len() as u64 > max_bytes;
     if truncated {
-        patch.truncate(max_bytes as usize);
+        // Truncate on a char boundary so the string stays valid UTF-8.
+        let mut end = max_bytes as usize;
+        while end > 0 && !patch.is_char_boundary(end) {
+            end -= 1;
+        }
+        patch.truncate(end);
     }
 
     Ok(GitDiffReport {

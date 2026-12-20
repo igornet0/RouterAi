@@ -38,6 +38,11 @@ impl GitHubRepository {
     }
 
     /// Build from a `owner/repo` or `owner/repo.git` string.
+    ///
+    /// Each part must be a valid GitHub owner/repository name:
+    /// `[A-Za-z0-9_.-]+`, and must not be `.` or `..`. This rejects path
+    /// traversal attempts (`../evil`, `a/..`) and whitespace or control
+    /// characters before they reach API paths or logs.
     pub fn parse_slug(slug: &str) -> Result<Self, GitHubError> {
         let trimmed = slug.trim();
         let trimmed = trimmed.strip_prefix("github.com/").unwrap_or(trimmed);
@@ -46,7 +51,7 @@ impl GitHubRepository {
         let mut parts = trimmed.split('/');
         let owner = parts.next().unwrap_or_default();
         let name = parts.next().unwrap_or_default();
-        if parts.next().is_some() || owner.is_empty() || name.is_empty() {
+        if parts.next().is_some() || !is_valid_slug_part(owner) || !is_valid_slug_part(name) {
             return Err(GitHubError::UnsupportedRemote(format!(
                 "invalid repository slug {slug:?}; expected owner/repo"
             )));
@@ -57,6 +62,17 @@ impl GitHubRepository {
             html_url: format!("https://github.com/{owner}/{name}"),
         })
     }
+}
+
+/// Whether `part` is a valid GitHub owner or repository name: non-empty,
+/// only ASCII letters, digits, `_`, `.` and `-`, and not `.` or `..`.
+fn is_valid_slug_part(part: &str) -> bool {
+    !part.is_empty()
+        && part != "."
+        && part != ".."
+        && part
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
 }
 
 /// Parse a GitHub remote URL into `GitHubRepository`.
@@ -309,6 +325,38 @@ mod tests {
         assert!(GitHubRepository::parse_slug("no-slash").is_err());
         assert!(GitHubRepository::parse_slug("a/b/c").is_err());
         assert!(GitHubRepository::parse_slug("/repo").is_err());
+    }
+
+    #[test]
+    fn test_parse_slug_rejects_traversal_and_invalid_chars() {
+        // SEC-02: `..`, `.`, path separators inside a part, whitespace and
+        // special characters are rejected.
+        for bad in [
+            "../evil",
+            "evil/..",
+            "../..",
+            "./repo",
+            "owner/.",
+            "a\\b",
+            "owner/repo name",
+            "own er/repo",
+            "owner/repo?x=1",
+            "owner/repo#frag",
+            "owner/%2e%2e",
+            "owner/..",
+        ] {
+            assert!(
+                GitHubRepository::parse_slug(bad).is_err(),
+                "slug {bad:?} must be rejected"
+            );
+        }
+        // Valid characters still work.
+        for good in ["a/b", "a_b/c-d", "User.Name/repo.git", "github.com/a/b"] {
+            assert!(
+                GitHubRepository::parse_slug(good).is_ok(),
+                "slug {good:?} must be accepted"
+            );
+        }
     }
 
     #[test]

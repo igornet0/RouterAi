@@ -37,8 +37,10 @@ fn init_repo(path: &Path, format: &str) -> bool {
         return false;
     }
     let fmt_arg = format!("--object-format={format}");
+    // Pin the initial branch name: distro git (e.g. Debian) may default to
+    // `master` while the tests create `--base main` / expect `main`.
     let ok = Command::new("git")
-        .args(["init", "-q", &fmt_arg])
+        .args(["init", "-q", "-b", "main", &fmt_arg])
         .arg(path)
         .status()
         .map(|s| s.success())
@@ -289,6 +291,176 @@ macro_rules! sha_suite {
 
                 let l = git_log(&ctx, GitLogOptions::default()).unwrap();
                 assert!(l.commits[0].message.contains("add b"));
+            }
+
+            #[test]
+            fn branch_management_lifecycle() {
+                use rtools::git::branch::management::{self, *};
+                let Some(dir) = setup() else {
+                    return;
+                };
+                write(dir.path(), "a.txt", "hello\n");
+                git_add_all(dir.path());
+                git_commit_msg(dir.path(), "initial");
+                let ctx = ToolContext::new(dir.path()).unwrap();
+                let path = dir.path().to_string_lossy().into_owned();
+                let base = git_log(&ctx, GitLogOptions::default()).unwrap().commits[0]
+                    .hash
+                    .clone();
+                assert_eq!(base.len(), $oid_len);
+
+                // create (with --base <local branch> and --checkout) and
+                // rename must resolve full object ids of the repository's
+                // hash length instead of failing on 64-hex SHA-256 ids.
+                let created = management::create(
+                    &ctx,
+                    CreateOptions {
+                        path: path.clone(),
+                        name: "topic".into(),
+                        base: Some("main".into()),
+                        checkout: true,
+                    },
+                )
+                .unwrap();
+                let ManagementResult::Create(c) = created.result else {
+                    panic!("unexpected create report");
+                };
+                assert_eq!(c.branch, "topic");
+                assert_eq!(c.commit, base);
+                assert!(c.checked_out);
+
+                write(dir.path(), "b.txt", "topic\n");
+                git_add_all(dir.path());
+                git_commit_msg(dir.path(), "topic commit");
+                let topic_commit = git_log(&ctx, GitLogOptions::default()).unwrap().commits[0]
+                    .hash
+                    .clone();
+                assert_eq!(topic_commit.len(), $oid_len);
+
+                let renamed = management::rename(
+                    &ctx,
+                    RenameOptions {
+                        path: path.clone(),
+                        old_name: "topic".into(),
+                        new_name: "topic2".into(),
+                    },
+                )
+                .unwrap();
+                let ManagementResult::Rename(r) = renamed.result else {
+                    panic!("unexpected rename report");
+                };
+                assert_eq!(r.new_name, "topic2");
+                assert_eq!(r.commit, topic_commit);
+
+                // switch back to main
+                let switched = management::checkout(
+                    &ctx,
+                    CheckoutOptions {
+                        path: path.clone(),
+                        name: "main".into(),
+                    },
+                )
+                .unwrap();
+                let ManagementResult::Checkout(ch) = switched.result else {
+                    panic!("unexpected checkout report");
+                };
+                assert_eq!(ch.branch, "main");
+                assert_eq!(ch.commit, base);
+
+                // topic2 is not merged into main: refused without --force
+                let refused = management::delete(
+                    &ctx,
+                    DeleteOptions {
+                        path: path.clone(),
+                        name: "topic2".into(),
+                        remote: None,
+                        force: false,
+                    },
+                );
+                assert!(refused.is_err());
+                let deleted = management::delete(
+                    &ctx,
+                    DeleteOptions {
+                        path: path.clone(),
+                        name: "topic2".into(),
+                        remote: None,
+                        force: true,
+                    },
+                )
+                .unwrap();
+                let ManagementResult::Delete(d) = deleted.result else {
+                    panic!("unexpected delete report");
+                };
+                assert_eq!(d.commit, topic_commit);
+                assert_eq!(d.merged, Some(false));
+            }
+
+            #[test]
+            fn merge_plan_and_apply_use_format_aware_oids() {
+                use rtools::git::branch::management::{self, *};
+                use rtools::git::branch_ops::{apply_merge, merge_plan};
+                let Some(dir) = setup() else {
+                    return;
+                };
+                write(dir.path(), "a.txt", "base\n");
+                std::fs::create_dir_all(dir.path().join(".rtools")).unwrap();
+                write(
+                    dir.path(),
+                    ".rtools/branch.toml",
+                    "[branch]\nname = \"main\"\npolicy = \"managed\"\n\n[paths]\ninclude = [\"**\"]\n",
+                );
+                git_add_all(dir.path());
+                git_commit_msg(dir.path(), "base");
+                let ctx = ToolContext::new(dir.path()).unwrap();
+                let path = dir.path().to_string_lossy().into_owned();
+                let base = git_log(&ctx, GitLogOptions::default()).unwrap().commits[0]
+                    .hash
+                    .clone();
+
+                management::create(
+                    &ctx,
+                    CreateOptions {
+                        path: path.clone(),
+                        name: "feature".into(),
+                        base: Some("main".into()),
+                        checkout: true,
+                    },
+                )
+                .unwrap();
+                write(dir.path(), "feature.txt", "feature\n");
+                git_add_all(dir.path());
+                git_commit_msg(dir.path(), "feature");
+                let feature_commit = git_log(&ctx, GitLogOptions::default()).unwrap().commits[0]
+                    .hash
+                    .clone();
+
+                let plan = merge_plan(&ctx, &path, "feature", "main").unwrap();
+                assert_eq!(plan.analysis, "fast-forward");
+                assert_eq!(plan.merge_base.as_deref(), Some(base.as_str()));
+                assert_eq!(plan.source_commit.as_deref(), Some(feature_commit.as_str()));
+                assert!(plan.mergeable);
+                assert!(plan
+                    .expected_additions
+                    .iter()
+                    .any(|p| p == "feature.txt"));
+
+                management::checkout(
+                    &ctx,
+                    CheckoutOptions {
+                        path: path.clone(),
+                        name: "main".into(),
+                    },
+                )
+                .unwrap();
+                let applied = apply_merge(&ctx, &path, "feature", "main", true).unwrap();
+                assert!(applied.applied);
+                assert!(applied.merge_performed);
+                assert!(!applied.conflicted);
+                assert!(applied.committed);
+                assert_eq!(applied.merge_base.as_deref(), Some(base.as_str()));
+                let log = git_log(&ctx, GitLogOptions::default()).unwrap();
+                assert_eq!(log.commits[0].parents.len(), 2);
+                assert_eq!(log.commits[0].hash.len(), $oid_len);
             }
         }
     };

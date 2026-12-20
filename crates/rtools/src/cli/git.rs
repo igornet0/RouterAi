@@ -457,7 +457,7 @@ pub enum BranchCmd {
     Rename(BranchRenameArgs),
     /// Delete a local or (with --remote) remote branch.
     Delete(BranchDeleteArgs),
-    /// Configure the upstream (<remote>/<branch>) of a local branch.
+    /// Configure the upstream (`<remote>/<branch>`) of a local branch.
     Track(BranchTrackArgs),
     /// Push a local branch to a remote (never forces or overwrites divergence).
     Publish(BranchPublishArgs),
@@ -1736,6 +1736,8 @@ fn merge_cmd(args: GitMergeArgs) -> ExitCode {
     if !report.policy_valid || !report.policy_errors.is_empty() {
         if fmt == ReportFormat::Text {
             print!("{text}");
+        } else {
+            let _ = branch_emit(&report, String::new(), &common, fmt);
         }
         if !common.quiet {
             if report.policy_errors.is_empty() {
@@ -1750,6 +1752,11 @@ fn merge_cmd(args: GitMergeArgs) -> ExitCode {
         return ExitCode::from(2);
     }
     if report.analysis == "missing-source" {
+        if fmt == ReportFormat::Text {
+            print!("{text}");
+        } else {
+            let _ = branch_emit(&report, String::new(), &common, fmt);
+        }
         if !common.quiet {
             eprintln!("error: source branch not found: {}", source);
         }
@@ -1771,9 +1778,15 @@ fn merge_cmd(args: GitMergeArgs) -> ExitCode {
     {
         if fmt == ReportFormat::Text {
             print!("{text}");
-            if !common.quiet {
-                eprintln!("error: working tree is not clean ({} staged, {} unstaged); commit or stash your changes before merging", report.staged.len(), report.unstaged.len());
-            }
+        } else {
+            let _ = branch_emit(&report, String::new(), &common, fmt);
+        }
+        if !common.quiet {
+            eprintln!(
+                "error: working tree is not clean ({} staged, {} unstaged); commit or stash your changes before merging",
+                report.staged.len(),
+                report.unstaged.len()
+            );
         }
         return ExitCode::from(2);
     }
@@ -1785,12 +1798,14 @@ fn merge_cmd(args: GitMergeArgs) -> ExitCode {
     {
         if fmt == ReportFormat::Text {
             print!("{text}");
-            if !common.quiet {
-                eprintln!(
-                    "error: target branch {} is not checked out; check it out before merging",
-                    target
-                );
-            }
+        } else {
+            let _ = branch_emit(&report, String::new(), &common, fmt);
+        }
+        if !common.quiet {
+            eprintln!(
+                "error: target branch {} is not checked out; check it out before merging",
+                target
+            );
         }
         return ExitCode::from(2);
     }
@@ -2435,8 +2450,30 @@ fn branch_sync_cmd(path: &str, args: BranchSyncArgs) -> ExitCode {
     let has_sync_changes = crate::git::branch::comparison::has_sync_changes(&plan);
 
     let text = crate::git::branch::report::BranchReport::plan_text(&plan);
+    // Policy conflicts refuse the operation in both dry-run and apply mode
+    // (the plan is still reported). Dry-run JSON mirrors apply JSON: the plan
+    // JSON goes to stdout and the human plan text to stderr (unless --quiet).
+    if !plan.conflicts.is_empty() {
+        let mut out = text.clone();
+        out.push_str(if args.dry_run || !args.apply {
+            "Policy conflicts would prevent synchronization.\n"
+        } else {
+            "Policy conflicts prevent synchronization.\n"
+        });
+        if fmt == ReportFormat::Json {
+            if !args.common.quiet {
+                eprint!("{text}");
+            }
+            let _ = branch_emit(&plan, String::new(), &args.common, fmt);
+        } else {
+            let _ = branch_emit(&plan, out, &args.common, fmt);
+        }
+        return ExitCode::from(2);
+    }
     if args.dry_run || !args.apply {
-        // Dry-run is the default: never mutate without `--apply`.
+        // Dry-run is the default: never mutate without `--apply`. Policy
+        // conflicts (including an invalid or staged-corrupt target policy) are
+        // reflected in the reported exit code so callers can refuse early.
         let mut out = text.clone();
         out.push_str("Dry-run: completed\nUse --apply to execute synchronization.\n");
         if !dirty.is_clean() {
@@ -2451,12 +2488,6 @@ fn branch_sync_cmd(path: &str, args: BranchSyncArgs) -> ExitCode {
     }
 
     // Apply path: explicit confirmation first.
-    if !plan.conflicts.is_empty() {
-        let mut out = text;
-        out.push_str("Policy conflicts prevent synchronization.\n");
-        print!("{out}");
-        return ExitCode::from(2);
-    }
     // A non-checked-out target cannot be materialized in the working tree;
     // refuse before prompting when there is anything to apply.
     if !args.force {
@@ -2478,14 +2509,27 @@ fn branch_sync_cmd(path: &str, args: BranchSyncArgs) -> ExitCode {
         }
     }
     if has_sync_changes && !args.force && !dirty.is_clean() {
-        let mut out = text;
-        out.push_str(&format!(
-            "Working tree is not clean ({} staged, {} unstaged, {} untracked); commit/stash or use --force.\n",
+        let msg = format!(
+            "working tree is not clean ({} staged, {} unstaged, {} untracked); commit/stash or use --force",
             dirty.staged.len(),
             dirty.unstaged.len(),
             dirty.untracked.len()
-        ));
-        print!("{out}");
+        );
+        let mut out = text.clone();
+        out.push_str(&(msg[..1].to_uppercase() + &msg[1..]));
+        out.push_str(".\n");
+        if fmt == ReportFormat::Json {
+            if !args.common.quiet {
+                eprint!("{text}");
+                eprintln!("error: {msg}");
+            }
+            let _ = branch_emit(&plan, String::new(), &args.common, fmt);
+        } else {
+            if !args.common.quiet {
+                eprintln!("error: {msg}");
+            }
+            let _ = branch_emit(&plan, out, &args.common, fmt);
+        }
         return ExitCode::from(2);
     }
     if !has_sync_changes {
@@ -2549,11 +2593,19 @@ fn branch_sync_fail(
     fmt: ReportFormat,
     err: &crate::git::error::GitError,
 ) -> ExitCode {
-    if fmt == ReportFormat::Text && !common.quiet {
-        eprint!("{plan_text}");
-    }
     if !common.quiet {
+        if fmt == ReportFormat::Text {
+            eprint!("{plan_text}");
+        }
         eprintln!("error: {err}");
+    }
+    if fmt == ReportFormat::Json {
+        // Keep JSON mode parseable: a refusal is a structured error object on
+        // stdout (same shape as the branch-management errors).
+        let payload = crate::git::branch::management::ManagementError::from_error("sync", err);
+        if let Ok(s) = serde_json::to_string(&payload) {
+            println!("{s}");
+        }
     }
     ExitCode::from(2)
 }

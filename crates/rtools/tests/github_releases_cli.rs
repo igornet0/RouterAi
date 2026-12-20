@@ -53,6 +53,20 @@ fn run_release(server: &MockServer, args: &[&str]) -> std::process::Output {
     run_rtools(&full, Some(&server.uri()), Some("acme/widgets"))
 }
 
+/// Run `rtools git release <args> ... --workspace <dir>` so workspace-relative
+/// `--output`/`--notes-file` paths resolve inside an isolated temp directory.
+fn run_release_in(
+    workspace: &std::path::Path,
+    server: &MockServer,
+    args: &[&str],
+) -> std::process::Output {
+    let mut full = vec!["git", "release"];
+    full.extend_from_slice(args);
+    let ws = workspace.to_str().unwrap();
+    full.extend_from_slice(&["--workspace", ws]);
+    run_rtools(&full, Some(&server.uri()), Some("acme/widgets"))
+}
+
 fn stdout(out: &std::process::Output) -> String {
     String::from_utf8_lossy(&out.stdout).to_string()
 }
@@ -677,7 +691,6 @@ async fn release_create_with_notes_file_sends_expected_payload() {
     let dir = tempfile::tempdir().unwrap();
     let changelog = dir.path().join("CHANGELOG.md");
     std::fs::write(&changelog, "# DataCode v2.5.0\n\n- stuff\n").unwrap();
-    let changelog_str = changelog.to_str().unwrap().to_string();
 
     Mock::given(method("POST"))
         .and(path("/repos/acme/widgets/releases"))
@@ -698,7 +711,8 @@ async fn release_create_with_notes_file_sends_expected_payload() {
         .mount(&server)
         .await;
 
-    let out = run_release(
+    let out = run_release_in(
+        dir.path(),
         &server,
         &[
             "create",
@@ -707,7 +721,7 @@ async fn release_create_with_notes_file_sends_expected_payload() {
             "--title",
             "DataCode v2.5.0",
             "--notes-file",
-            &changelog_str,
+            "CHANGELOG.md",
             "--target",
             "main",
         ],
@@ -717,7 +731,8 @@ async fn release_create_with_notes_file_sends_expected_payload() {
     assert!(text.contains("created release v2.5.0"), "{text}");
     assert!(text.contains("PUBLISHED"), "{text}");
 
-    let v = json_out(&run_release(
+    let v = json_out(&run_release_in(
+        dir.path(),
         &server,
         &[
             "create",
@@ -726,7 +741,7 @@ async fn release_create_with_notes_file_sends_expected_payload() {
             "--title",
             "DataCode v2.5.0",
             "--notes-file",
-            &changelog_str,
+            "CHANGELOG.md",
             "--target",
             "main",
             "--json",
@@ -782,7 +797,8 @@ async fn release_create_rejects_generate_notes_with_notes_file_without_http() {
     let notes = dir.path().join("notes.md");
     std::fs::write(&notes, "notes").unwrap();
 
-    let out = run_release(
+    let out = run_release_in(
+        dir.path(),
         &server,
         &[
             "create",
@@ -790,7 +806,7 @@ async fn release_create_rejects_generate_notes_with_notes_file_without_http() {
             "v2.5.0",
             "--generate-notes",
             "--notes-file",
-            notes.to_str().unwrap(),
+            "notes.md",
         ],
     );
     assert_exit(&out, 2);
@@ -808,7 +824,8 @@ async fn release_create_rejects_notes_and_notes_file_together() {
     let dir = tempfile::tempdir().unwrap();
     let notes = dir.path().join("notes.md");
     std::fs::write(&notes, "notes").unwrap();
-    let out = run_release(
+    let out = run_release_in(
+        dir.path(),
         &server,
         &[
             "create",
@@ -817,7 +834,7 @@ async fn release_create_rejects_notes_and_notes_file_together() {
             "--notes",
             "inline",
             "--notes-file",
-            notes.to_str().unwrap(),
+            "notes.md",
         ],
     );
     assert_exit(&out, 2);
@@ -844,6 +861,102 @@ async fn release_create_missing_notes_file_is_exit_2() {
     );
     assert_exit(&out, 2);
     assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn release_paths_outside_workspace_are_rejected() {
+    // SEC-11: `--notes-file`, `--output` (download dir, changelog file) must
+    // stay inside the workspace; nothing is written outside it.
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let outside_notes = outside.path().join("notes.md");
+    std::fs::write(&outside_notes, "notes").unwrap();
+
+    let out = run_release_in(
+        dir.path(),
+        &server,
+        &[
+            "create",
+            "--tag",
+            "v2.5.0",
+            "--notes-file",
+            outside_notes.to_str().unwrap(),
+        ],
+    );
+    assert_exit(&out, 2);
+    assert!(server.received_requests().await.unwrap().is_empty());
+
+    // `upload` reads only inside the workspace.
+    let out = run_release_in(
+        dir.path(),
+        &server,
+        &["upload", "v2.5.0", outside_notes.to_str().unwrap()],
+    );
+    assert_exit(&out, 2);
+    assert!(server.received_requests().await.unwrap().is_empty());
+
+    // `download --output` outside the workspace is a rejected path -> exit 2
+    // (same class as `upload <FILE>` / `--notes-file`); symlink escapes are
+    // rejected too and nothing is written outside.
+    let out = run_release_in(
+        dir.path(),
+        &server,
+        &[
+            "download",
+            "v2.5.0",
+            "--output",
+            outside.path().to_str().unwrap(),
+        ],
+    );
+    assert_exit(&out, 2);
+    assert!(server.received_requests().await.unwrap().is_empty());
+
+    let out = run_release_in(
+        dir.path(),
+        &server,
+        &["download", "v2.5.0", "--output", "../escape"],
+    );
+    assert_exit(&out, 2);
+    assert!(server.received_requests().await.unwrap().is_empty());
+
+    // A symlink inside the workspace pointing outside is refused too.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("link")).unwrap();
+        let out = run_release_in(
+            dir.path(),
+            &server,
+            &["download", "v2.5.0", "--output", "link"],
+        );
+        assert_exit(&out, 2);
+        assert!(
+            stderr(&out).contains("outside workspace"),
+            "{}",
+            stderr(&out)
+        );
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    // `notes generate --output` outside the workspace is refused after the
+    // changelog is computed, without writing anything.
+    mount_notes_inputs(&server).await;
+    let out = run_release_in(
+        dir.path(),
+        &server,
+        &[
+            "notes",
+            "generate",
+            "--from",
+            "v2.4.0",
+            "--to",
+            "v2.5.0",
+            "--output",
+            outside_notes.to_str().unwrap(),
+        ],
+    );
+    assert_exit(&out, 1);
+    assert_eq!(std::fs::read_to_string(&outside_notes).unwrap(), "notes");
 }
 
 #[tokio::test]
@@ -1094,7 +1207,7 @@ async fn release_upload_streams_file_verifies_and_reports_json() {
         .mount(&server)
         .await;
 
-    let out = run_release(&server, &["upload", "v2.5.0", file.to_str().unwrap()]);
+    let out = run_release_in(dir.path(), &server, &["upload", "v2.5.0", "datacode"]);
     assert_ok(&out);
     let text = stdout(&out);
     assert!(text.contains("uploaded datacode"), "{text}");
@@ -1104,9 +1217,10 @@ async fn release_upload_streams_file_verifies_and_reports_json() {
     // Progress goes to stderr, not stdout.
     assert!(stderr(&out).contains("Uploading:"), "{}", stderr(&out));
 
-    let v = json_out(&run_release(
+    let v = json_out(&run_release_in(
+        dir.path(),
         &server,
-        &["upload", "v2.5.0", file.to_str().unwrap(), "--json"],
+        &["upload", "v2.5.0", "datacode", "--json"],
     ));
     assert_eq!(v["ok"], true);
     assert_eq!(v["asset"]["name"], "datacode");
@@ -1144,7 +1258,7 @@ async fn release_upload_conflict_is_exit_2_and_clobber_replaces() {
         .await;
 
     // Without --clobber -> conflict, exit 2, no POST.
-    let out = run_release(&server, &["upload", "v2.5.0", file.to_str().unwrap()]);
+    let out = run_release_in(dir.path(), &server, &["upload", "v2.5.0", "datacode"]);
     assert_exit(&out, 2);
     assert!(stderr(&out).contains("--clobber"), "{}", stderr(&out));
     assert!(server
@@ -1186,15 +1300,10 @@ async fn release_upload_conflict_is_exit_2_and_clobber_replaces() {
         .mount(&server)
         .await;
 
-    let v = json_out(&run_release(
+    let v = json_out(&run_release_in(
+        dir.path(),
         &server,
-        &[
-            "upload",
-            "v2.5.0",
-            file.to_str().unwrap(),
-            "--clobber",
-            "--json",
-        ],
+        &["upload", "v2.5.0", "datacode", "--clobber", "--json"],
     ));
     assert_eq!(v["replaced"], true);
     assert_eq!(v["asset"]["id"], 30);
@@ -1218,15 +1327,10 @@ async fn release_upload_size_limit_is_exit_2_without_post() {
         .mount(&server)
         .await;
 
-    let out = run_release(
+    let out = run_release_in(
+        dir.path(),
         &server,
-        &[
-            "upload",
-            "v2.5.0",
-            file.to_str().unwrap(),
-            "--max-bytes",
-            "10",
-        ],
+        &["upload", "v2.5.0", "big.bin", "--max-bytes", "10"],
     );
     assert_exit(&out, 2);
     assert!(
@@ -1256,9 +1360,32 @@ async fn release_upload_missing_local_file_is_exit_2() {
         )))
         .mount(&server)
         .await;
-    let out = run_release(&server, &["upload", "v2.5.0", "/no/such/file.bin"]);
+    // A missing file inside the workspace is reported as not found (exit 2).
+    let dir = tempfile::tempdir().unwrap();
+    let out = run_release_in(
+        dir.path(),
+        &server,
+        &["upload", "v2.5.0", "no-such-file.bin"],
+    );
     assert_exit(&out, 2);
-    assert!(stderr(&out).contains("cannot read"), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("path not found") || stderr(&out).contains("cannot read"),
+        "{}",
+        stderr(&out)
+    );
+    // An absolute path outside the workspace is rejected before any HTTP.
+    let out = run_release_in(
+        dir.path(),
+        &server,
+        &["upload", "v2.5.0", "/no/such/file.bin"],
+    );
+    assert_exit(&out, 2);
+    assert!(
+        stderr(&out).contains("outside workspace") || stderr(&out).contains("path not found"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -1298,9 +1425,10 @@ async fn release_download_verifies_and_keeps_original_names() {
         .mount(&server)
         .await;
 
-    let out = run_release(
+    let out = run_release_in(
+        dir.path(),
         &server,
-        &["download", "v2.5.0", "--output", out_dir.to_str().unwrap()],
+        &["download", "v2.5.0", "--output", "downloads"],
     );
     assert_ok(&out);
     let text = stdout(&out);
@@ -1315,15 +1443,10 @@ async fn release_download_verifies_and_keeps_original_names() {
     assert!(!out_dir.join(".datacode.rtools-part").exists());
 
     // Second run skips the existing file.
-    let out = run_release(
+    let out = run_release_in(
+        dir.path(),
         &server,
-        &[
-            "download",
-            "v2.5.0",
-            "--output",
-            out_dir.to_str().unwrap(),
-            "--json",
-        ],
+        &["download", "v2.5.0", "--output", "downloads", "--json"],
     );
     let v = json_out(&out);
     assert_eq!(v["count"], 1);
@@ -1363,13 +1486,14 @@ async fn release_download_selects_asset_and_missing_asset_is_exit_2() {
         .mount(&server)
         .await;
 
-    let v = json_out(&run_release(
+    let v = json_out(&run_release_in(
+        dir.path(),
         &server,
         &[
             "download",
             "v2.5.0",
             "--output",
-            out_dir.to_str().unwrap(),
+            "downloads",
             "--asset",
             "checksums.txt",
             "--json",
@@ -1380,13 +1504,14 @@ async fn release_download_selects_asset_and_missing_asset_is_exit_2() {
     assert!(out_dir.join("checksums.txt").exists());
     assert!(!out_dir.join("datacode").exists());
 
-    let out = run_release(
+    let out = run_release_in(
+        dir.path(),
         &server,
         &[
             "download",
             "v2.5.0",
             "--output",
-            out_dir.to_str().unwrap(),
+            "downloads",
             "--asset",
             "nope.bin",
         ],
@@ -1522,7 +1647,8 @@ async fn release_notes_generate_prints_markdown_writes_output_and_json() {
     let dir = tempfile::tempdir().unwrap();
     let out_file = dir.path().join("CHANGELOG.md");
 
-    let out = run_release(
+    let out = run_release_in(
+        dir.path(),
         &server,
         &[
             "notes",
@@ -1534,7 +1660,7 @@ async fn release_notes_generate_prints_markdown_writes_output_and_json() {
             "--title",
             "DataCode",
             "--output",
-            out_file.to_str().unwrap(),
+            "CHANGELOG.md",
         ],
     );
     assert_ok(&out);

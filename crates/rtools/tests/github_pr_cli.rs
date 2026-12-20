@@ -31,6 +31,19 @@ fn run_pr(server: &MockServer, args: &[&str]) -> std::process::Output {
     cmd.output().unwrap()
 }
 
+/// Like [`run_pr`] but with `--workspace <dir>` so workspace-relative
+/// `--body-file` paths resolve inside an isolated temp directory.
+fn run_pr_in(
+    workspace: &std::path::Path,
+    server: &MockServer,
+    args: &[&str],
+) -> std::process::Output {
+    let mut full = args.to_vec();
+    let ws = workspace.to_str().unwrap();
+    full.extend_from_slice(&["--workspace", ws]);
+    run_pr(server, &full)
+}
+
 fn stdout(out: &std::process::Output) -> String {
     String::from_utf8_lossy(&out.stdout).to_string()
 }
@@ -589,27 +602,27 @@ async fn cli_create_body_file_and_default_base_from_repo() {
         .mount(&server)
         .await;
 
-    let dir = std::env::temp_dir().join(format!("rtools-pr-cli-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let body_file = dir.join("body.md");
+    let dir = tempfile::tempdir().unwrap();
+    let body_file = dir.path().join("body.md");
     std::fs::write(&body_file, "Body from a file.\n").unwrap();
-    let out = run_pr(
+    let out = run_pr_in(
+        dir.path(),
         &server,
         &[
             "create",
             "--title",
             "From file",
             "--body-file",
-            body_file.to_str().unwrap(),
+            "body.md",
             "--head",
             "feature/x",
             "--json",
         ],
     );
+    assert_ok(&out);
     let v = json_out(&out);
     assert_eq!(v["pull_request"]["number"], 7);
     assert_eq!(v["pull_request"]["base"], "dev"); // fixture base, but request used trunk
-    let _ = std::fs::remove_file(&body_file);
     let reqs = server.received_requests().await.unwrap();
     let post = reqs
         .iter()
@@ -1522,4 +1535,29 @@ async fn cli_merge_409_conflict_and_missing_token() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+}
+
+#[tokio::test]
+async fn cli_body_file_outside_workspace_is_rejected() {
+    // SEC-11: `--body-file` must stay inside the workspace.
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let outside_file = outside.path().join("body.md");
+    std::fs::write(&outside_file, "secret body").unwrap();
+    let out = run_pr_in(
+        dir.path(),
+        &server,
+        &[
+            "create",
+            "--title",
+            "Outside",
+            "--body-file",
+            outside_file.to_str().unwrap(),
+            "--head",
+            "feature/x",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(server.received_requests().await.unwrap().is_empty());
 }

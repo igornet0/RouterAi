@@ -4,6 +4,7 @@ Usage: rtools git actions [OPTIONS] <COMMAND>
 
 Commands:
   workflows  List repository workflows (ID, name, YAML path, state, triggers, last activity)
+  list       FEATURE-03: short alias for `actions workflows` (lists repository workflows)
   workflow   Manage a single workflow: `list`, `view`, `enable`, `disable`
   runs       List workflow runs with filters
   run        Manage a workflow run: `view`, `rerun`, `rerun-failed`, `cancel`, `delete`, `trigger`

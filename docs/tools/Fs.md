@@ -241,6 +241,15 @@ rtools fs delete missing.txt --missing-ok
 
 ---
 
+## `rtools fs search` (CLI, FEATURE-02, deprecated)
+
+`rtools fs search <PATTERN>` — **устаревший алиас** `rtools search text <PATTERN>`
+(`SearchCmd::Text`): принимает те же флаги (`--workspace`, `--include`, `-I/--exclude`,
+`--max-results`, `--context-before`, `--context-after`, `--format text|json`, `--pretty`,
+`--quiet`) и даёт тот же вывод. В stderr печатается
+`warning: `rtools fs search` is deprecated; use `rtools search text`` (подавляется
+`--quiet`). Agent tool для него нет. См. [`Search.md`](./Search.md).
+
 ## Exit codes
 
 Те же, что для всех `rtools`-инструментов: `0` успех, `1` runtime, `2` usage. `fs.read` с UTF-16 BOM — `1` (runtime); `fs.read` без `path` — `2` (usage, clap).

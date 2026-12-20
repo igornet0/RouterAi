@@ -29,6 +29,19 @@ fn run_issue(server: &MockServer, args: &[&str]) -> std::process::Output {
     cmd.output().unwrap()
 }
 
+/// Like [`run_issue`] but with `--workspace <dir>` so workspace-relative
+/// `--body-file`/`--file` paths resolve inside an isolated temp directory.
+fn run_issue_in(
+    workspace: &std::path::Path,
+    server: &MockServer,
+    args: &[&str],
+) -> std::process::Output {
+    let mut full = args.to_vec();
+    let ws = workspace.to_str().unwrap();
+    full.extend_from_slice(&["--workspace", ws]);
+    run_issue(server, &full)
+}
+
 async fn mount_list_empty(server: &MockServer) {
     Mock::given(method("GET"))
         .and(path("/repos/acme/widgets/issues"))
@@ -334,14 +347,15 @@ async fn cli_create_body_file_and_milestone_and_labels() {
         .respond_with(ResponseTemplate::new(201).set_body_json(issue_json(21, "open", "With file")))
         .mount(&server)
         .await;
-    let out = run_issue(
+    let out = run_issue_in(
+        dir.path(),
         &server,
         &[
             "create",
             "--title",
             "With file",
             "--body-file",
-            body_file.to_str().unwrap(),
+            "body.md",
             "--labels",
             "bug,docs",
             "--assignees",
@@ -617,8 +631,10 @@ async fn cli_label_unlabel_assign_unassign_text_output() {
         .respond_with(ResponseTemplate::new(200).set_body_json(labeled))
         .mount(&server)
         .await;
+    // BUG-13: `issue unlabel` removes the label from the issue, not from the
+    // repository. The mock only accepts the issue-scoped delete path.
     Mock::given(method("DELETE"))
-        .and(path("/repos/acme/widgets/labels/bug"))
+        .and(path("/repos/acme/widgets/issues/2/labels/bug"))
         .respond_with(ResponseTemplate::new(204))
         .mount(&server)
         .await;
@@ -1002,6 +1018,37 @@ async fn cli_github_check_invalid_token_reports_error_and_exit_one() {
 }
 
 #[tokio::test]
+async fn cli_github_check_malformed_explicit_repo_is_rejected() {
+    // An explicit `--repo` that is not `owner/repo` must be a usage error
+    // (exit 2), not silently treated as "no repository requested".
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+
+    let out = run_git(
+        Some(&server.uri()),
+        &["github", "check", "--repo", "not-a-repo", "--json"],
+        None,
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        out.stdout.is_empty(),
+        "stdout={}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("error:"), "{stderr}");
+    let requests = server.received_requests().await.unwrap();
+    assert!(
+        requests.is_empty(),
+        "no API request expected for malformed --repo"
+    );
+}
+
+#[tokio::test]
 async fn cli_github_check_missing_token_is_unauthenticated_public_mode() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -1370,15 +1417,58 @@ async fn cli_comment_flag_and_file_forms() {
     let dir = tempfile::TempDir::new().unwrap();
     let file = dir.path().join("comment.md");
     std::fs::write(&file, "Fixed in latest commit\n\n- item 1\n- item 2").unwrap();
-    let out = run_issue(
+    let out = run_issue_in(
+        dir.path(),
         &file_server,
-        &["comment", "15", "--file", file.to_str().unwrap()],
+        &["comment", "15", "--file", "comment.md"],
     );
     assert!(
         out.status.success(),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+#[tokio::test]
+async fn cli_body_file_outside_workspace_is_rejected() {
+    // SEC-11: `--body-file` and `--file` must stay inside the workspace.
+    let server = MockServer::start().await;
+    let dir = tempfile::TempDir::new().unwrap();
+    let outside = tempfile::TempDir::new().unwrap();
+    let outside_file = outside.path().join("body.md");
+    std::fs::write(&outside_file, "secret body").unwrap();
+
+    let out = run_issue_in(
+        dir.path(),
+        &server,
+        &[
+            "create",
+            "--title",
+            "Outside",
+            "--body-file",
+            outside_file.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
+
+    let out = run_issue_in(
+        dir.path(),
+        &server,
+        &["comment", "15", "--file", "../escape.md"],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
 }
 
 #[tokio::test]

@@ -128,11 +128,23 @@ fn git_ok(ws: &Path, args: &[&str]) -> String {
 /// CI configuration where every built-in stage is disabled and only the
 /// listed custom stages (each with a cheap shell command) are enabled.
 fn custom_ci(stages: &str, fail_fast: bool, offline: bool) -> String {
+    custom_ci_with_timeout(stages, fail_fast, offline, None)
+}
+
+fn custom_ci_with_timeout(
+    stages: &str,
+    fail_fast: bool,
+    offline: bool,
+    stage_timeout_seconds: Option<u64>,
+) -> String {
+    let timeout_line = stage_timeout_seconds
+        .map(|t| format!("stage_timeout_seconds = {t}\n"))
+        .unwrap_or_default();
     format!(
         r#"[ci]
 version = 1
 fail_fast = {fail_fast}
-
+{timeout_line}
 [ci.environment]
 offline = {offline}
 
@@ -1606,4 +1618,93 @@ fn merge_without_ci_has_no_ci_fields_set() {
     assert_eq!(j["ci_report"], serde_json::Value::Null);
     assert!(!ws.join(".rtools/ci/runs").exists());
     let _ = repo;
+}
+
+// ---- BUG-08 / SEC-09: stage timeout (process-tree kill) and env scrubbing ----
+
+#[test]
+fn test_ci_stage_timeout_kills_process_tree() {
+    // BUG-08: a stage that hangs (and leaves a background grandchild holding
+    // stdout) must be killed together with its process tree after the
+    // configured timeout; the stage is `failed` and the run finishes.
+    let (dir, repo) = basic_repo();
+    let ws = dir.path();
+    write(
+        ws,
+        ".github/ci.toml",
+        &custom_ci_with_timeout(
+            r#"[stages.hang]
+command = "sleep 60 & echo $! > bg.pid; wait"
+"#,
+            false,
+            false,
+            Some(1),
+        ),
+    );
+    commit_all(&repo, "ci config");
+    let started = Instant::now();
+    let out = run(ws, &["git", "ci", "run", "hang", "--json"]);
+    let elapsed = started.elapsed();
+    assert_eq!(code(&out), 1, "stderr: {}", stderr(&out));
+    assert!(
+        elapsed < Duration::from_secs(20),
+        "stage timeout not enforced: took {elapsed:?}"
+    );
+    let j = json(&out);
+    let stages = j["stages"].as_array().unwrap();
+    let st = stages.iter().find(|s| s["name"] == "hang").unwrap();
+    assert_eq!(st["status"], "failed", "{st}");
+    assert_eq!(st["timed_out"], true, "{st}");
+    assert!(
+        st["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e.as_str().unwrap_or("").contains("timed out")),
+        "expected timeout error: {st}"
+    );
+    // The background grandchild must not survive the stage timeout.
+    if let Ok(pid_text) = fs::read_to_string(ws.join("bg.pid")) {
+        if let Ok(pid) = pid_text.trim().parse::<u32>() {
+            let alive = Command::new("kill")
+                .args(["-0", &pid.to_string()])
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false);
+            assert!(!alive, "grandchild process {pid} survived stage timeout");
+        }
+    }
+    let _ = repo;
+}
+
+#[test]
+fn test_ci_stage_env_scrubs_secrets() {
+    // SEC-09: credential-like variables from the parent environment are not
+    // passed to stage commands; ordinary variables and RTOOLS_CI* are.
+    let (dir, _repo) = ci_repo(
+        r#"[stages.envcheck]
+command = "printf '%s|%s|%s|%s' \"${MY_PASSWORD:-unset}\" \"${RT_CI_API_TOKEN:-unset}\" \"${RT_CI_PLAIN:-unset}\" \"${RTOOLS_CI:-unset}\""
+"#,
+    );
+    let ws = dir.path();
+    let out = Command::new(bin())
+        .args(["git", "ci", "run", "envcheck", "--json"])
+        .arg("--workspace")
+        .arg(ws)
+        .current_dir(ws)
+        .env("MY_PASSWORD", "hunter2")
+        .env("RT_CI_API_TOKEN", "tok-123")
+        .env("RT_CI_PLAIN", "visible")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let j = json(&out);
+    let stages = j["stages"].as_array().unwrap();
+    let st = stages.iter().find(|s| s["name"] == "envcheck").unwrap();
+    assert_eq!(st["status"], "passed", "{st}");
+    assert_eq!(
+        st["stdout"], "unset|unset|visible|1",
+        "secret env leaked into CI stage: {}",
+        st["stdout"]
+    );
 }

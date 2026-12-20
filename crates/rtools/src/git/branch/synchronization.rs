@@ -100,6 +100,10 @@ impl BranchSynchronizer {
         plan: &SyncPlan,
         options: &ApplyOptions,
     ) -> Result<SyncResult, GitError> {
+        // Serialize mutating operations on the same repository: two concurrent
+        // `sync --apply` runs would otherwise interleave working-tree writes
+        // and `git add`, failing on the index lock or leaving a mixed stage.
+        let _guard = repo_lock(toplevel)?;
         let dirty = BranchSafety::dirty_state(backend, toplevel)?;
         Self::safety_check(plan, &dirty, options.force)?;
 
@@ -427,6 +431,82 @@ fn read_blob_by_oid(backend: &Backend, toplevel: &Path, oid: &str) -> Result<Vec
     }
 }
 
+/// Process-wide fallback mutex, used only when the advisory lock file in
+/// `.git` cannot be created (read-only `.git`, exotic filesystem).
+static FALLBACK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Advisory repository lock stored in `.git/rtools-branch.lock` (empty file,
+/// next to Git's own `index.lock`).
+///
+/// Cross-process contention uses atomic `create_new` on the `.lock` file —
+/// exactly the mechanism Git itself uses for `index.lock`. The guard removes
+/// the lock file on drop; a crash leaves a stale file that the next caller
+/// steals after [`REPO_LOCK_STALE_AFTER`]. An in-process mutex serializes
+/// callers as well, so two threads in one process (and the fallback path when
+/// `.git` is not writable) never race.
+const REPO_LOCK_STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(120);
+
+type RepoGuard = std::sync::MutexGuard<'static, ()>;
+
+struct RepoLock {
+    path: Option<std::path::PathBuf>,
+    _guard: RepoGuard,
+}
+
+fn repo_lock(toplevel: &Path) -> Result<RepoLock, GitError> {
+    let guard = FALLBACK_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let git_dir = crate::git::cli_backend::run_git(toplevel, &["rev-parse", "--git-dir"])
+        .ok()
+        .map(|b| String::from_utf8_lossy(&b).trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .map(|p| if p.is_absolute() { p } else { toplevel.join(p) })
+        .unwrap_or_else(|| toplevel.join(".git"));
+    let lock_path = git_dir.join("rtools-branch.lock");
+    let deadline = std::time::Instant::now() + REPO_LOCK_STALE_AFTER;
+    loop {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock_path)
+        {
+            Ok(_file) => {
+                return Ok(RepoLock {
+                    path: Some(lock_path),
+                    _guard: guard,
+                });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                // Steal a stale lock left by a crashed process.
+                if let Ok(meta) = std::fs::metadata(&lock_path) {
+                    if meta
+                        .modified()
+                        .ok()
+                        .and_then(|m| m.elapsed().ok())
+                        .is_some_and(|age| age > REPO_LOCK_STALE_AFTER)
+                    {
+                        let _ = std::fs::remove_file(&lock_path);
+                        continue;
+                    }
+                }
+                if std::time::Instant::now() >= deadline {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(_) => break,
+        }
+    }
+    // The git directory is not writable (read-only `.git` or similar): the
+    // in-process mutex still serializes callers.
+    Ok(RepoLock {
+        path: None,
+        _guard: guard,
+    })
+}
+
 fn add_to_index(
     backend: &Backend,
     toplevel: &Path,
@@ -497,6 +577,14 @@ fn prune_empty_dirs(toplevel: &Path, removals: &[&PlannedOperation]) {
             .unwrap_or(false)
         {
             let _ = std::fs::remove_dir(&abs);
+        }
+    }
+}
+
+impl Drop for RepoLock {
+    fn drop(&mut self) {
+        if let Some(path) = self.path.take() {
+            let _ = std::fs::remove_file(path);
         }
     }
 }

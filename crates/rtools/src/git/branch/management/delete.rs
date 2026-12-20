@@ -23,7 +23,8 @@ use crate::git::backend::Backend;
 use crate::git::branch::management::{
     checked_out_in_other_worktree, head_branch, head_commit_exists, is_ancestor, is_detached,
     local_branch_exists, local_branch_oid, parse_oid, remote_branch_oid, require_remote,
-    require_valid_branch_name, run_git_net, upstream_of, ManagementReport, ManagementResult,
+    require_valid_branch_name, run_git_net, upstream_of, CommitOid, ManagementReport,
+    ManagementResult,
 };
 use crate::git::branch::RepoHandle;
 use crate::git::cli_backend::run_git;
@@ -112,7 +113,7 @@ pub fn check_delete(
     let branch_oid = local_branch_oid(&handle, name)?
         .ok_or_else(|| GitError::InvalidArgument(format!("branch not found: {name}")))?;
     let merged = match head_oid(&handle)? {
-        Some(head_oid) => is_ancestor(&handle, branch_oid, head_oid)?,
+        Some(head_oid) => is_ancestor(&handle, &branch_oid, &head_oid)?,
         None => false,
     };
     if !merged && !options.force {
@@ -157,12 +158,14 @@ pub fn delete(ctx: &ToolContext, options: DeleteOptions) -> Result<ManagementRep
     Ok(report)
 }
 
-fn head_oid(handle: &RepoHandle) -> Result<Option<git2::Oid>, GitError> {
+fn head_oid(handle: &RepoHandle) -> Result<Option<CommitOid>, GitError> {
     if !head_commit_exists(handle)? {
         return Ok(None);
     }
     match &handle.backend {
-        Backend::Libgit2(repo) => Ok(Some(repo.head()?.peel_to_commit()?.id())),
+        Backend::Libgit2(repo) => Ok(Some(CommitOid::from_git2(
+            repo.head()?.peel_to_commit()?.id(),
+        ))),
         Backend::Cli { toplevel } => {
             let out = run_git(toplevel, &["rev-parse", "--verify", "HEAD"])?;
             Ok(parse_oid(&String::from_utf8_lossy(&out)))

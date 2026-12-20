@@ -45,7 +45,7 @@ HTTP-клиента нет: используется общий `GitHubClient`, 
 
 ### `release create` и `release edit`
 
-- `--notes-file <FILE>` читает тело из файла (нечитаемый файл — exit 2 без запроса).
+- `--notes-file <FILE>` читает тело из файла (путь относительно `--workspace`; файл вне workspace, абсолютный путь или `..` — exit 2 без запроса; нечитаемый файл — exit 2 без запроса).
   `--notes` и `--notes-file` вместе — exit 2. `--generate-notes` вместе с
   `--notes`/`--notes-file` — exit 2 (GitHub отклоняет такую комбинацию).
 - Тело релиза обрезается по краям (`trim`); пустое тело в запрос не попадает.
@@ -227,7 +227,7 @@ $ rtools git release delete v2.5.0 --yes
 - `release delete`: `{ "repository", "action": "delete", "ok": true, "id", "tag_name", "message"? }` (`ReleaseDeleteJson`);
 - `release assets`: `{ "repository", "tag_name", "release_id", "count", "items": [ReleaseAssetJson...] }` (`ReleaseAssetsJson`);
 - `release upload`: `{ "repository", "tag_name", "ok", "asset", "uploaded_bytes", "content_type", "sha256"?, "size_verified", "digest_verified"?, "replaced", "warnings" }` (`ReleaseUploadJson`);
-- `release download`: `{ "repository", "tag_name", "output_dir", "count", "files": [{ "name", "asset_id", "path", "size", "expected_size", "sha256"?, "digest_verified"?, "skipped" }] }` (`ReleaseDownloadJson`);
+- `release download`: `--output <DIR>` (и путь в `--notes generate --output <FILE>`, и файл для `release upload`) ограничены workspace (`--workspace`, по умолчанию `.`): относительный путь разрешается от корня workspace, абсолютный путь и `..` отклоняются, симлинк, ведущий за пределы workspace, отклоняется; отсутствующие каталоги внутри workspace создаются. `release download`: `{ "repository", "tag_name", "output_dir", "count", "files": [{ "name", "asset_id", "path", "size", "expected_size", "sha256"?, "digest_verified"?, "skipped" }] }` (`ReleaseDownloadJson`);
 - `release asset delete`: `{ "repository", "tag_name", "action": "delete", "ok": true, "asset_id", "name", "message"? }` (`ReleaseAssetDeleteJson`);
 - `release notes generate`: `{ "repository", "from", "to", "title", "categories": [{ "category", "title", "pr"?, "issues", "labels", "authors", "commits" }], "contributors": [{ "login", "contributions" }], "markdown" }` (`ChangelogJson`);
 - `release validate`: `{ "repository", "tag", "checks": [{ "name", "status", "message" }], "ready", "result": "READY"|"NOT READY" }` (`ReleaseValidateJson`).

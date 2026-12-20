@@ -145,6 +145,18 @@ pub struct CiSettings {
     pub version: u32,
     /// Stop the run after the first failed stage.
     pub fail_fast: bool,
+    /// Per-stage wall-clock timeout in seconds (default
+    /// `DEFAULT_STAGE_TIMEOUT_SECONDS`; `0` is rejected). A stage that runs
+    /// longer is killed together with its process tree (BUG-08).
+    #[serde(default = "default_stage_timeout")]
+    pub stage_timeout_seconds: u64,
+}
+
+/// Default per-stage timeout: 10 minutes.
+pub const DEFAULT_STAGE_TIMEOUT_SECONDS: u64 = 600;
+
+fn default_stage_timeout() -> u64 {
+    DEFAULT_STAGE_TIMEOUT_SECONDS
 }
 
 /// `[ci.environment]` section.
@@ -224,6 +236,7 @@ impl Default for CiConfig {
             settings: CiSettings {
                 version: SUPPORTED_CI_FORMAT_VERSION,
                 fail_fast: false,
+                stage_timeout_seconds: DEFAULT_STAGE_TIMEOUT_SECONDS,
             },
             environment: CiEnvironment { offline: false },
             stages,
@@ -274,7 +287,10 @@ impl CiConfig {
             )));
         };
         for key in ci_tbl.keys() {
-            if !matches!(key.as_str(), "version" | "fail_fast" | "environment") {
+            if !matches!(
+                key.as_str(),
+                "version" | "fail_fast" | "environment" | "stage_timeout_seconds"
+            ) {
                 warnings.push(format!("{UNKNOWN_FIELD_WARNING_PREFIX} [ci].{key} ignored"));
             }
         }
@@ -302,6 +318,20 @@ impl CiConfig {
             Some(_) => {
                 return Err(GitError::InvalidArgument(format!(
                     "invalid {GITHUB_CI_CONFIG_PATH}: [ci].fail_fast must be a boolean"
+                )))
+            }
+        };
+        let stage_timeout_seconds = match ci_tbl.get("stage_timeout_seconds") {
+            None => DEFAULT_STAGE_TIMEOUT_SECONDS,
+            Some(toml::Value::Integer(v)) if *v > 0 => *v as u64,
+            Some(toml::Value::Integer(_)) => {
+                return Err(GitError::InvalidArgument(format!(
+                    "invalid {GITHUB_CI_CONFIG_PATH}: [ci].stage_timeout_seconds must be a positive integer"
+                )))
+            }
+            Some(_) => {
+                return Err(GitError::InvalidArgument(format!(
+                    "invalid {GITHUB_CI_CONFIG_PATH}: [ci].stage_timeout_seconds must be an integer"
                 )))
             }
         };
@@ -496,6 +526,7 @@ impl CiConfig {
             settings: CiSettings {
                 version: version as u32,
                 fail_fast,
+                stage_timeout_seconds,
             },
             environment,
             stages,

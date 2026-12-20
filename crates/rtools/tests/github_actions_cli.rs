@@ -32,6 +32,19 @@ fn run_actions(server: &MockServer, args: &[&str]) -> std::process::Output {
     cmd.output().unwrap()
 }
 
+/// Like [`run_actions`] but with `--workspace <dir>` so workspace-relative
+/// `--output`/`--file` paths resolve inside an isolated temp directory.
+fn run_actions_in(
+    workspace: &std::path::Path,
+    server: &MockServer,
+    args: &[&str],
+) -> std::process::Output {
+    let mut full = args.to_vec();
+    let ws = workspace.to_str().unwrap();
+    full.extend_from_slice(&["--workspace", ws]);
+    run_actions(server, &full)
+}
+
 fn stdout(out: &std::process::Output) -> String {
     String::from_utf8_lossy(&out.stdout).to_string()
 }
@@ -242,6 +255,86 @@ async fn cli_workflows_text_and_json() {
     assert!(ptxt.contains("\n  \"items\""), "{ptxt}");
     let pv: Value = serde_json::from_str(&ptxt).unwrap();
     assert_eq!(pv["count"], 2);
+
+    // FEATURE-03: `actions list` is a short alias for `actions workflows`.
+    let out = run_actions(&server, &["list", "--json"]);
+    assert_ok(&out);
+    let v = json_out(&out);
+    assert_eq!(v["repository"], "acme/widgets");
+    assert_eq!(v["count"], 2);
+    assert_eq!(v["items"][0]["name"], "CI");
+}
+
+#[tokio::test]
+async fn cli_workflows_does_not_paginate_per_workflow_last_run() {
+    // GH-1: a workflow that has no run on the most-recent repository runs page
+    // gets one `per_page=1` lookup. That response still carries `rel="next"`
+    // (pointing at the rest of the run history). Listing workflows must read
+    // only the first page and must never walk the whole history.
+    let server = MockServer::start().await;
+    mount_workflow_list(&server).await;
+    mount_workflow_yaml(&server).await;
+    mount_recent_runs(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/widgets/actions/workflows/20/runs"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({
+                    "total_count": 2,
+                    "workflow_runs": [
+                        run_json(200, 20, "Release", "completed", Some("success"), "main", "push", "2026-03-02T10:00:00Z")
+                    ]
+                }))
+                .insert_header(
+                    "Link",
+                    format!(
+                        "<{}/repos/acme/widgets/actions/workflows/20/runs?per_page=1&page=2>; rel=\"next\"",
+                        server.uri()
+                    ),
+                ),
+        )
+        .mount(&server)
+        .await;
+    // A workflow whose latest run lacks timestamps is hydrated by ID once.
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/widgets/actions/runs/200"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(run_json(
+            200,
+            20,
+            "Release",
+            "completed",
+            Some("success"),
+            "main",
+            "push",
+            "2026-03-02T10:00:00Z",
+        )))
+        .mount(&server)
+        .await;
+
+    let out = run_actions(&server, &["workflows", "--json"]);
+    assert_ok(&out);
+    let v = json_out(&out);
+    assert_eq!(v["count"], 2);
+    assert_eq!(v["items"][0]["last_run_id"], 100);
+    assert_eq!(v["items"][1]["last_run_id"], 200);
+    assert_eq!(v["items"][1]["last_run_at"], "2026-03-02T10:00:00Z");
+
+    let reqs = server.received_requests().await.unwrap();
+    let per_workflow: Vec<_> = reqs
+        .iter()
+        .filter(|r| r.url.path() == "/repos/acme/widgets/actions/workflows/20/runs")
+        .collect();
+    assert_eq!(
+        per_workflow.len(),
+        1,
+        "per-workflow runs lookup must read one page only"
+    );
+    assert!(
+        reqs.iter()
+            .all(|r| r.url.path() != "/repos/acme/widgets/actions/runs"
+                || r.url.query().is_some_and(|q| q.contains("per_page=100"))),
+        "recent runs page must not be paginated"
+    );
 }
 
 #[tokio::test]
@@ -695,12 +788,10 @@ async fn cli_job_logs_slice_grep_output_and_expired() {
     let text = stdout(&out);
     assert!(text.contains("     2  line two ERROR here"), "{text}");
 
-    // `--output` saves the returned slice to a file.
-    let dir = std::env::temp_dir().join(format!("rtools-actions-logs-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("job.log");
-    let out = run_actions(
+    // `--output` saves the returned slice to a file inside the workspace.
+    let dir = tempfile::tempdir().unwrap();
+    let out = run_actions_in(
+        dir.path(),
         &server,
         &[
             "job",
@@ -709,17 +800,45 @@ async fn cli_job_logs_slice_grep_output_and_expired() {
             "--grep",
             "ERROR",
             "--output",
-            file.to_str().unwrap(),
+            "logs/job.log",
             "--json",
         ],
     );
+    assert_ok(&out);
     let v = json_out(&out);
-    assert_eq!(v["saved_to"], file.display().to_string());
+    let expected = dir.path().canonicalize().unwrap().join("logs/job.log");
+    assert_eq!(v["saved_to"], expected.display().to_string());
     assert_eq!(
-        std::fs::read_to_string(&file).unwrap(),
+        std::fs::read_to_string(&expected).unwrap(),
         "line two ERROR here\nline four error again"
     );
-    let _ = std::fs::remove_dir_all(&dir);
+
+    // SEC-11: `--output` outside the workspace is rejected.
+    let out = run_actions_in(
+        dir.path(),
+        &server,
+        &["job", "logs", "500", "--output", "../escape.log"],
+    );
+    assert_exit(&out, 1);
+    assert!(
+        stderr(&out).contains("'..' components are not allowed"),
+        "{}",
+        stderr(&out)
+    );
+    let outside =
+        std::env::temp_dir().join(format!("rtools-actions-escape-{}.log", std::process::id()));
+    let out = run_actions_in(
+        dir.path(),
+        &server,
+        &["job", "logs", "500", "--output", outside.to_str().unwrap()],
+    );
+    assert_exit(&out, 1);
+    assert!(
+        stderr(&out).contains("absolute paths are not allowed"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!outside.exists());
 
     // Expired archive (410) is reported, not treated as an error.
     let out = run_actions(&server, &["job", "logs", "502"]);
@@ -1111,23 +1230,16 @@ async fn cli_secrets_list_set_never_echo_value_and_delete() {
     assert_eq!(v["items"][0]["name"], "API_TOKEN");
     assert!(v["items"][0].get("value").is_none());
 
-    let dir = std::env::temp_dir().join(format!("rtools-actions-secret-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let secret_file = dir.join("secret.txt");
+    let dir = tempfile::tempdir().unwrap();
+    let secret_file = dir.path().join("secret.txt");
     let plaintext = "super-secret-value-123";
     std::fs::write(&secret_file, format!("{plaintext}\n")).unwrap();
 
     // Without --yes (non-TTY) → exit 2, value never printed.
-    let out = run_actions(
+    let out = run_actions_in(
+        dir.path(),
         &server,
-        &[
-            "secrets",
-            "set",
-            "API_TOKEN",
-            "--file",
-            secret_file.to_str().unwrap(),
-        ],
+        &["secrets", "set", "API_TOKEN", "--file", "secret.txt"],
     );
     assert_exit(&out, 2);
     let combined = format!("{}{}", stdout(&out), stderr(&out));
@@ -1140,14 +1252,15 @@ async fn cli_secrets_list_set_never_echo_value_and_delete() {
 
     // With --yes the secret is encrypted and uploaded; the value is never
     // echoed back in text or JSON output.
-    let out = run_actions(
+    let out = run_actions_in(
+        dir.path(),
         &server,
         &[
             "secrets",
             "set",
             "API_TOKEN",
             "--file",
-            secret_file.to_str().unwrap(),
+            "secret.txt",
             "--yes",
         ],
     );
@@ -1156,25 +1269,53 @@ async fn cli_secrets_list_set_never_echo_value_and_delete() {
     assert!(!combined.contains(plaintext), "secret leaked: {combined}");
     assert!(stdout(&out).contains("API_TOKEN"), "{}", stdout(&out));
 
-    let out = run_actions(
+    let out = run_actions_in(
+        dir.path(),
         &server,
         &[
             "secrets",
             "set",
             "API_TOKEN",
             "--file",
-            secret_file.to_str().unwrap(),
+            "secret.txt",
             "--yes",
             "--json",
         ],
     );
+    assert_ok(&out);
     let v = json_out(&out);
     assert_eq!(v["ok"], true);
     assert_eq!(v["name"], "API_TOKEN");
     assert!(v.get("value").is_none());
     let combined = format!("{}{}", stdout(&out), stderr(&out));
     assert!(!combined.contains(plaintext), "secret leaked: {combined}");
-    let _ = std::fs::remove_dir_all(&dir);
+
+    // SEC-11: a secret file outside the workspace is rejected before any
+    // confirmation/upload and its content is never echoed.
+    let outside_dir = tempfile::tempdir().unwrap();
+    let outside_file = outside_dir.path().join("outside-secret.txt");
+    std::fs::write(&outside_file, format!("{plaintext}\n")).unwrap();
+    let out = run_actions_in(
+        dir.path(),
+        &server,
+        &[
+            "secrets",
+            "set",
+            "API_TOKEN",
+            "--file",
+            outside_file.to_str().unwrap(),
+            "--yes",
+        ],
+    );
+    // Same exit code as any other unreadable `--file` (usage error, exit 2).
+    assert_exit(&out, 2);
+    let combined = format!("{}{}", stdout(&out), stderr(&out));
+    assert!(!combined.contains(plaintext), "secret leaked: {combined}");
+    assert!(
+        combined.contains("outside workspace")
+            || combined.contains("absolute paths are not allowed"),
+        "{combined}"
+    );
 
     // Delete requires confirmation.
     let out = run_actions(&server, &["secrets", "delete", "API_TOKEN"]);

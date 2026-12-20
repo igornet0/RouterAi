@@ -1,6 +1,6 @@
 //! Deterministic changelog / release notes generator (`release notes generate`).
 //!
-//! Data sources (all through the shared [`GitHubClient`]):
+//! Data sources (all through the shared `GitHubClient`):
 //!   * `GET /repos/{o}/{r}/compare/{from}...{to}` — commits between the two
 //!     refs and (when GitHub computes them) the pull requests merged in that
 //!     range;

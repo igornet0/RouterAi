@@ -101,6 +101,55 @@ pub(crate) fn load_manifest(backend: &Backend, branch: &str) -> Result<BranchMan
     })
 }
 
+/// Effective manifest of `branch` for the current repository state: the
+/// committed Git tree of the branch, overlaid with the index (staged changes
+/// and a staged `.rtools/branch.toml`) when the branch is currently
+/// checked out. Untracked working-tree files never participate, so a dirty
+/// working tree cannot influence validation, listing or plans; a freshly
+/// staged policy edit does take effect.
+pub(crate) fn load_effective_manifest(
+    backend: &Backend,
+    toplevel: &std::path::Path,
+    branch: &str,
+) -> Result<BranchManifest, GitError> {
+    let committed = load_manifest(backend, branch)?;
+    if !is_checked_out(backend, toplevel, branch) {
+        return Ok(committed);
+    }
+    let (raw, config_blob) = match read_index_overlay(backend, toplevel) {
+        Ok(v) => v,
+        Err(_) => return Ok(committed),
+    };
+    let mut manifest = committed.clone();
+    let overlay = index_overlay_diff(&committed, &raw);
+    let mut by_path: std::collections::BTreeMap<String, ManifestFile> = committed
+        .files
+        .iter()
+        .cloned()
+        .map(|f| (f.path.clone(), f))
+        .collect();
+    for (path, entry) in overlay {
+        match entry {
+            Some(f) => {
+                by_path.insert(path, f);
+            }
+            None => {
+                by_path.remove(&path);
+            }
+        }
+    }
+    manifest.files = by_path.into_values().collect();
+    manifest.files.sort_by(|a, b| a.path.cmp(&b.path));
+    if let Some(blob) = config_blob {
+        let (config, config_error) = parse_config_blob(blob);
+        if committed.config != config || committed.config_error != config_error {
+            manifest.config = config;
+            manifest.config_error = config_error;
+        }
+    }
+    Ok(manifest)
+}
+
 /// Read one blob from a branch tree.
 pub(crate) fn read_blob(
     backend: &Backend,

@@ -39,6 +39,7 @@ use crate::git::branch::comparison::collapse_directories;
 use crate::git::branch::config::{
     detect_policy_conflicts, BranchConfig, BranchMatcher, BranchPolicy, BRANCH_CONFIG_PATH,
 };
+use crate::git::branch::management::CommitOid;
 use crate::git::branch::manifest::{is_safe_branch_name, load_manifest, resolve_branch_commit};
 use crate::git::branch::multi_config::{
     effective_policy_for, BranchConfigSet, PolicySource, ResolvedBranchPolicy,
@@ -62,8 +63,8 @@ pub struct MergeRemoval {
     pub origin: String,
 }
 
-/// Pre-merge plan and the outcome of the merge. [`plan_merge`] fills the
-/// plan fields (`applied == false`); [`apply_merge`] additionally fills the
+/// Pre-merge plan and the outcome of the merge. `plan_merge` fills the
+/// plan fields (`applied == false`); `apply_merge` additionally fills the
 /// outcome fields.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MergeReport {
@@ -218,11 +219,11 @@ fn current_branch(repo: &RepoHandle) -> Result<Option<String>, GitError> {
     }
 }
 
-fn oid(text: &str) -> Option<git2::Oid> {
-    git2::Oid::from_str(text.trim()).ok()
+fn oid(text: &str) -> Option<CommitOid> {
+    CommitOid::parse(text)
 }
 
-fn branch_oid(repo: &RepoHandle, branch: &str) -> Option<git2::Oid> {
+fn branch_oid(repo: &RepoHandle, branch: &str) -> Option<CommitOid> {
     let commit = resolve_branch_commit(&repo.backend, branch)
         .ok()
         .flatten()?;
@@ -230,29 +231,35 @@ fn branch_oid(repo: &RepoHandle, branch: &str) -> Option<git2::Oid> {
 }
 
 /// Merge base of two commits (`None` when histories are unrelated).
-fn merge_base(repo: &RepoHandle, a: git2::Oid, b: git2::Oid) -> Option<git2::Oid> {
+fn merge_base(repo: &RepoHandle, a: &CommitOid, b: &CommitOid) -> Option<CommitOid> {
     match &repo.backend {
-        Backend::Libgit2(r) => r.merge_base(a, b).ok(),
+        Backend::Libgit2(r) => r
+            .merge_base(a.to_git2().ok()?, b.to_git2().ok()?)
+            .ok()
+            .map(CommitOid::from_git2),
         Backend::Cli { toplevel } => {
-            let out = run_git(toplevel, &["merge-base", &a.to_string(), &b.to_string()]).ok()?;
+            let out = run_git(toplevel, &["merge-base", a.as_str(), b.as_str()]).ok()?;
             oid(&String::from_utf8_lossy(&out))
         }
     }
 }
 
-fn is_ancestor(repo: &RepoHandle, ancestor: git2::Oid, descendant: git2::Oid) -> bool {
+fn is_ancestor(repo: &RepoHandle, ancestor: &CommitOid, descendant: &CommitOid) -> bool {
     if ancestor == descendant {
         return true;
     }
     match &repo.backend {
-        Backend::Libgit2(r) => r.graph_descendant_of(descendant, ancestor).unwrap_or(false),
+        Backend::Libgit2(r) => match (descendant.to_git2(), ancestor.to_git2()) {
+            (Ok(d), Ok(a)) => r.graph_descendant_of(d, a).unwrap_or(false),
+            _ => false,
+        },
         Backend::Cli { toplevel } => run_git(
             toplevel,
             &[
                 "merge-base",
                 "--is-ancestor",
-                &ancestor.to_string(),
-                &descendant.to_string(),
+                ancestor.as_str(),
+                descendant.as_str(),
             ],
         )
         .is_ok(),
@@ -316,10 +323,10 @@ pub(crate) fn plan_merge(
     report.target_commit = Some(target_oid.to_string());
 
     // Histories: merge base and merge analysis.
-    if is_ancestor(repo, source_oid, target_oid) {
+    if is_ancestor(repo, &source_oid, &target_oid) {
         report.analysis = "up-to-date".into();
         report.merge_base = Some(source_oid.to_string());
-    } else if is_ancestor(repo, target_oid, source_oid) {
+    } else if is_ancestor(repo, &target_oid, &source_oid) {
         report.analysis = "fast-forward".into();
         report.merge_base = Some(target_oid.to_string());
         report.mergeable = true;
@@ -327,7 +334,7 @@ pub(crate) fn plan_merge(
             "source is ahead of target; the merge is still created with --no-ff so the target policy is checked before the merge is finalized"
                 .into(),
         );
-    } else if let Some(base) = merge_base(repo, source_oid, target_oid) {
+    } else if let Some(base) = merge_base(repo, &source_oid, &target_oid) {
         report.analysis = "normal".into();
         report.merge_base = Some(base.to_string());
         report.mergeable = true;

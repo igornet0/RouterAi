@@ -1,6 +1,6 @@
 # `rtools tree`
 
-Scan a directory tree and print per-file statistics: lines (total / non-empty / code / comment / blank), token counts, file sizes, and skip reasons. Available as a CLI (`rtools tree`) and as the `fs.tree` agent tool.
+Scan a directory tree and print per-file statistics: lines (total / non-empty / code / comment / blank), token counts, file sizes, and skip reasons. Available as a CLI (`rtools tree`) and as the `filesystem.tree` agent tool.
 
 ## Usage
 
@@ -21,7 +21,7 @@ rtools tree [OPTIONS] [PATH]
 | `--format <FMT>` | `text` (default) \| `json` \| `csv` \| `ndjson`. |
 | `--summary` | Only statistics — no tree lines. Cannot be combined with `--depth`. |
 | `--hidden` | Include hidden files and directories. |
-| `--no-ignore` | Do not respect `.gitignore` / `.ignore` / global gitignore. |
+| `--no-ignore` | Do not respect `.gitignore` / `.ignore` / `.git/info/exclude` / global gitignore (and ignore files in parent directories of the scan root; see [Ignore sources](#limitations)). |
 | `--follow-links` | Follow symlinks (cycle-safe, confined to the scan root). |
 | `--max-file-size <SIZE>` | Bytes; supports `K`/`M`/`G` (×1024); `0` = unlimited. Default `2M`. |
 | `--max-nodes <N>` | Maximum node count; `0` = unlimited. Default `100000`. |
@@ -137,7 +137,7 @@ Three record kinds, one valid JSON object per line:
 
 ## Agent tool
 
-`fs.tree` (permissions: `FsRead`) accepts the same options as a JSON object:
+`filesystem.tree` (permissions: `FsRead`) accepts the same options as a JSON object:
 
 ```json
 {
@@ -163,6 +163,18 @@ All fields are optional (`additionalProperties: false`). The resolved `path` is 
 - `o200k_base` — GPT-4o family.
 - `approx` — `ceil(chars / 4)`. **Heuristic only**; the report sets `tokenizer.approximate = true` and the text output prefixes the tokenizer name with `approx`. No accuracy claim is made.
 
+### Performance note (PERF-01)
+
+`cl100k_base`/`o200k_base` load their BPE tables and tokenize every file's text; `approx` does not load a table and is a pure character-count fast path. The benchmark on a synthetic flat tree (files filled with repeated text, release build, Apple M4) measured:
+
+| Tree size | `cl100k_base` json | `approx` json | `approx` text |
+|---|---|---|---|
+| 10 000 files (39 MB) | 0.20 s, 38.9 MB RSS | 0.14 s, 14.2 MB RSS | 0.13 s, 14.8 MB RSS |
+| 100 000 files (391 MB) | 7.85 s, 61.8 MB RSS | 7.68 s, 34.3 MB RSS | 6.64 s, 47.3 MB RSS |
+| 1 000 000 files (3.8 GB) | 62.4 s, 274 MB RSS | 55.1 s, 267 MB RSS | 55.6 s, 354 MB RSS |
+
+On large trees the cost is dominated by per-file I/O/syscalls; the memory difference between tokenizers is visible at 10k–100k (the BPE table is ~25 MB). Use `--tokenizer approx` (+ `--summary` for estimates) when the exact GPT token count is not required or the tree is very large; use `--tokenizer cl100k_base` (default) when token counts feed a budget. Note that `--max-nodes` defaults to `100000`: a 1M-file tree is truncated unless `--max-nodes 0` is passed.
+
 ## Statistics semantics
 
 - `total_lines = non_empty_lines + blank_lines`.
@@ -178,7 +190,7 @@ All fields are optional (`additionalProperties: false`). The resolved `path` is 
 - Only **line-prefix** comments are counted (`//`, `#`, `--`, `<!--`, `%`, and `/*` for `/* */` at the start of a line). Block comments (`/* … */`) and inline trailing comments (`code // note`) are classified as code.
 - Comment scanning is best-effort: string literals are not parsed, so a line like `let s = "// not a comment";` is counted as code (correct), but `let s = "/* */";` is also counted as code (also acceptable).
 - UTF-16 BOM files are currently classified as `invalid_utf8`, not decoded.
-- Only `.gitignore` is read; `.ignore`, the global gitignore, and `.git/info/exclude` are not.
+- Ignore sources: `.git/info/exclude`, `.gitignore`, and `.ignore` in every scanned directory, the global gitignore (`core.excludesFile` from `$GIT_CONFIG_GLOBAL` / `~/.gitconfig`, else `$XDG_CONFIG_HOME/git/ignore`, else `~/.config/git/ignore`), and — when the scan root is inside a git repository — ignore files in parent directories up to the repository root. Patterns use gitignore semantics (`!` whitelist, leading `/` anchoring, trailing `/` directory-only, `**`, `[abc]`, `\#`/`\!` escapes); inner files take precedence over outer ones.
 - `FilterMatchedNothing` is emitted by the CLI when a user-supplied `--include` glob matched no files, or a user-supplied `--exclude` regex matched no paths (`excluded_paths == 0`). Default excludes never trigger the warning. Excludes are checked before the hidden/gitignore skips so a pattern such as `\.git` counts as matched even when `.git` would otherwise be hidden.
 - `--max-nodes` uses an approximate node counter (files + skipped files + directories); the exact `omitted_nodes` count may be slightly off on very large trees. The `truncated` flag and the fact of truncation are always correct.
 - Deeply nested trees may exceed the serializer’s stack; use `--summary` or `--depth` for very large repositories.
