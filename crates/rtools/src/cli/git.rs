@@ -416,7 +416,7 @@ fn blame_cmd(args: GitBlameArgs) -> ExitCode {
 
 #[derive(Debug, Args)]
 #[command(
-    after_help = "EXAMPLES:\n  rtools git branch list\n  rtools git branch view dev\n  rtools git branch config --init\n  rtools git branch config discover [--branches dev,main] [--json]\n  rtools git branch config generate [--branches dev,main] [--output .github/branch.toml] [--apply] [--dry-run] [--yes]\n  rtools git branch config import-legacy [--output .github/branch.toml] [--apply] [--yes]\n  rtools git branch config check\n  rtools git branch config show\n  rtools git branch validate\n  rtools git branch diff dev main\n  rtools git branch sync dev main --dry-run\n  rtools git branch sync dev main --apply\n  rtools git branch sync dev main --apply --yes\n  rtools git branch sync dev main --apply --force --yes\n  rtools git branch restore <backup-id>\n  rtools git branch backups\n\nPOLICY CONFIG: `.github/branch.toml` (multi-branch, version 1) takes precedence\nper branch over the legacy `.rtools/branch.toml` stored in the branch tree.\n`config discover|generate|import-legacy` are dry-run by default; writing\nrequires --apply and explicit confirmation (`--yes` in scripts).\n\nSAFETY: sync always computes a plan first; files are removed only after explicit\nconfirmation (type 'yes' in a TTY, or pass --yes). --force applies despite a dirty\nworking tree and requires a second confirmation.\n\nExit codes:\n  0  success\n  1  runtime error (io, git, domain error)\n  2  invalid arguments / unsupported format / validation or policy conflict"
+    after_help = "EXAMPLES:\n  rtools git branch list\n  rtools git branch view dev\n  rtools git branch config --init\n  rtools git branch config discover [--branches dev,main] [--json]\n  rtools git branch config generate [--branches dev,main] [--output .github/branch.toml] [--apply] [--dry-run] [--yes]\n  rtools git branch config import-legacy [--output .github/branch.toml] [--apply] [--yes]\n  rtools git branch config check\n  rtools git branch config show\n  rtools git branch validate\n  rtools git branch diff dev main\n  rtools git branch sync dev main --dry-run\n  rtools git branch sync dev main --apply\n  rtools git branch sync dev main --apply --yes\n  rtools git branch sync dev main --apply --force --yes\n  rtools git branch restore <backup-id>\n  rtools git branch backups\n\nBRANCH MANAGEMENT (real Git operations, policy config untouched):\n  rtools git branch create <name> [--base <branch>] [--checkout]\n  rtools git branch checkout <name | remote/branch>\n  rtools git branch rename <old> <new>\n  rtools git branch delete <name> [--remote <remote>] [--force] [--yes]\n  rtools git branch track <remote>/<branch> [--local <branch>] [--force]\n  rtools git branch track <remote>/<branch> [--local <branch>] [--force]\n  rtools git branch publish <name> [--remote <remote>] [--no-set-upstream]\n\nPOLICY CONFIG: `.github/branch.toml` (multi-branch, version 1) takes precedence\nper branch over the legacy `.rtools/branch.toml` stored in the branch tree.\n`config discover|generate|import-legacy` are dry-run by default; writing\nrequires --apply and explicit confirmation (`--yes` in scripts).\n\nSAFETY: sync always computes a plan first; files are removed only after explicit\nconfirmation (type 'yes' in a TTY, or pass --yes). --force applies despite a dirty\nworking tree and requires a second confirmation. Branch management never\nstashes or discards uncommitted changes, delete refuses the current branch and\nunmerged branches without --force, publish never force-pushes, and no branch\nmanagement command reads or modifies branch policy files.\n\nExit codes:\n  0  success\n  1  runtime error (io, git, network/remote failure)\n  2  invalid arguments / unsupported format / refused operation / validation or policy conflict"
 )]
 pub struct GitBranchArgs {
     /// Repository path (defaults to the workspace root).
@@ -449,6 +449,120 @@ pub enum BranchCmd {
     Restore(BranchRestoreArgs),
     /// List sync backups.
     Backups(BranchBackupsArgs),
+    /// Create a local branch from HEAD or --base (no checkout unless --checkout).
+    Create(BranchCreateArgs),
+    /// Switch the working tree to a local branch or an explicit remote/branch.
+    Checkout(BranchCheckoutArgs),
+    /// Rename a local branch (keeps upstream tracking; remotes unchanged).
+    Rename(BranchRenameArgs),
+    /// Delete a local or (with --remote) remote branch.
+    Delete(BranchDeleteArgs),
+    /// Configure the upstream (<remote>/<branch>) of a local branch.
+    Track(BranchTrackArgs),
+    /// Push a local branch to a remote (never forces or overwrites divergence).
+    Publish(BranchPublishArgs),
+}
+
+#[derive(Debug, Args)]
+#[command(
+    after_help = "Creates a local branch pointing at HEAD (or --base <BRANCH>). Nothing is\nchecked out unless --checkout is given. An existing branch is never overwritten.\n\nEXAMPLES:\n  rtools git branch create feature/x\n  rtools git branch create feature/x --base develop\n  rtools git branch create feature/x --checkout\n\nExit codes: 0 success, 1 runtime error, 2 invalid arguments / refused operation"
+)]
+pub struct BranchCreateArgs {
+    /// Name of the new branch.
+    #[arg(allow_hyphen_values = true)]
+    pub name: String,
+    /// Base branch (local branch or remote-tracking ref like origin/dev); defaults to HEAD.
+    #[arg(long)]
+    pub base: Option<String>,
+    /// Check out the new branch after creating it.
+    #[arg(long)]
+    pub checkout: bool,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+#[derive(Debug, Args)]
+#[command(
+    after_help = "Switches the working tree to a local branch, or to an explicit\n<remote>/<branch> spec (creates a local tracking branch if it does not exist).\nThe working tree must be clean; uncommitted changes are never stashed or\ndiscarded and no forced checkout is performed.\n\nEXAMPLES:\n  rtools git branch checkout dev\n  rtools git branch checkout origin/dev\n\nExit codes: 0 success, 1 runtime error, 2 invalid arguments / refused operation"
+)]
+pub struct BranchCheckoutArgs {
+    /// Local branch name or `<remote>/<branch>` (e.g. origin/dev).
+    #[arg(allow_hyphen_values = true)]
+    pub name: String,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+#[derive(Debug, Args)]
+#[command(
+    after_help = "Renames a local branch and moves its branch.<name>.* configuration\n(upstream tracking is preserved). Remote branches are never renamed.\n\nEXAMPLES:\n  rtools git branch rename old-name new-name\n\nExit codes: 0 success, 1 runtime error, 2 invalid arguments / refused operation"
+)]
+pub struct BranchRenameArgs {
+    /// Existing local branch.
+    #[arg(allow_hyphen_values = true)]
+    pub old_name: String,
+    /// New branch name (must not exist).
+    #[arg(allow_hyphen_values = true)]
+    pub new_name: String,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+#[derive(Debug, Args)]
+#[command(
+    after_help = "Deletes a branch. The current branch is never deleted. By default only a\nbranch fully merged into HEAD is deleted; --force is required for an unmerged\nbranch and asks for a separate confirmation. --remote <REMOTE> deletes the\nbranch on the remote instead of locally. Non-interactive runs require --yes\n(the deletion summary is printed first).\n\nEXAMPLES:\n  rtools git branch delete feature/old\n  rtools git branch delete feature/old --force --yes\n  rtools git branch delete feature/old --remote origin --yes\n\nExit codes: 0 success, 1 runtime error, 2 invalid arguments / refused operation / confirmation required"
+)]
+pub struct BranchDeleteArgs {
+    /// Branch to delete.
+    #[arg(allow_hyphen_values = true)]
+    pub name: String,
+    /// Delete the branch on this remote instead of locally.
+    #[arg(long)]
+    pub remote: Option<String>,
+    /// Delete even when the branch is not fully merged into HEAD.
+    #[arg(long)]
+    pub force: bool,
+    /// Confirm non-interactively (required without a TTY).
+    #[arg(long)]
+    pub yes: bool,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+#[derive(Debug, Args)]
+#[command(
+    after_help = "Configures the upstream of a local branch to <remote>/<branch>. The local\nremote-tracking ref must exist (run `git fetch <remote>` first); nothing is\nmerged, rebased or fetched. Without --local the current branch is used.\n--force replaces an existing, different upstream.\n\nEXAMPLES:\n  rtools git branch track origin/dev\n  rtools git branch track origin/main --local dev\n  rtools git branch track upstream/main --local main --force\n\nExit codes: 0 success, 1 runtime error, 2 invalid arguments / refused operation"
+)]
+pub struct BranchTrackArgs {
+    /// Upstream to track: `<remote>/<branch>`.
+    #[arg(allow_hyphen_values = true)]
+    pub upstream: String,
+    /// Local branch to configure (defaults to the current branch).
+    #[arg(long)]
+    pub local: Option<String>,
+    /// Replace an existing, different upstream.
+    #[arg(long)]
+    pub force: bool,
+    #[command(flatten)]
+    pub common: CommonArgs,
+}
+
+#[derive(Debug, Args)]
+#[command(
+    after_help = "Pushes a local branch to a remote (default: origin) with `git push -u\norigin <branch>`. Never force-pushes. An existing remote branch is only\nfast-forwarded: if the local branch is behind or diverged from the remote\nbranch, nothing is pushed. --no-set-upstream omits -u (the upstream is then\nleft as configured).\n\nEXAMPLES:\n  rtools git branch publish feature/x\n  rtools git branch publish feature/x --remote upstream\n  rtools git branch publish feature/x --no-set-upstream\n\nExit codes: 0 success, 1 runtime/remote error, 2 invalid arguments / refused operation"
+)]
+pub struct BranchPublishArgs {
+    /// Local branch to publish.
+    #[arg(allow_hyphen_values = true)]
+    pub name: String,
+    /// Remote to push to (default: origin).
+    #[arg(long, default_value = "origin")]
+    pub remote: String,
+    /// Do not pass -u (do not configure the upstream).
+    #[arg(long)]
+    pub no_set_upstream: bool,
+    #[command(flatten)]
+    pub common: CommonArgs,
 }
 
 #[derive(Debug, Args)]
@@ -749,7 +863,10 @@ fn branch_cmd(args: GitBranchArgs) -> ExitCode {
     }
     let path = args.path.clone();
     let name_filter = args.name.clone();
-    match args.command.expect("checked above") {
+    let Some(command) = args.command else {
+        return ExitCode::from(2);
+    };
+    match command {
         BranchCmd::List(a) => branch_list_cmd(&path, a, name_filter.as_deref()),
         BranchCmd::View(a) => branch_view_cmd(&path, a),
         BranchCmd::Config(a) => branch_config_cmd(&path, a),
@@ -758,6 +875,12 @@ fn branch_cmd(args: GitBranchArgs) -> ExitCode {
         BranchCmd::Sync(a) => branch_sync_cmd(&path, a),
         BranchCmd::Restore(a) => branch_restore_cmd(&path, a),
         BranchCmd::Backups(a) => branch_backups_cmd(&path, a),
+        BranchCmd::Create(a) => branch_create_cmd(&path, a),
+        BranchCmd::Checkout(a) => branch_checkout_cmd(&path, a),
+        BranchCmd::Rename(a) => branch_rename_cmd(&path, a),
+        BranchCmd::Delete(a) => branch_delete_cmd(&path, a),
+        BranchCmd::Track(a) => branch_track_cmd(&path, a),
+        BranchCmd::Publish(a) => branch_publish_cmd(&path, a),
     }
 }
 
@@ -846,7 +969,32 @@ fn branch_setup(common: &CommonArgs, path: &str) -> Result<(ReportFormat, ToolCo
             return Err(ExitCode::from(1));
         }
     };
-    let _ = path;
+    // The positional/inherited `path` is resolved against the workspace (it
+    // may be absolute, relative or `..`). An explicit path that resolves
+    // outside the workspace is reported as such (exit 2); a relative path
+    // that escapes is reported by the resolver as a tool error. `.` (the
+    // default) always resolves to the workspace root.
+    if !path.is_empty() && path != "." {
+        if let Err(e) = crate::security::WorkspaceSecurity::resolve_existing(&ctx, path) {
+            let git_err = match e {
+                crate::registry::ToolError::PermissionDenied(msg) => {
+                    GitError::OutsideWorkspace(msg)
+                }
+                other => GitError::from(other),
+            };
+            // The operation name is not known at this point (the caller owns
+            // the leaf command); the error is reported with an empty
+            // operation and the same structured contract.
+            if fmt == ReportFormat::Json {
+                let payload =
+                    crate::git::branch::management::ManagementError::from_error("", &git_err);
+                if let Ok(s) = serde_json::to_string(&payload) {
+                    println!("{s}");
+                }
+            }
+            return Err(fail_common(common, &git_err, 1));
+        }
+    }
     Ok((fmt, ctx))
 }
 
@@ -860,8 +1008,17 @@ fn fail_common(common: &CommonArgs, e: &GitError, code: u8) -> ExitCode {
     let code = match e {
         GitError::InvalidArgument(_)
         | GitError::NotFound(_)
+        | GitError::NotARepository(_)
+        | GitError::NotADirectory(_)
+        | GitError::NotAFile(_)
         | GitError::OutsideWorkspace(_)
-        | GitError::PermissionDenied(_) => 2,
+        | GitError::PermissionDenied(_)
+        | GitError::UnsupportedObjectFormat { .. } => 2,
+        GitError::Tool(
+            crate::registry::ToolError::PermissionDenied(_)
+            | crate::registry::ToolError::InvalidArguments(_)
+            | crate::registry::ToolError::NotFound(_),
+        ) => 2,
         _ => code,
     };
     ExitCode::from(code)
@@ -2425,6 +2582,257 @@ fn branch_backups_cmd(path: &str, args: BranchBackupsArgs) -> ExitCode {
     };
     let text = crate::git::branch::report::BranchReport::backups_text(&records);
     branch_emit(&records, text, &args.common, fmt)
+}
+
+// ---------------------------------------------------------------------------
+// Git Branch Management (`rtools git branch create|checkout|rename|delete|
+// track|publish`) — real Git operations, independent of the branch policy
+// configuration (which is managed by `list|view|config|validate|diff|sync|
+// restore|backups` above).
+// ---------------------------------------------------------------------------
+
+/// Emit a structured JSON error on stdout when `--format json` is active and
+/// the same message on stderr (as `error: <message>`) unless `--quiet`,
+/// then map the `GitError` to the exit code (`2` for invalid arguments,
+/// refusals, missing paths and workspace/permission errors; `1` otherwise).
+fn fail_management(
+    common: &CommonArgs,
+    fmt: ReportFormat,
+    operation: &str,
+    e: &GitError,
+) -> ExitCode {
+    if fmt == ReportFormat::Json {
+        let payload = crate::git::branch::management::ManagementError::from_error(operation, e);
+        if let Ok(s) = serde_json::to_string(&payload) {
+            println!("{s}");
+        }
+    }
+    fail_common(common, e, 1)
+}
+
+/// Emit the management report (text or JSON) and return the exit code.
+fn management_emit(
+    report: &crate::git::branch::management::ManagementReport,
+    common: &CommonArgs,
+    fmt: ReportFormat,
+) -> ExitCode {
+    let text = crate::git::branch::management::management_text(report);
+    if fmt == ReportFormat::Json {
+        let rendered = if common.pretty {
+            serde_json::to_string_pretty(report)
+        } else {
+            serde_json::to_string(report)
+        };
+        match rendered {
+            Ok(s) => {
+                println!("{s}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                if !common.quiet {
+                    eprintln!("error: {e}");
+                }
+                ExitCode::from(1)
+            }
+        }
+    } else {
+        print!("{text}");
+        ExitCode::SUCCESS
+    }
+}
+
+fn branch_create_cmd(path: &str, args: BranchCreateArgs) -> ExitCode {
+    let (fmt, ctx) = match branch_setup(&args.common, path) {
+        Ok(v) => v,
+        Err(c) => return c,
+    };
+    let report = match crate::git::branch_ops::create_branch(
+        &ctx,
+        path,
+        &args.name,
+        args.base.as_deref(),
+        args.checkout,
+    ) {
+        Ok(r) => r,
+        Err(e) => return fail_management(&args.common, fmt, "create", &e),
+    };
+    management_emit(&report, &args.common, fmt)
+}
+
+fn branch_checkout_cmd(path: &str, args: BranchCheckoutArgs) -> ExitCode {
+    let (fmt, ctx) = match branch_setup(&args.common, path) {
+        Ok(v) => v,
+        Err(c) => return c,
+    };
+    let report = match crate::git::branch_ops::checkout_branch(&ctx, path, &args.name) {
+        Ok(r) => r,
+        Err(e) => return fail_management(&args.common, fmt, "checkout", &e),
+    };
+    management_emit(&report, &args.common, fmt)
+}
+
+fn branch_rename_cmd(path: &str, args: BranchRenameArgs) -> ExitCode {
+    let (fmt, ctx) = match branch_setup(&args.common, path) {
+        Ok(v) => v,
+        Err(c) => return c,
+    };
+    let report =
+        match crate::git::branch_ops::rename_branch(&ctx, path, &args.old_name, &args.new_name) {
+            Ok(r) => r,
+            Err(e) => return fail_management(&args.common, fmt, "rename", &e),
+        };
+    management_emit(&report, &args.common, fmt)
+}
+
+fn branch_track_cmd(path: &str, args: BranchTrackArgs) -> ExitCode {
+    let (fmt, ctx) = match branch_setup(&args.common, path) {
+        Ok(v) => v,
+        Err(c) => return c,
+    };
+    let report = match crate::git::branch_ops::track_branch(
+        &ctx,
+        path,
+        &args.upstream,
+        args.local.as_deref(),
+        args.force,
+    ) {
+        Ok(r) => r,
+        Err(e) => return fail_management(&args.common, fmt, "track", &e),
+    };
+    management_emit(&report, &args.common, fmt)
+}
+
+fn branch_publish_cmd(path: &str, args: BranchPublishArgs) -> ExitCode {
+    let (fmt, ctx) = match branch_setup(&args.common, path) {
+        Ok(v) => v,
+        Err(c) => return c,
+    };
+    let report = match crate::git::branch_ops::publish_branch(
+        &ctx,
+        path,
+        &args.name,
+        &args.remote,
+        !args.no_set_upstream,
+    ) {
+        Ok(r) => r,
+        Err(e) => return fail_management(&args.common, fmt, "publish", &e),
+    };
+    management_emit(&report, &args.common, fmt)
+}
+
+fn branch_delete_cmd(path: &str, args: BranchDeleteArgs) -> ExitCode {
+    let (fmt, ctx) = match branch_setup(&args.common, path) {
+        Ok(v) => v,
+        Err(c) => return c,
+    };
+    // Validate everything before asking for confirmation so nothing is
+    // refused after the user already confirmed.
+    let report = match crate::git::branch_ops::check_delete_branch(
+        &ctx,
+        path,
+        &args.name,
+        args.remote.as_deref(),
+        args.force,
+    ) {
+        Ok(r) => r,
+        Err(e) => return fail_management(&args.common, fmt, "delete", &e),
+    };
+    let summary = crate::git::branch::management::management_text(&report);
+    let action = match args.remote.as_deref() {
+        Some(remote) => format!("delete remote branch {}/{name}", remote, name = args.name),
+        None => format!("delete local branch {}", args.name),
+    };
+    match crate::cli::actions::confirm_action(&args.common, args.yes, &summary, &action) {
+        Ok(true) => {}
+        Ok(false) => {
+            // Interactive cancellation: nothing was deleted.
+            return ExitCode::SUCCESS;
+        }
+        Err(code) => {
+            // Non-TTY without --yes: emit a structured error in JSON mode.
+            if fmt == ReportFormat::Json {
+                let e = GitError::InvalidArgument(format!(
+                    "confirmation required: {action} requires explicit confirmation: \
+                     re-run with --yes to confirm non-interactively (nothing was changed)"
+                ));
+                let payload =
+                    crate::git::branch::management::ManagementError::from_error("delete", &e);
+                if let Ok(s) = serde_json::to_string(&payload) {
+                    println!("{s}");
+                }
+            }
+            return code;
+        }
+    }
+    // `--force` on an unmerged local branch asks for a second, separate
+    // confirmation (non-merged is reported by `check_delete`'s `merged` field).
+    let unmerged_local = args.remote.is_none()
+        && args.force
+        && matches!(
+            &report.result,
+            crate::git::branch::management::ManagementResult::Delete(d)
+                if d.merged == Some(false)
+        );
+    if unmerged_local {
+        let warning = format!(
+            "WARNING: branch {} is NOT fully merged into HEAD; deleting it with --force may lose commits.\n",
+            args.name
+        );
+        match crate::cli::actions::confirm_action(
+            &args.common,
+            args.yes,
+            &warning,
+            &format!("force-delete the unmerged branch {}", args.name),
+        ) {
+            Ok(true) => {}
+            Ok(false) => {
+                // Interactive cancellation: nothing was deleted.
+                return ExitCode::SUCCESS;
+            }
+            Err(code) => {
+                if fmt == ReportFormat::Json {
+                    let e = GitError::InvalidArgument(format!(
+                        "confirmation required: force-delete the unmerged branch {} requires explicit confirmation (nothing was changed)",
+                        args.name
+                    ));
+                    let payload =
+                        crate::git::branch::management::ManagementError::from_error("delete", &e);
+                    if let Ok(s) = serde_json::to_string(&payload) {
+                        println!("{s}");
+                    }
+                }
+                return code;
+            }
+        }
+    }
+    let result = match crate::git::branch_ops::delete_branch(
+        &ctx,
+        path,
+        &args.name,
+        args.remote.as_deref(),
+        args.force,
+    ) {
+        Ok(r) => r,
+        Err(e) => return fail_management(&args.common, fmt, "delete", &e),
+    };
+    if fmt == ReportFormat::Json {
+        return management_emit(&result, &args.common, fmt);
+    }
+    // Text mode: the summary was already printed before the prompt; add a
+    // confirmation line after the deletion so the user sees the outcome.
+    println!(
+        "Deleted {} branch {}{}",
+        match args.remote.as_deref() {
+            Some(_) => "remote",
+            None => "local",
+        },
+        args.name,
+        args.remote
+            .as_deref()
+            .map(|r| format!(" on remote {r}"))
+            .unwrap_or_default()
+    );
+    ExitCode::SUCCESS
 }
 
 #[derive(Debug, Args)]

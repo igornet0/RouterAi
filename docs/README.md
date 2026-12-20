@@ -53,7 +53,8 @@ One file per domain. Full index and exit codes in `tools/README.md`.
 | [tools/Code.md](tools/Code.md) | `code.diff / analyze / lint / format` |
 | [tools/Project.md](tools/Project.md) | `project.*` |
 | [tools/git/README.md](tools/git/README.md) | документация по инструментам `rtools git` — один файл на инструмент (`status`, `diff`, `log`, `blame`, `branch`, `changes`, `commit`, `github`, `repo`, `issue`, `pr`, `milestone`, `label`, `actions`, `tag`, `release`, `branch-policy`); полный список подключаемых файлов: `tools/git/status.md`, `tools/git/diff.md`, `tools/git/log.md`, `tools/git/blame.md`, `tools/git/branch.md`, `tools/git/branch-policy.md`, `tools/git/changes.md`, `tools/git/commit.md`, `tools/git/github.md`, `tools/git/repo.md`, `tools/git/issue.md`, `tools/git/pr.md`, `tools/git/milestone.md`, `tools/git/label.md`, `tools/git/actions.md`, `tools/git/tag.md`, `tools/git/release.md`, `tools/git/ci.md` |
-| [tools/Git.md](tools/Git.md) | `git.status / diff / log / blame / branch / commit` (and `git changes`); `rtools git github check`, `rtools git repo info/url`, `rtools git issue ...`, `rtools git pr ...`, `rtools git actions ...`, `rtools git milestone ...`, `rtools git label ...`, `rtools git tag ...`, `rtools git release ...` GitHub CLI; `rtools git branch list|view|config|validate|diff|sync|restore|backups` + `config discover|generate|import-legacy|check|show` — Local Branch Management v1.2 + v1.3 (локально, `.github/branch.toml` и legacy `.rtools/branch.toml`); `rtools git merge <source> <target>` — merge с политикой target (локально, без auto-commit/push); `rtools git ci` — локальный CI-движок (`.github/ci.toml`, этапы, план, история, отчёты, интеграция с merge `--ci`) |
+| [tools/git-branch-management.md](tools/git-branch-management.md) | Git Branch Management: `rtools git branch create / checkout / rename / delete / track / publish` — реальные Git-операции с ветками (ref-ы, checkout, upstream, push), отдельно от Branch Policy Management |
+| [tools/Git.md](tools/Git.md) | `git.status / diff / log / blame / branch / commit` (and `git changes`); `rtools git github check`, `rtools git repo info/url`, `rtools git issue ...`, `rtools git pr ...`, `rtools git actions ...`, `rtools git milestone ...`, `rtools git label ...`, `rtools git tag ...`, `rtools git release ...` GitHub CLI; `rtools git branch list|view|config|validate|diff|sync|restore|backups` + `config discover|generate|import-legacy|check|show` — Local Branch Management v1.2 + v1.3 (локально, `.github/branch.toml` и legacy `.rtools/branch.toml`); `rtools git branch create|checkout|rename|delete|track|publish` — Git Branch Management (локальные Git-операции); `rtools git merge <source> <target>` — merge с политикой target (локально, без auto-commit/push); `rtools git ci` — локальный CI-движок (`.github/ci.toml`, этапы, план, история, отчёты, интеграция с merge `--ci`) |
 | [tools/Exec.md](tools/Exec.md) | `exec.command / build / test / check` + `ShellPolicy` |
 | [tools/Diagnostics.md](tools/Diagnostics.md) | `diagnostics.errors / explain / health` |
 
@@ -76,7 +77,7 @@ One file per domain. Full index and exit codes in `tools/README.md`.
 `docs/tools/git/repo.md`, `docs/tools/git/issue.md`, `docs/tools/git/pr.md`,
 `docs/tools/git/milestone.md`, `docs/tools/git/label.md`, `docs/tools/git/actions.md`,
 `docs/tools/git/tag.md`, `docs/tools/git/release.md`, `docs/tools/git/ci.md`, `docs/tools/Exec.md`,
-`docs/tools/Diagnostics.md`.
+`docs/tools/Diagnostics.md`, `docs/tools/git-branch-management.md`.
 
 ## Audits
 

@@ -1,0 +1,25 @@
+Switch the working tree to a local branch or an explicit remote/branch
+
+Usage: rtools git branch checkout [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  Local branch name or `<remote>/<branch>` (e.g. origin/dev)
+
+Options:
+      --repo <OWNER/REPO>      Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help
+
+Switches the working tree to a local branch, or to an explicit
+<remote>/<branch> spec (creates a local tracking branch if it does not exist).
+The working tree must be clean; uncommitted changes are never stashed or
+discarded and no forced checkout is performed.
+
+EXAMPLES:
+  rtools git branch checkout dev
+  rtools git branch checkout origin/dev
+
+Exit codes: 0 success, 1 runtime error, 2 invalid arguments / refused operation

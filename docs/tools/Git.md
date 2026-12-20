@@ -12,6 +12,7 @@ GitHub CLI; индекс — в [`git/README.md`](./git/README.md).
 | `git.blame` | `FsRead` | [`git/blame.md`](./git/blame.md) |
 | `git.branch` (legacy `list`) | `FsRead` | [`git/branch.md`](./git/branch.md) |
 | `rtools git branch` — Local Branch Management v1.2 + v1.3 (`list/view/config/validate/diff/sync/restore/backups`, `config discover/generate/import-legacy/check/show`) | локально | [`git/branch-policy.md`](./git/branch-policy.md) |
+| `rtools git branch create\|checkout\|rename\|delete\|track\|publish` — Git Branch Management: локальные Git-операции с ветками (ref-ы, checkout, rename, delete, upstream, publish/push; файлы политики не затрагиваются) | локально + remote для `delete --remote`/`publish` | [`git-branch-management.md`](./git-branch-management.md) |
 | `rtools git merge <source> <target>` — merge с политикой `target` из Git-дерева `target` (план, подтверждение, reconciliation, без auto-commit/push; опционально `--ci`/`--ci-on-fail`/`--abort`) | локально | [`git/branch-policy.md`](./git/branch-policy.md) |
 | `rtools git ci` — локальный CI-движок (`.github/ci.toml`, этапы, `list/run/plan/history/report/init`, история в `.rtools/ci/runs/`, доверие к конфигу) | локально (shell-команды этапов) | [`git/ci.md`](./git/ci.md) |
 | `git.changes` | `FsRead` | [`git/changes.md`](./git/changes.md) |
@@ -121,6 +122,31 @@ Local Branch Management (`rtools git branch <sub>`) — полностью ло�
   недоверенный конфиг без согласия, неизвестный `RUN_ID`, merge с FAIL CI.
 - Подробности — [`git/ci.md`](./git/ci.md), аудит —
   [`docs/audits/CI_ENGINE.md`](../audits/CI_ENGINE.md).
+
+### Git Branch Management (`rtools git branch create|checkout|rename|delete|track|publish`)
+
+- Реальные Git-операции над ветками, отдельные от Branch Policy Management: файлы
+  `.github/branch.toml` и `.rtools/branch.toml` не читаются и не изменяются.
+- `create <NAME> [--base <BRANCH>] [--checkout]` — создать ветку от `HEAD`/`--base`
+  (по умолчанию без checkout); существующие ref-ы не перезаписываются.
+- `checkout <NAME | remote/branch>` — переключение на локальную ветку или явный
+  `<remote>/<branch>` (создаёт локальную tracking-ветку из локального remote-tracking
+  ref, без сети); требуется чистое рабочее дерево, без auto-stash/force.
+- `rename <OLD> <NEW>` — переименование локальной ветки (текущая — `HEAD` следует),
+  upstream (`branch.<old>.*`) сохраняется; удалённые ветки не переименовываются.
+- `delete <NAME> [--remote <REMOTE>] [--force] [--yes]` — удаление локальной ветки
+  (по умолчанию только влитой в `HEAD`; текущая ветка запрещена; `--force` для
+  не влитой — с отдельным подтверждением) или удалённой ветки (`--remote`); сводка
+  печатается до запроса подтверждения, в не-TTY нужен `--yes`.
+- `track <REMOTE>/<BRANCH> [--local <BRANCH>] [--force]` — настроить upstream
+  локальной ветки (remote-tracking ref должен существовать; идемпотентно; без
+  merge/rebase/fetch).
+- `publish <NAME> [--remote <REMOTE>] [--no-set-upstream]` — push ветки (по умолчанию
+  `-u`), никогда не force; при расхождении с remote — отказ `remote_diverged`.
+- Вывод: `--format text|json`, `--pretty`, `--quiet`; JSON-ошибки
+  `{success:false, operation, error:{kind, message}}`; exit `2` для ошибок
+  аргументов/отказов/подтверждения, `1` для runtime/remote ошибок.
+- Подробности, JSON-схемы, kinds и примеры — [`git-branch-management.md`](./git-branch-management.md).
 
 - [`git/README.md`](./git/README.md) — индекс всех `docs/tools/git/*.md`.
 - [`README.md`](./README.md) — индекс всех инструментов `rtools`.

@@ -1,5 +1,6 @@
 //! Operations behind `rtools git branch list|view|config|validate|diff|sync`
-//! (Local Branch Management v1.2).
+//! (Local Branch Management v1.2) and the Git Branch Management delegations
+//! (`create`, `checkout`, `rename`, `delete`, `track`, `publish`).
 //!
 //! Each function takes a `ToolContext` (workspace confinement) and returns a
 //! typed report; the CLI layer only parses arguments and renders output.
@@ -628,3 +629,135 @@ pub fn ci_init(
 
 #[allow(dead_code)]
 fn _assert_path(_: &Path) {}
+
+// ---------------------------------------------------------------------------
+// Git Branch Management (real Git operations; independent of policy config)
+// ---------------------------------------------------------------------------
+
+/// `rtools git branch create <name> [--base <branch>] [--checkout]`
+pub fn create_branch(
+    ctx: &ToolContext,
+    path: &str,
+    name: &str,
+    base: Option<&str>,
+    checkout: bool,
+) -> Result<crate::git::branch::management::ManagementReport, GitError> {
+    crate::git::branch::management::create(
+        ctx,
+        crate::git::branch::management::CreateOptions {
+            path: path.to_string(),
+            name: name.to_string(),
+            base: base.map(str::to_string),
+            checkout,
+        },
+    )
+}
+
+/// `rtools git branch checkout <name>`
+pub fn checkout_branch(
+    ctx: &ToolContext,
+    path: &str,
+    name: &str,
+) -> Result<crate::git::branch::management::ManagementReport, GitError> {
+    crate::git::branch::management::checkout(
+        ctx,
+        crate::git::branch::management::CheckoutOptions {
+            path: path.to_string(),
+            name: name.to_string(),
+        },
+    )
+}
+
+/// `rtools git branch rename <old> <new>`
+pub fn rename_branch(
+    ctx: &ToolContext,
+    path: &str,
+    old_name: &str,
+    new_name: &str,
+) -> Result<crate::git::branch::management::ManagementReport, GitError> {
+    crate::git::branch::management::rename(
+        ctx,
+        crate::git::branch::management::RenameOptions {
+            path: path.to_string(),
+            old_name: old_name.to_string(),
+            new_name: new_name.to_string(),
+        },
+    )
+}
+
+/// Precondition check for `rtools git branch delete` (read-only; used by the
+/// CLI to show what would be deleted before asking for confirmation).
+pub fn check_delete_branch(
+    ctx: &ToolContext,
+    path: &str,
+    name: &str,
+    remote: Option<&str>,
+    force: bool,
+) -> Result<crate::git::branch::management::ManagementReport, GitError> {
+    crate::git::branch::management::check_delete(
+        ctx,
+        &crate::git::branch::management::DeleteOptions {
+            path: path.to_string(),
+            name: name.to_string(),
+            remote: remote.map(str::to_string),
+            force,
+        },
+    )
+}
+
+/// `rtools git branch delete <name> [--remote <remote>] [--force] [--yes]`
+pub fn delete_branch(
+    ctx: &ToolContext,
+    path: &str,
+    name: &str,
+    remote: Option<&str>,
+    force: bool,
+) -> Result<crate::git::branch::management::ManagementReport, GitError> {
+    crate::git::branch::management::delete(
+        ctx,
+        crate::git::branch::management::DeleteOptions {
+            path: path.to_string(),
+            name: name.to_string(),
+            remote: remote.map(str::to_string),
+            force,
+        },
+    )
+}
+
+/// `rtools git branch track <remote>/<branch> [--local <branch>] [--force]`
+pub fn track_branch(
+    ctx: &ToolContext,
+    path: &str,
+    upstream: &str,
+    local: Option<&str>,
+    force: bool,
+) -> Result<crate::git::branch::management::ManagementReport, GitError> {
+    crate::git::branch::management::track(
+        ctx,
+        crate::git::branch::management::TrackOptions {
+            path: path.to_string(),
+            upstream: upstream.to_string(),
+            local: local.map(str::to_string),
+            force,
+        },
+    )
+}
+
+/// `rtools git branch publish <name> [--remote <remote>] [--set-upstream]`
+pub fn publish_branch(
+    ctx: &ToolContext,
+    path: &str,
+    name: &str,
+    remote: &str,
+    set_upstream: bool,
+) -> Result<crate::git::branch::management::ManagementReport, GitError> {
+    crate::git::branch::management::publish(
+        ctx,
+        crate::git::branch::management::PublishOptions {
+            path: path.to_string(),
+            name: name.to_string(),
+            remote: remote.to_string(),
+            set_upstream,
+        },
+    )
+}

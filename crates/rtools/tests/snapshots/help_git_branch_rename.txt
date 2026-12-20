@@ -1,0 +1,24 @@
+Rename a local branch (keeps upstream tracking; remotes unchanged)
+
+Usage: rtools git branch rename [OPTIONS] <OLD_NAME> <NEW_NAME>
+
+Arguments:
+  <OLD_NAME>  Existing local branch
+  <NEW_NAME>  New branch name (must not exist)
+
+Options:
+      --name <NAME>            Filter by branch name (shortcut for `rtools git branch list --name`)
+      --repo <OWNER/REPO>      Target GitHub repository as `owner/repo` for GitHub subcommands (`issue`, `pr`, `milestone`, `label`, `github`, `repo`, `actions`). May be given before or after the subcommand; the subcommand-level `--repo` takes precedence
+      --workspace <WORKSPACE>  Workspace root (canonicalized). Defaults to `.` [default: .]
+      --format <FORMAT>        Output format: text | json [default: text]
+      --pretty                 Pretty JSON (only with --format json)
+      --quiet                  Suppress diagnostics on stderr
+  -h, --help                   Print help
+
+Renames a local branch and moves its branch.<name>.* configuration
+(upstream tracking is preserved). Remote branches are never renamed.
+
+EXAMPLES:
+  rtools git branch rename old-name new-name
+
+Exit codes: 0 success, 1 runtime error, 2 invalid arguments / refused operation

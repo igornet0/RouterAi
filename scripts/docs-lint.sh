@@ -96,6 +96,11 @@ ALLOWLIST_FLAGS='
 --no-ff
 --no-commit
 --abort
+# Git Branch Management internals (not rtools CLI flags):
+# --delete: git push <remote> --delete refs/heads/<name> (`branch delete --remote`)
+# --heads:  git ls-remote --heads <remote> <name> (`branch publish`)
+--delete
+--heads
 # Auto-added by clap; the snapshot harness only captures `--help`.
 --version
 '

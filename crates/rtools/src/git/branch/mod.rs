@@ -21,12 +21,17 @@
 //!   configuration, `config discover|generate|import-legacy|check|show`.
 //! * `merge` — `rtools git merge <source> <target>` with target policy
 //!   validation and post-merge reconciliation.
+//! * `management` — real Git branch operations (`create`, `checkout`,
+//!   `rename`, `delete`, `track`, `publish`): independent of the policy
+//!   configuration and never touching `.github/branch.toml` /
+//!   `.rtools/branch.toml`.
 
 pub mod auto;
 pub mod comparison;
 pub mod config;
 pub mod discovery;
 pub mod legacy;
+pub mod management;
 pub mod manifest;
 pub mod merge;
 pub mod multi_config;

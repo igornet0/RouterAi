@@ -38,7 +38,7 @@ One snapshot per leaf subcommand:
 - `search`: `text`, `files`, `symbols`, `references`
 - `code`: `diff`, `analyze`, `lint`, `format`
 - `exec`: `command`, `build`, `test`, `check`
-- `git`: `status`, `diff`, `log`, `blame`, `branch` (`list`, `view`, `config`, `validate`, `diff`, `sync`, `restore`, `backups`), `changes`, `commit` (+ group snapshot `help_git.txt`)
+- `git`: `status`, `diff`, `log`, `blame`, `branch` (`list`, `view`, `config`, `validate`, `diff`, `sync`, `restore`, `backups`, `create`, `checkout`, `rename`, `delete`, `track`, `publish`), `changes`, `commit` (+ group snapshot `help_git.txt`)
 - `git issue`: `list`, `view`, `create`, `edit`, `close`, `reopen`, `search`, `comment`, `comments`, `label`, `unlabel`, `assign`, `unassign`, `labels` (+ group snapshot `help_git_issue.txt`)
 - `git milestone`: `list`, `view`, `create`, `edit`, `delete` (+ group snapshot `help_git_milestone.txt`)
 - `git label`: `list`, `view`, `create`, `edit`, `delete` (+ group snapshot `help_git_label.txt`)

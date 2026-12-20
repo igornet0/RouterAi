@@ -375,7 +375,18 @@ fn git_branch_help_ok() {
         .unwrap();
     assert!(out.status.success());
     let s = String::from_utf8_lossy(&out.stdout);
-    for flag in ["--name", "--workspace", "config"] {
+    for flag in [
+        "--name",
+        "--workspace",
+        "config",
+        "create",
+        "checkout",
+        "rename",
+        "delete",
+        "track",
+        "publish",
+        "BRANCH MANAGEMENT",
+    ] {
         assert!(s.contains(flag), "`{flag}` missing in `git branch --help`");
     }
 }
@@ -1367,6 +1378,12 @@ snapshot_help!(help_git_branch_diff, ["git", "branch", "diff"]);
 snapshot_help!(help_git_branch_sync, ["git", "branch", "sync"]);
 snapshot_help!(help_git_branch_restore, ["git", "branch", "restore"]);
 snapshot_help!(help_git_branch_backups, ["git", "branch", "backups"]);
+snapshot_help!(help_git_branch_create, ["git", "branch", "create"]);
+snapshot_help!(help_git_branch_checkout, ["git", "branch", "checkout"]);
+snapshot_help!(help_git_branch_rename, ["git", "branch", "rename"]);
+snapshot_help!(help_git_branch_delete, ["git", "branch", "delete"]);
+snapshot_help!(help_git_branch_track, ["git", "branch", "track"]);
+snapshot_help!(help_git_branch_publish, ["git", "branch", "publish"]);
 snapshot_help!(help_git_merge, ["git", "merge"]);
 snapshot_help!(help_git_ci, ["git", "ci"]);
 snapshot_help!(help_git_ci_list, ["git", "ci", "list"]);
