@@ -167,9 +167,12 @@ impl AgentRun {
 
     /// Add model usage/cost.
     pub fn add_model_usage(&mut self, usage: RunUsage, cost: RunCost) {
-        self.usage.prompt_tokens += usage.prompt_tokens;
-        self.usage.completion_tokens += usage.completion_tokens;
-        self.usage.total_tokens += usage.total_tokens;
+        self.usage.add(&usage);
         self.cost += cost.amount;
+    }
+
+    /// Session id this run belongs to (`input.session_id`), when set.
+    pub fn session_id(&self) -> Option<&str> {
+        self.input.get("session_id").and_then(Value::as_str)
     }
 }

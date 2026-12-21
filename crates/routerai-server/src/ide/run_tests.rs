@@ -752,6 +752,125 @@ async fn context_engine_trims_old_history_and_inlines_attachments() {
     );
 }
 
+#[tokio::test]
+async fn context_level_overrides_model_window_for_long_history() {
+    let server = MockServer::start().await;
+    mount_chat(&server, |_req: &Request| {
+        sse_response(&[text_chunk("ok"), usage_chunk(5, 1)])
+    })
+    .await;
+    let mut model = chat_model("deepseek-chat");
+    // Tiny declared window: the default level keeps it and trims the history,
+    // while explicit levels override it (low 100K / medium 200K / high 500K).
+    model.context_window = Some(200);
+    model.max_output_tokens = Some(50);
+    let app = app_with_server_and_models(&server, vec![model]).await;
+    let agent_id = register_agent(&app, |agent| {
+        agent.model.max_tokens = Some(40);
+    })
+    .await;
+    let session_id = create_session(&app, json!({ "agent_id": agent_id })).await;
+    let session_key = SessionId::from_string(session_id.clone());
+
+    // ~20K tokens of history: far beyond the declared 200-token window and the
+    // 32K fallback, but well inside the 100K+ level windows.
+    let long = "h".repeat(80_000);
+    let mut old_user = Message::new(
+        session_key.clone(),
+        MessageRole::User,
+        long.clone(),
+        MessageStatus::Done,
+    );
+    app.runtime
+        .store()
+        .append_message(&mut old_user)
+        .await
+        .unwrap();
+
+    // Patch the session to the `high` level (500K context window).
+    let (status, patched) = app
+        .auth(
+            Method::PATCH,
+            &format!("/api/v1/sessions/{session_id}"),
+            Some(json!({
+                "model": {
+                    "provider": "deepseek",
+                    "model": "deepseek-chat",
+                    "context_level": "high"
+                }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    assert_eq!(patched["model"]["context_level"], "high");
+    let (status, fetched) = app
+        .auth(Method::GET, &format!("/api/v1/sessions/{session_id}"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{fetched}");
+    assert_eq!(fetched["model"]["context_level"], "high");
+
+    let (status, started) = start_run(
+        &app,
+        &session_id,
+        json!({ "message": { "content": "now" } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{started}");
+    let run_id = started["run_id"].as_str().unwrap().to_string();
+    let events = collect_run_events(&app, &run_id).await;
+    assert_eq!(events.last().unwrap()["type"], "run.completed");
+    let started_event = events
+        .iter()
+        .find(|event| event["type"] == "run.started")
+        .expect("run.started emitted");
+    assert_eq!(
+        started_event["payload"]["model"]["context_level"], "high",
+        "{started_event}"
+    );
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    let body = body_of(&requests[0]);
+    let sent = body["messages"].as_array().unwrap();
+    let contents: Vec<&str> = sent
+        .iter()
+        .map(|m| m["content"].as_str().unwrap())
+        .collect();
+    assert!(
+        contents.iter().any(|c| c.contains(&long)),
+        "the high context level must keep history that the model's declared window would trim"
+    );
+
+    // An unknown context level is rejected by the session PATCH.
+    let (status, body) = app
+        .auth(
+            Method::PATCH,
+            &format!("/api/v1/sessions/{session_id}"),
+            Some(json!({
+                "model": {
+                    "provider": "deepseek",
+                    "model": "deepseek-chat",
+                    "context_level": "turbo"
+                }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_envelope(&body, "CONFIGURATION_INVALID");
+
+    // The persisted level survives a new session's default (no level → default).
+    let default_session = create_session(&app, json!({})).await;
+    let (status, fetched) = app
+        .auth(
+            Method::GET,
+            &format!("/api/v1/sessions/{default_session}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{fetched}");
+    assert_eq!(fetched["model"]["context_level"], "default");
+}
+
 // ---------------------------------------------------------------------------
 // 7. One active run per session
 // ---------------------------------------------------------------------------
@@ -894,7 +1013,12 @@ async fn run_endpoints_validate_auth_input_kill_switch_and_deletion() {
         sse_response(&[text_chunk("ok"), usage_chunk(3, 1)])
     })
     .await;
-    let app = app_with_server(&server).await;
+    let mut harness = Harness::new();
+    harness.provider_base_url = Some(server.uri());
+    // This test asserts the run/regenerate endpoints require auth.
+    harness.auth_enabled = true;
+    harness.token = Some(TOKEN.to_string());
+    let app = harness.build().await;
     let session_id = create_session(&app, json!({})).await;
 
     // Auth required on the new endpoints.
@@ -1271,4 +1395,213 @@ async fn streaming_unsupported_capability_falls_back_to_send_with_same_request()
     assert_eq!(rows.len(), 1, "fallback reuses the same logical request");
     assert!(rows[0].success);
     assert_eq!(rows[0].usage.total_tokens, 10);
+}
+
+// ---------------------------------------------------------------------------
+// Session usage endpoint (`GET /api/v1/sessions/{id}/usage`)
+// ---------------------------------------------------------------------------
+
+fn usage_chunk_with_details(
+    prompt: u64,
+    completion: u64,
+    cached: u64,
+    reasoning: u64,
+) -> Value {
+    json!({
+        "choices": [],
+        "usage": {
+            "prompt_tokens": prompt,
+            "completion_tokens": completion,
+            "total_tokens": prompt + completion,
+            "prompt_tokens_details": { "cached_tokens": cached },
+            "completion_tokens_details": { "reasoning_tokens": reasoning },
+        }
+    })
+}
+
+#[tokio::test]
+async fn session_usage_aggregates_tokens_cost_messages_and_context_window() {
+    let server = MockServer::start().await;
+    mount_chat(&server, |_req: &Request| {
+        sse_response(&[
+            text_chunk("Привет"),
+            usage_chunk_with_details(120, 30, 40, 12),
+        ])
+    })
+    .await;
+    let mut model = chat_model("deepseek-chat");
+    model.context_window = Some(128_000);
+    model.max_output_tokens = Some(4096);
+    let app = app_with_server_and_models(&server, vec![model]).await;
+    let session_id = create_session(&app, json!({})).await;
+
+    // Unknown session → 404 envelope.
+    let (status, body) = app
+        .auth(Method::GET, "/api/v1/sessions/ses_missing/usage", None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_envelope(&body, "NOT_FOUND");
+
+    // Empty session: zeros, no runs, context window from model metadata.
+    let (status, empty) = app
+        .auth(
+            Method::GET,
+            &format!("/api/v1/sessions/{session_id}/usage"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{empty}");
+    assert_eq!(empty["session_id"], session_id);
+    assert_eq!(empty["provider"], "deepseek");
+    assert_eq!(empty["model"], "deepseek-chat");
+    assert_eq!(empty["context_window"], 128_000);
+    assert_eq!(empty["context_used"], 0);
+    assert_eq!(empty["context_percent"], 0.0);
+    assert_eq!(empty["usage"]["total_tokens"], 0);
+    assert_eq!(empty["messages"]["user"], 0);
+    assert_eq!(empty["messages"]["assistant"], 0);
+    assert_eq!(empty["runs"], 0);
+
+    // Run 1.
+    let (status, started) = start_run(
+        &app,
+        &session_id,
+        json!({ "message": { "content": "Первый вопрос" } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{started}");
+    let run_id = started["run_id"].as_str().unwrap().to_string();
+    let events = collect_run_events(&app, &run_id).await;
+    let completed = events
+        .iter()
+        .find(|event| event["type"] == "run.completed")
+        .expect("run.completed");
+    assert_eq!(completed["payload"]["usage"]["prompt_tokens"], 120);
+    assert_eq!(completed["payload"]["usage"]["completion_tokens"], 30);
+    assert_eq!(completed["payload"]["usage"]["total_tokens"], 150);
+    assert_eq!(completed["payload"]["usage"]["cached_tokens"], 40);
+    assert_eq!(completed["payload"]["usage"]["cache_creation_tokens"], 0);
+    assert_eq!(completed["payload"]["usage"]["reasoning_tokens"], 12);
+    assert_eq!(completed["payload"]["context_level"], "default");
+    assert_eq!(completed["payload"]["provider"], "deepseek");
+    assert_eq!(completed["payload"]["model"], "deepseek-chat");
+    assert!(completed["payload"]["cost"].is_string());
+
+    // Run 2.
+    let (status, started) = start_run(
+        &app,
+        &session_id,
+        json!({ "message": { "content": "Второй вопрос" } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{started}");
+    let run_id = started["run_id"].as_str().unwrap().to_string();
+    let _ = collect_run_events(&app, &run_id).await;
+
+    let (status, usage) = app
+        .auth(
+            Method::GET,
+            &format!("/api/v1/sessions/{session_id}/usage"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{usage}");
+    assert_eq!(usage["runs"], 2);
+    assert_eq!(usage["usage"]["prompt_tokens"], 240);
+    assert_eq!(usage["usage"]["completion_tokens"], 60);
+    assert_eq!(usage["usage"]["total_tokens"], 300);
+    assert_eq!(usage["usage"]["cached_tokens"], 80);
+    assert_eq!(usage["usage"]["reasoning_tokens"], 24);
+    assert_eq!(usage["context_used"], 300);
+    assert_eq!(usage["context_window"], 128_000);
+    assert_eq!(usage["context_percent"], 0.2);
+    assert_eq!(usage["messages"]["user"], 2);
+    assert_eq!(usage["messages"]["assistant"], 2);
+    assert_eq!(usage["messages"]["total"], 4);
+    assert_eq!(usage["by_model"][0]["model"], "deepseek/deepseek-chat");
+    assert_eq!(usage["by_model"][0]["runs"], 2);
+    assert_eq!(usage["by_model"][0]["total_tokens"], 300);
+    // deepseek-chat price: 0.27 input / 1.10 output per million → 300 tokens ≈ 0.00008+0.000033.
+    let cost: f64 = usage["cost"].as_str().unwrap().parse().unwrap();
+    assert!(cost > 0.0, "expected positive cost, got {usage}");
+    assert!(usage["created_at"].is_string());
+    assert!(usage["last_activity_at"].is_string());
+
+    // Context level changes the reported window (low = 100К) without touching usage.
+    let (status, _) = app
+        .auth(
+            Method::PATCH,
+            &format!("/api/v1/sessions/{session_id}"),
+            Some(json!({ "model": { "provider": "deepseek", "model": "deepseek-chat", "context_level": "low" } })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, usage) = app
+        .auth(
+            Method::GET,
+            &format!("/api/v1/sessions/{session_id}/usage"),
+            None,
+        )
+        .await;
+    assert_eq!(usage["context_window"], 100_000);
+    assert_eq!(usage["context_level"], "low");
+    assert_eq!(usage["context_percent"], 0.3);
+
+    // Other sessions stay isolated.
+    let other_id = create_session(&app, json!({})).await;
+    let (_, other) = app
+        .auth(
+            Method::GET,
+            &format!("/api/v1/sessions/{other_id}/usage"),
+            None,
+        )
+        .await;
+    assert_eq!(other["usage"]["total_tokens"], 0);
+    assert_eq!(other["runs"], 0);
+}
+
+#[tokio::test]
+async fn session_usage_falls_back_to_price_sheet_when_run_cost_is_missing() {
+    let server = MockServer::start().await;
+    mount_chat(&server, |_req: &Request| {
+        sse_response(&[text_chunk("ok"), usage_chunk(1000, 500)])
+    })
+    .await;
+    let mut model = chat_model("deepseek-chat");
+    model.context_window = Some(64_000);
+    let app = app_with_server_and_models(&server, vec![model]).await;
+    let session_id = create_session(&app, json!({})).await;
+    let (status, started) = start_run(
+        &app,
+        &session_id,
+        json!({ "message": { "content": "hi" } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{started}");
+    let run_id = started["run_id"].as_str().unwrap().to_string();
+    let _ = collect_run_events(&app, &run_id).await;
+
+    // Zero out the persisted run cost to simulate missing accounting.
+    let mut run = app
+        .runtime
+        .store()
+        .get_run(&routerai::RunId::from_string(run_id.clone()))
+        .await
+        .unwrap()
+        .unwrap();
+    run.cost = rust_decimal::Decimal::ZERO;
+    app.runtime.store().save_run(&run).await.unwrap();
+
+    let (status, usage) = app
+        .auth(
+            Method::GET,
+            &format!("/api/v1/sessions/{session_id}/usage"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{usage}");
+    assert_eq!(usage["cost_estimated"], true);
+    let cost: f64 = usage["cost"].as_str().unwrap().parse().unwrap();
+    // 1000 * 0.27/1e6 + 500 * 1.10/1e6 = 0.00027 + 0.00055 = 0.00082.
+    assert!((cost - 0.00082).abs() < 1e-9, "unexpected estimate {cost}");
 }

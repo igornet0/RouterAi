@@ -265,17 +265,37 @@ impl ApiKeyManager {
     /// Remove metadata + secret. Metadata goes first so the key stops being
     /// selectable before its secret disappears.
     pub async fn remove_key(&self, id: &KeyId) -> AiResult<()> {
-        {
+        let removed = {
             let mut g = self.keys.write().await;
             let before = g.len();
             g.retain(|k| &k.id != id);
-            if g.len() == before {
-                return Err(AiError::InvalidRequest {
-                    message: format!("key not found: {id}"),
-                });
-            }
+            g.len() != before
+        };
+        if !removed {
+            return Err(AiError::InvalidRequest {
+                message: format!("key not found: {id}"),
+            });
         }
         self.store.delete(&Self::storage_key(id)).await
+    }
+
+    /// Remove every key (metadata first, then secrets) for `provider`.
+    ///
+    /// Used when a provider is redefined by operator config: a leftover managed
+    /// key must not override the configured credential (or break a keyless local
+    /// endpoint). Returns the ids of the keys that were removed.
+    pub async fn remove_provider_keys(&self, provider: &ProviderId) -> Vec<KeyId> {
+        let removed: Vec<KeyId> = {
+            let mut g = self.keys.write().await;
+            let (removed, kept): (Vec<_>, Vec<_>) =
+                g.drain(..).partition(|k| &k.provider == provider);
+            *g = kept;
+            removed.into_iter().map(|k| k.id).collect()
+        };
+        for id in &removed {
+            let _ = self.store.delete(&Self::storage_key(id)).await;
+        }
+        removed
     }
 
     /// List metadata (no secrets).

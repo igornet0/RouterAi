@@ -568,6 +568,7 @@ impl RunManager {
             "assistant_message_id": assistant_message.id.to_string(),
             "attachments": user_message.attachments,
             "model": model.display(),
+            "context_level": model.context_level.as_str(),
         });
         let mut run = AgentRun::new(agent.id.clone(), input, None);
         run.id = run_id.clone();
@@ -580,7 +581,11 @@ impl RunManager {
 
         let started_payload = json!({
             "status": "pending",
-            "model": { "provider": model.provider, "model": model.model },
+            "model": {
+                "provider": model.provider,
+                "model": model.model,
+                "context_level": model.context_level,
+            },
             "agent_id": agent.id.to_string(),
         });
         if let Err(err) = runtime
@@ -906,6 +911,7 @@ async fn run_agent_loop(
         &model.provider,
         &model.model,
         agent.model.max_tokens,
+        model.context_level,
     )
     .await;
     let mut context_messages = build_context(&system_prompt, &history, user_message, &budget);
@@ -1460,6 +1466,10 @@ async fn run_model_turn(
             "key_id": accounting.as_ref().and_then(|a| a.api_key.as_ref()).map(|key| key.to_string()),
             "prompt_tokens": raw.usage_reported.then_some(raw.usage.prompt_tokens),
             "completion_tokens": raw.usage_reported.then_some(raw.usage.completion_tokens),
+            "total_tokens": raw.usage_reported.then_some(raw.usage.total_tokens),
+            "cached_tokens": raw.usage_reported.then(|| raw.usage.cached_tokens.unwrap_or(0)),
+            "cache_creation_tokens": raw.usage_reported.then(|| raw.usage.cache_creation_tokens.unwrap_or(0)),
+            "reasoning_tokens": raw.usage_reported.then(|| raw.usage.reasoning_tokens.unwrap_or(0)),
             "budget_decision": if estimated.is_some() && remaining.is_some() {
                 "admitted"
             } else {
@@ -2017,10 +2027,14 @@ async fn finalize(
                             "prompt_tokens": run.usage.prompt_tokens,
                             "completion_tokens": run.usage.completion_tokens,
                             "total_tokens": run.usage.total_tokens,
+                            "cached_tokens": run.usage.cached_tokens,
+                            "cache_creation_tokens": run.usage.cache_creation_tokens,
+                            "reasoning_tokens": run.usage.reasoning_tokens,
                         },
                         "cost": run.cost.to_string(),
                         "model": model.model,
                         "provider": model.provider,
+                        "context_level": model.context_level.as_str(),
                     }),
                 )
                 .await;

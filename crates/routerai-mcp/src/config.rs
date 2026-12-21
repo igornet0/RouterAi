@@ -21,8 +21,8 @@ pub struct McpServerConfig {
     ///
     /// Never serialized back out (`Debug` and `Serialize` both redact it);
     /// the effective settings endpoint only exposes `has_token`.
-    #[serde(default, skip_serializing)]
-    pub token: Option<String>,
+    #[serde(default, deserialize_with = "double_option", skip_serializing)]
+    pub token: Option<Option<String>>,
     /// Per-request timeout in seconds (default 30, clamped to `1..=300`).
     #[serde(default = "default_timeout_secs")]
     pub timeout_secs: u64,
@@ -32,6 +32,15 @@ pub struct McpServerConfig {
     /// When `false` the server is ignored by [`McpRegistry::connect_all`].
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+    /// Where the server came from (e.g. `catalog:registry:io.github.acme/crm`
+    /// for servers installed from the extensions catalog). Servers without a
+    /// source come from the operator (`ROUTERAI_MCP_SERVERS`) and are not
+    /// removable from the UI.
+    ///
+    /// Double option: `None` keeps the stored value on update, `Some(None)`
+    /// clears it (explicitly operator-managed), `Some(Some(s))` sets it.
+    #[serde(default, deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
+    pub source: Option<Option<String>>,
 }
 
 fn default_timeout_secs() -> u64 {
@@ -40,6 +49,14 @@ fn default_timeout_secs() -> u64 {
 
 fn default_enabled() -> bool {
     true
+}
+
+fn double_option<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    // Called only for an explicit `null`; absent fields use `#[serde(default)]`.
+    Ok(Some(Option::<String>::deserialize(deserializer)?))
 }
 
 impl McpServerConfig {
@@ -52,13 +69,30 @@ impl McpServerConfig {
             timeout_secs: DEFAULT_TIMEOUT_SECS,
             headers: BTreeMap::new(),
             enabled: true,
+            source: None,
         }
     }
 
     /// Attach a bearer token.
     pub fn with_token(mut self, token: impl Into<String>) -> Self {
-        self.token = Some(token.into());
+        self.token = Some(Some(token.into()));
         self
+    }
+
+    /// Effective bearer token (when set).
+    pub fn token(&self) -> Option<&str> {
+        self.token.as_ref().and_then(|t| t.as_deref())
+    }
+
+    /// Record where the server came from (catalog entry id).
+    pub fn with_source(mut self, source: impl Into<String>) -> Self {
+        self.source = Some(Some(source.into()));
+        self
+    }
+
+    /// Effective source string (when set).
+    pub fn source(&self) -> Option<&str> {
+        self.source.as_ref().and_then(|s| s.as_deref())
     }
 
     /// Override the per-request timeout.
@@ -81,13 +115,90 @@ impl McpServerConfig {
     /// JSON view safe to expose through settings / health endpoints (the
     /// token is reduced to `has_token`).
     pub fn public_json(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut value = serde_json::json!({
             "id": self.id,
             "url": self.url,
             "enabled": self.enabled,
-            "timeout_secs": self.timeout(),
-            "has_token": self.token.as_ref().map(|t| !t.is_empty()).unwrap_or(false),
+            "timeout_secs": self.timeout_secs,
+            "has_token": self.token().is_some_and(|t| !t.is_empty()),
             "headers": self.headers.keys().collect::<Vec<_>>(),
+        });
+        if let Some(source) = self.source() {
+            value["source"] = serde_json::Value::String(source.to_string());
+        }
+        value
+    }
+
+    /// Lossless JSON used only for the server-side config file
+    /// (`<data>/mcp.json`, mode 0600): unlike `Serialize`/`public_json` it
+    /// **includes** the bearer token and static header values, because the
+    /// file must round-trip through [`McpServerConfig::from_persisted_json`].
+    /// Never return this through the API.
+    pub fn to_persisted_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "id": self.id,
+            "url": self.url,
+            "token": self.token(),
+            "timeout_secs": self.timeout_secs,
+            "headers": self.headers,
+            "enabled": self.enabled,
+            "source": self.source(),
+        })
+    }
+
+    /// Parse one server written by [`McpServerConfig::to_persisted_json`].
+    /// Also accepts hand-written entries without `token`/`headers`/`enabled`.
+    pub fn from_persisted_json(value: serde_json::Value) -> Result<Self, String> {
+        let id = value
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "MCP server entry is missing `id`".to_string())?
+            .to_string();
+        let url = value
+            .get("url")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("MCP server `{id}` is missing `url`"))?
+            .to_string();
+        let token = value
+            .get("token")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| Some(s.to_string()));
+        let timeout_secs = value
+            .get("timeout_secs")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(DEFAULT_TIMEOUT_SECS);
+        let headers: BTreeMap<String, String> = value
+            .get("headers")
+            .filter(|h| !h.is_null())
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|e| format!("MCP server `{id}`: invalid `headers`: {e}"))?
+            .unwrap_or_default();
+        let enabled = value
+            .get("enabled")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true);
+        let source = value
+            .get("source")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| Some(s.to_string()));
+        Ok(Self {
+            id,
+            url,
+            token,
+            timeout_secs,
+            headers,
+            enabled,
+            source,
         })
     }
 }
@@ -97,10 +208,11 @@ impl std::fmt::Debug for McpServerConfig {
         f.debug_struct("McpServerConfig")
             .field("id", &self.id)
             .field("url", &self.url)
-            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
+            .field("token", &self.token().map(|_| "<redacted>"))
             .field("timeout_secs", &self.timeout_secs)
             .field("headers", &self.headers.keys().collect::<Vec<_>>())
             .field("enabled", &self.enabled)
+            .field("source", &self.source())
             .finish()
     }
 }

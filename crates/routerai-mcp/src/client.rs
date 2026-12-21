@@ -284,7 +284,7 @@ impl McpClient {
         if let Some(session) = session {
             insert(MCP_SESSION_HEADER, session)?;
         }
-        if let Some(token) = &self.config.token {
+        if let Some(token) = self.config.token() {
             if !token.is_empty() {
                 insert("authorization", &format!("Bearer {token}"))?;
             }

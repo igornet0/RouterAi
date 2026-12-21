@@ -288,11 +288,11 @@ async fn deep_health_reports_every_subsystem() {
     let store: Arc<dyn Store> = runtime.store().clone();
     let report = runtime.deep_health(store.as_ref(), &dir.join("data")).await;
     assert!(report.database.ok, "{report:?}");
-    assert_eq!(report.database.schema_version, 4);
+    assert_eq!(report.database.schema_version, 5);
     assert_eq!(report.database.detail, "ok");
     assert!(report.migrations.ok);
-    assert_eq!(report.migrations.schema_version, 4);
-    assert_eq!(report.migrations.latest_supported, 4);
+    assert_eq!(report.migrations.schema_version, 5);
+    assert_eq!(report.migrations.latest_supported, 5);
     assert!(!report.ai_client.ok, "no AI client was configured");
     assert_eq!(report.ai_client.configured_providers, 0);
     assert!(report.disk.ok, "{report:?}");
@@ -361,7 +361,7 @@ async fn sqlite_backup_vacuum_checkpoint_and_integrity() {
         sqlite.delete_session(&session.id).await.unwrap();
     }
 
-    assert_eq!(sqlite.verify_integrity().await.unwrap(), 4);
+    assert_eq!(sqlite.verify_integrity().await.unwrap(), 5);
     assert!(sqlite.quick_check().await.unwrap().is_empty());
     let (free_before, total) = sqlite.page_stats().await.unwrap();
     assert!(total > 0, "page count");
@@ -371,7 +371,7 @@ async fn sqlite_backup_vacuum_checkpoint_and_integrity() {
     let backup_path = dir.join("backup").join("copy.db");
     let info = sqlite.backup_to(&backup_path).await.expect("backup");
     assert_eq!(info.path, backup_path);
-    assert_eq!(info.schema_version, 4);
+    assert_eq!(info.schema_version, 5);
     assert!(info.size_bytes > 0);
     let restored = SqliteStore::connect(&format!("sqlite://{}?mode=rwc", backup_path.display()))
         .await
@@ -400,7 +400,7 @@ async fn sqlite_backup_vacuum_checkpoint_and_integrity() {
         free_after <= free_before,
         "VACUUM must not increase free pages ({free_before} → {free_after})"
     );
-    assert_eq!(sqlite.verify_integrity().await.unwrap(), 4);
+    assert_eq!(sqlite.verify_integrity().await.unwrap(), 5);
     let after = sqlite.get_session(&session_id).await.unwrap().unwrap();
     assert_eq!(after.title, "Backups");
 

@@ -84,7 +84,7 @@ pub struct PriceEntry {
 }
 
 impl PriceEntry {
-    fn to_model_pricing(&self) -> ModelPricing {
+    pub fn to_model_pricing(&self) -> ModelPricing {
         ModelPricing {
             provider: ProviderId::new(self.provider.clone()),
             model: ModelId::new(self.model.clone()),

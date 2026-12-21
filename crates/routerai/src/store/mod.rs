@@ -213,6 +213,18 @@ pub trait Store: Send + Sync {
             .collect())
     }
 
+    /// List every run belonging to one session (any status), oldest first.
+    ///
+    /// Default implementation filters [`Store::list_runs`] in memory;
+    /// [`SqliteStore`] answers it with an indexed JSON query.
+    async fn list_runs_for_session(&self, session_id: &SessionId) -> Result<Vec<AgentRun>> {
+        let runs = self.list_runs(usize::MAX).await?;
+        Ok(runs
+            .into_iter()
+            .filter(|r| r.session_id() == Some(session_id.as_str()))
+            .collect())
+    }
+
     // ---- IDE events (sequenced, replayable SSE stream) --------------------
 
     /// Append an IDE event, assigning `seq` (per run, or per session for
@@ -745,6 +757,18 @@ impl Store for MemoryStore {
             })
             .cloned()
             .collect())
+    }
+    async fn list_runs_for_session(&self, session_id: &SessionId) -> Result<Vec<AgentRun>> {
+        let mut v: Vec<_> = self
+            .runs
+            .read()
+            .await
+            .values()
+            .filter(|r| r.session_id() == Some(session_id.as_str()))
+            .cloned()
+            .collect();
+        v.sort_by_key(|a| a.started_at);
+        Ok(v)
     }
 
     async fn append_ide_event(&self, event: &mut IdeEvent) -> Result<()> {

@@ -126,7 +126,7 @@ async fn state_and_memory_are_write_through_and_hydrated_on_restart() {
     let dir = TempDir::new();
     let store = sqlite_store(dir.path()).await;
     assert_eq!(store.schema_version().await.unwrap(), SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 4);
+    assert_eq!(SCHEMA_VERSION, 5);
 
     let agent = published_agent("stateful", "You are stateful.");
     let agent_id = agent.id.clone();
@@ -524,7 +524,8 @@ async fn mcp_tools_register_authorize_and_execute_through_tool_executor() {
         .build()
         .await
         .unwrap();
-    assert!(runtime.mcp().is_none());
+    // The registry is always attached; with no configured servers it is empty.
+    assert!(runtime.mcp().is_some());
     assert!(runtime.mcp_statuses().await.is_empty());
 
     // The same executor type used by the runtime, with MCP attached.

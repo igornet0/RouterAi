@@ -115,14 +115,14 @@ async fn health_reports_database_migrations_ai_client_disk_and_metrics() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["ok"], true);
     assert_eq!(body["service"], "routerai");
-    assert_eq!(body["schema_version"], 4);
+    assert_eq!(body["schema_version"], 5);
     let checks = &body["checks"];
     assert_eq!(checks["database"]["ok"], true);
-    assert_eq!(checks["database"]["schema_version"], 4);
+    assert_eq!(checks["database"]["schema_version"], 5);
     assert_eq!(checks["database"]["detail"], "ok");
     assert_eq!(checks["migrations"]["ok"], true);
-    assert_eq!(checks["migrations"]["schema_version"], 4);
-    assert_eq!(checks["migrations"]["latest_supported"], 4);
+    assert_eq!(checks["migrations"]["schema_version"], 5);
+    assert_eq!(checks["migrations"]["latest_supported"], 5);
     assert_eq!(checks["ai_client"]["ok"], true);
     assert_eq!(checks["ai_client"]["configured_providers"], 1);
     assert_eq!(checks["disk"]["ok"], true);
@@ -348,7 +348,10 @@ async fn metrics_track_active_runs_sessions_and_sse_subscribers() {
 
 #[tokio::test]
 async fn auth_rotate_replaces_the_token_immediately_and_persists_it() {
-    let app = Harness::new().build().await;
+    let mut harness = Harness::new();
+    harness.auth_enabled = true;
+    harness.token = Some(TOKEN.to_string());
+    let app = harness.build().await;
     let token_path = app.dir.join("data").join("auth.token");
     assert_eq!(std::fs::read_to_string(&token_path).unwrap().trim(), TOKEN);
 
@@ -461,9 +464,8 @@ async fn auth_rotate_replaces_the_token_immediately_and_persists_it() {
 
 #[tokio::test]
 async fn auth_rotate_is_rejected_when_auth_is_disabled() {
-    let mut harness = Harness::new();
-    harness.auth_enabled = false;
-    harness.token = None;
+    // Default local-client mode has auth disabled.
+    let harness = Harness::new();
     let app = harness.build().await;
     let (status, _, body) = app
         .request(Method::POST, "/api/v1/auth/rotate", None, &[])
@@ -479,6 +481,10 @@ async fn auth_rotate_is_rejected_when_auth_is_disabled() {
 #[tokio::test]
 async fn run_creation_is_rate_limited_per_client_with_retry_after() {
     let mut harness = Harness::new();
+    // The limiter only keys per client when auth is enabled (otherwise it is
+    // bypassed unless explicitly configured); enable auth for this test.
+    harness.auth_enabled = true;
+    harness.token = Some(TOKEN.to_string());
     harness.run_rate_limit_max = Some(2);
     harness.run_rate_limit_window_secs = Some(60);
     let app = harness.build().await;
@@ -534,7 +540,8 @@ async fn run_creation_is_rate_limited_per_client_with_retry_after() {
             ],
         )
         .await;
-    // Unauthenticated for that token → 401, not 429.
+    // Unauthenticated for that token → 401, not 429 (rejected by the auth
+    // middleware before the limiter runs, so its budget is untouched).
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
@@ -761,15 +768,18 @@ async fn drain_with_nothing_active_returns_immediately_and_still_drains() {
 
 #[tokio::test]
 async fn settings_expose_phase5_hardening_knobs() {
+    // The local client has no token login: `/api/v1/settings` reports auth off.
     let app = Harness::new().build().await;
     let (status, body) = app.auth(Method::GET, "/api/v1/settings", None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["auth_enabled"], false);
     assert_eq!(body["drain_timeout_secs"], 10);
     assert_eq!(body["backup_enabled"], true);
     assert_eq!(body["backup_interval_secs"], 6 * 3600);
     assert_eq!(body["backup_retention"], 7);
     assert_eq!(body["max_body_bytes"], 2 * 1024 * 1024);
-    assert_eq!(body["run_rate_limit_max"], 30);
+    // With auth disabled the default rate limit is bypassed.
+    assert_eq!(body["run_rate_limit_max"], 0);
     assert_eq!(body["run_rate_limit_window_secs"], 60);
     assert!(body["backup_dir"]
         .as_str()
@@ -805,7 +815,7 @@ async fn run_backup_writes_verified_backup_prunes_old_files_and_checkpoints() {
     let backup = report.backup.expect("backup info");
     assert!(backup.path.exists());
     assert!(backup.size_bytes > 0);
-    assert_eq!(backup.schema_version, 4);
+    assert_eq!(backup.schema_version, 5);
     assert!(report.checkpointed);
 
     // The backup is a valid, standalone SQLite database with the data.

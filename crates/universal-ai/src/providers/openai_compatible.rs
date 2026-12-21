@@ -134,6 +134,16 @@ impl OpenAICompatibleBuilder {
         self.build_unauthenticated()
     }
 
+    /// Build without a static key: no `Authorization` header is sent, and no
+    /// managed key can be bound. Use for local OpenAI-compatible servers
+    /// (llama.cpp, Ollama, LM Studio, vLLM) that do not require authentication.
+    /// A static key set with [`OpenAICompatibleBuilder::api_key`] is still sent.
+    pub fn build_keyless(self) -> AiResult<OpenAICompatible> {
+        let mut adapter = self.build_unauthenticated()?;
+        adapter.keyless = true;
+        Ok(adapter)
+    }
+
     /// Build without a static key: credentials come only from
     /// [`Provider::with_credential`] (managed keys).
     pub(crate) fn build_unauthenticated(self) -> AiResult<OpenAICompatible> {
@@ -148,6 +158,7 @@ impl OpenAICompatibleBuilder {
         Ok(OpenAICompatible {
             base_url: base_url.trim_end_matches('/').to_string(),
             api_key,
+            keyless: false,
             provider_id: self.provider_id,
             capabilities: self.capabilities,
             http: Arc::new(http),
@@ -168,8 +179,11 @@ impl Default for OpenAICompatibleBuilder {
 pub struct OpenAICompatible {
     pub(crate) base_url: String,
     /// Static key from the constructor, or the key bound for one request.
-    /// `None` for managed-key templates.
+    /// `None` for managed-key templates and keyless local endpoints.
     pub(crate) api_key: Option<SecretString>,
+    /// Keyless local endpoint (built via [`OpenAICompatibleBuilder::build_keyless`]):
+    /// requests are sent without `Authorization` and managed keys are ignored.
+    pub(crate) keyless: bool,
     pub(crate) provider_id: ProviderId,
     pub(crate) capabilities: ProviderCapabilities,
     pub(crate) http: Arc<HttpClient>,
@@ -207,9 +221,23 @@ impl OpenAICompatible {
             })
     }
 
+    /// Credential for a chat/stream request: required unless the adapter is
+    /// keyless, in which case the request goes out without `Authorization`.
+    fn optional_credential(&self) -> AiResult<Option<&SecretString>> {
+        match self.credential() {
+            Ok(secret) => Ok(Some(secret)),
+            Err(_) if self.keyless => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
     /// Copy bound to `credential` (and its endpoint, when the key has one).
+    /// A keyless adapter keeps its own credentials: managed keys never override it.
     pub(crate) fn bound(&self, credential: &ProviderCredential) -> Self {
         let mut bound = self.clone();
+        if bound.keyless {
+            return bound;
+        }
         bound.api_key = Some(credential.secret().clone());
         if let Some(url) = credential.base_url() {
             bound.base_url = url.trim_end_matches('/').to_string();
@@ -671,13 +699,14 @@ impl Provider for OpenAICompatible {
             id: String,
         }
 
+        let credential = self.api_key.as_ref();
         let (resp, _, _): (ModelsResponse, _, _) = self
             .http
             .request_json(
                 &self.provider_id,
                 Method::GET,
                 &self.url("models"),
-                Some(self.credential()?),
+                credential,
                 &self.header_refs(),
                 None::<&()>,
             )
@@ -701,13 +730,15 @@ impl Provider for OpenAICompatible {
     async fn chat(&self, request: ChatRequest) -> AiResult<ChatResponse> {
         let request_id = RequestId::new();
         let body = self.wire_body(&request, false);
+        // No credential → fail before any HTTP; a keyless local endpoint may go without one.
+        let credential = self.optional_credential()?;
         let (raw, _rate, _): (Value, _, _) = self
             .http
             .request_json(
                 &self.provider_id,
                 Method::POST,
                 &self.url("chat/completions"),
-                Some(self.credential()?),
+                credential,
                 &self.header_refs(),
                 Some(&body),
             )
@@ -717,21 +748,24 @@ impl Provider for OpenAICompatible {
 
     async fn stream_chat(&self, request: ChatRequest) -> AiResult<ChatStream> {
         let body = self.wire_body(&request, true);
+        let credential = self.optional_credential()?;
         let response = self
             .http
             .send_raw(
                 Method::POST,
                 &self.url("chat/completions"),
-                Some(self.credential()?),
+                credential,
                 &self.header_refs(),
                 Some(&body),
             )
             .await?;
 
         if !response.status().is_success() {
-            return Err(error_from_response(&self.provider_id, response)
-                .await
-                .redact_secret(self.credential()?));
+            let err = error_from_response(&self.provider_id, response).await;
+            return Err(match credential {
+                Some(secret) => err.redact_secret(secret),
+                None => err,
+            });
         }
 
         let provider = self.provider_id.clone();
@@ -758,15 +792,13 @@ impl Provider for OpenAICompatible {
 
     async fn health(&self) -> AiResult<HealthStatus> {
         let started = Instant::now();
-        if self.api_key.is_none() {
-            return Ok(HealthStatus::down("no API key bound"));
-        }
+        let credential = self.api_key.as_ref();
         let result = self
             .http
             .send_raw(
                 Method::GET,
                 &self.url("models"),
-                Some(self.credential()?),
+                credential,
                 &self.header_refs(),
                 None::<&()>,
             )
@@ -781,6 +813,69 @@ impl Provider for OpenAICompatible {
     }
 
     fn with_credential(&self, credential: &ProviderCredential) -> AiResult<DynProvider> {
+        if self.keyless {
+            // Keyless local endpoint: ignore managed keys (no `Authorization`).
+            return Ok(Arc::new(self.clone()));
+        }
         Ok(Arc::new(self.bound(credential)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+    fn chat_req() -> ChatRequest {
+        ChatRequest::simple("local-model", "hi")
+    }
+
+    fn ok_body() -> Value {
+        json!({
+            "choices": [{ "message": { "role": "assistant", "content": "ok" }, "finish_reason": "stop" }],
+            "usage": { "prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2 }
+        })
+    }
+
+    #[tokio::test]
+    async fn keyless_endpoint_sends_no_authorization_and_ignores_managed_keys() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(|_: &Request| ResponseTemplate::new(200).set_body_json(ok_body()))
+            .mount(&server)
+            .await;
+        let adapter = OpenAICompatible::builder()
+            .base_url(format!("{}/v1", server.uri()))
+            .provider_id(ProviderId::new("local"))
+            .build_keyless()
+            .unwrap();
+        // A managed key must neither be sent nor override the keyless mode.
+        let bound = adapter
+            .with_credential(&ProviderCredential::new(SecretString::from("SHOULD_NOT_BE_SENT")))
+            .unwrap();
+        assert_eq!(bound.chat(chat_req()).await.unwrap().text(), "ok");
+        let received = server.received_requests().await.unwrap();
+        assert_eq!(received.len(), 1);
+        assert!(received[0].headers.get("authorization").is_none());
+    }
+
+    #[tokio::test]
+    async fn managed_template_without_key_fails_before_sending() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(ok_body()))
+            .mount(&server)
+            .await;
+        let adapter = OpenAICompatible::builder()
+            .base_url(format!("{}/v1", server.uri()))
+            .provider_id(ProviderId::openai_compatible())
+            .build_unauthenticated()
+            .unwrap();
+        let err = adapter.chat(chat_req()).await.unwrap_err();
+        assert!(matches!(err, AiError::Authentication { .. }), "{err:?}");
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 }

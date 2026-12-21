@@ -1376,7 +1376,11 @@ async fn terminal_execute_runs_and_terminal_stop_kills_session() {
 
 #[tokio::test]
 async fn permission_requests_are_scoped_by_auth() {
-    let app = Harness::new().build().await;
+    // Permission endpoints sit behind the auth middleware when auth is enabled.
+    let mut harness = Harness::new();
+    harness.auth_enabled = true;
+    harness.token = Some(TOKEN.to_string());
+    let app = harness.build().await;
     let (status, _, body) = app
         .request(Method::GET, "/api/v1/permissions/requests", None, &[])
         .await;

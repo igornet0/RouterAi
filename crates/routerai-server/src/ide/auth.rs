@@ -1,12 +1,12 @@
-//! Local bearer-token authentication for `/api/v1/*`.
+//! Optional local bearer-token authentication for `/api/v1/*`.
 //!
-//! On first start a random 256-bit token is written to `<data dir>/auth.token`
-//! with owner-only permissions (0600 on Unix). Every request under `/api/v1/`
-//! must present `Authorization: Bearer <token>`; `/health` and the Web Console
-//! assets stay public. Comparison is constant-time to avoid timing leaks.
-//!
-//! The token file uses a single line: the first line is the token, anything
-//! after it (e.g. a browser session cookie for the Console) is ignored here.
+//! The local client runs without token login: `main.rs` builds
+//! `AuthState::new(None)` and `auth_middleware` is a pass-through. The token
+//! machinery below is kept for tests and embedders that explicitly enable auth:
+//! a random 256-bit token can be written to `<data dir>/auth.token` (0600 on
+//! Unix) and every request under `/api/v1/` must then present
+//! `Authorization: Bearer <token>` (or the `routerai_session` cookie).
+//! Comparison is constant-time to avoid timing leaks.
 
 use std::path::Path;
 use std::sync::{Arc, RwLock};
@@ -26,6 +26,7 @@ const TOKEN_BYTES: usize = 32;
 pub const SESSION_COOKIE: &str = "routerai_session";
 
 /// Load the bearer token from `path`, creating it (0600) when missing or empty.
+#[allow(dead_code)]
 pub async fn load_or_create_token(path: &Path) -> Result<String, String> {
     if let Ok(existing) = tokio::fs::read_to_string(path).await {
         let token = first_line(&existing);
@@ -78,6 +79,7 @@ pub async fn write_token_file(path: &Path, token: &str) -> Result<(), String> {
 }
 
 /// First non-empty line of the token file.
+#[allow(dead_code)]
 pub fn first_line(contents: &str) -> String {
     contents
         .lines()
@@ -143,7 +145,7 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 
 /// Shared, rotatable bearer-token state.
 ///
-/// `None` means authentication is disabled (`ROUTERAI_AUTH_DISABLED=1`).
+/// `None` means authentication is disabled (the default local-client mode).
 /// Clones share the same lock, so rotating the token through
 /// `POST /api/v1/auth/rotate` takes effect for every in-flight middleware
 /// instance at once.

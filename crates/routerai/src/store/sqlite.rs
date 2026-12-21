@@ -19,7 +19,7 @@ use crate::store::{storage_err, Store};
 use routerai_errors::{ErrorCategory, ErrorCode, ErrorSeverity, Result, UnifiedError};
 
 /// Current schema version (`PRAGMA user_version`).
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// Run one SQLite write operation with a short bounded retry on transient lock
 /// contention.
@@ -370,6 +370,23 @@ impl SqliteStore {
                     .map_err(storage_err)?;
             }
         }
+        if current < 5 {
+            // v4 → v5: per-session context level (`default|low|medium|high`).
+            // `ALTER TABLE … ADD COLUMN` has no `IF NOT EXISTS` in SQLite; the
+            // duplicate-column error is ignored so a partially migrated file is
+            // still accepted.
+            let alter = sqlx::query(
+                "ALTER TABLE sessions ADD COLUMN context_level TEXT NOT NULL DEFAULT 'default'",
+            )
+            .execute(&mut *tx)
+            .await;
+            if let Err(err) = alter {
+                let msg = err.to_string();
+                if !msg.contains("duplicate column name") {
+                    return Err(storage_err(err));
+                }
+            }
+        }
         sqlx::query(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))
             .execute(&mut *tx)
             .await
@@ -444,6 +461,7 @@ const V1_STATEMENTS: &[&str] = &[
         model_name TEXT NOT NULL,
         agent_id TEXT,
         status TEXT NOT NULL DEFAULT 'idle',
+        context_level TEXT NOT NULL DEFAULT 'default',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
     )",
@@ -1093,8 +1111,8 @@ impl Store for SqliteStore {
         // and IDE events on every update.
         sqlx::query(
             "INSERT INTO sessions \
-             (id, project_id, title, model_provider, model_name, agent_id, status, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) \
+             (id, project_id, title, model_provider, model_name, agent_id, status, context_level, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
              ON CONFLICT(id) DO UPDATE SET \
                project_id = excluded.project_id, \
                title = excluded.title, \
@@ -1102,6 +1120,7 @@ impl Store for SqliteStore {
                model_name = excluded.model_name, \
                agent_id = excluded.agent_id, \
                status = excluded.status, \
+               context_level = excluded.context_level, \
                created_at = excluded.created_at, \
                updated_at = excluded.updated_at",
         )
@@ -1112,6 +1131,7 @@ impl Store for SqliteStore {
         .bind(&session.model.model)
         .bind(&session.agent_id)
         .bind(session.status.as_str())
+        .bind(session.model.context_level.as_str())
         .bind(session.created_at.to_rfc3339())
         .bind(session.updated_at.to_rfc3339())
         .execute(&store.pool)
@@ -1128,7 +1148,7 @@ impl Store for SqliteStore {
         limit: usize,
         offset: usize,
     ) -> Result<Vec<Session>> {
-        const COLS: &str = "id, project_id, title, model_provider, model_name, agent_id, status, created_at, updated_at";
+        const COLS: &str = "id, project_id, title, model_provider, model_name, agent_id, status, context_level, created_at, updated_at";
         let rows = match project_id {
             Some(pid) => sqlx::query(&format!(
                 "SELECT {COLS} FROM sessions WHERE project_id = ? \
@@ -1154,7 +1174,7 @@ impl Store for SqliteStore {
 
     async fn get_session(&self, id: &SessionId) -> Result<Option<Session>> {
         let row = sqlx::query(
-            "SELECT id, project_id, title, model_provider, model_name, agent_id, status, created_at, updated_at \
+            "SELECT id, project_id, title, model_provider, model_name, agent_id, status, context_level, created_at, updated_at \
              FROM sessions WHERE id = ?",
         )
         .bind(id.to_string())
@@ -1193,7 +1213,7 @@ impl Store for SqliteStore {
                 // Reading the session first also proves the parent row exists inside the
                 // same transaction; `row_to_session` expects every session column.
                 let session_row = sqlx::query(
-                    "SELECT id, project_id, title, model_provider, model_name, agent_id, status, created_at, updated_at \
+                    "SELECT id, project_id, title, model_provider, model_name, agent_id, status, context_level, created_at, updated_at \
                      FROM sessions WHERE id = ?",
                 )
                 .bind(message.session_id.to_string())
@@ -1498,6 +1518,22 @@ impl Store for SqliteStore {
             }
         }
         Ok(out)
+    }
+
+    async fn list_runs_for_session(&self, session_id: &SessionId) -> Result<Vec<AgentRun>> {
+        // Uses `idx_runs_session_id` (expression index on the session id).
+        let rows = sqlx::query(
+            "SELECT json FROM runs \
+             WHERE json_extract(json, '$.input.session_id') = ? \
+             ORDER BY started_at ASC",
+        )
+        .bind(session_id.as_str())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage_err)?;
+        rows.into_iter()
+            .map(|row| decode_json(&row.get::<String, _>("json")))
+            .collect()
     }
 
     async fn save_permission_request(
@@ -1877,15 +1913,20 @@ fn row_to_session(row: &sqlx::sqlite::SqliteRow) -> Result<Session> {
     let status_raw: String = row.get("status");
     let status = SessionStatus::parse(&status_raw)
         .ok_or_else(|| storage_err(format!("invalid session status {status_raw:?}")))?;
+    let level_raw: String = row.get("context_level");
+    let context_level = crate::ide::ContextLevel::parse(&level_raw).ok_or_else(|| {
+        storage_err(format!("invalid session context_level {level_raw:?}"))
+    })?;
     Ok(Session {
         id: SessionId::from_string(row.get::<String, _>("id")),
         project_id: row
             .get::<Option<String>, _>("project_id")
             .map(ProjectId::from_string),
         title: row.get::<String, _>("title"),
-        model: crate::ide::ModelRef::new(
+        model: crate::ide::ModelRef::with_level(
             row.get::<String, _>("model_provider"),
             row.get::<String, _>("model_name"),
+            context_level,
         ),
         agent_id: row.get::<Option<String>, _>("agent_id"),
         status,
@@ -1975,11 +2016,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fresh_database_migrates_to_v4_with_pragmas_and_tables() {
+    async fn fresh_database_migrates_to_v5_with_pragmas_and_tables() {
         let path = temp_db();
         let store = SqliteStore::connect(&db_url(&path)).await.unwrap();
-        assert_eq!(SCHEMA_VERSION, 4);
-        assert_eq!(store.schema_version().await.unwrap(), 4);
+        assert_eq!(SCHEMA_VERSION, 5);
+        assert_eq!(store.schema_version().await.unwrap(), 5);
         let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
             .fetch_one(store.pool())
             .await
@@ -2015,7 +2056,62 @@ mod tests {
         // Reconnecting is a no-op and keeps the version.
         drop(store);
         let again = SqliteStore::connect(&db_url(&path)).await.unwrap();
-        assert_eq!(again.schema_version().await.unwrap(), 4);
+        assert_eq!(again.schema_version().await.unwrap(), 5);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[tokio::test]
+    async fn v4_database_is_upgraded_to_v5_with_default_context_level() {
+        let path = temp_db();
+        {
+            let opts = sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&path)
+                .create_if_missing(true)
+                .foreign_keys(true);
+            let pool = SqlitePoolOptions::new().connect_with(opts).await.unwrap();
+            for statement in V1_STATEMENTS
+                .iter()
+                .chain(V2_STATEMENTS.iter())
+                .chain(V3_STATEMENTS.iter())
+                .chain(V4_STATEMENTS.iter())
+            {
+                sqlx::query(statement).execute(&pool).await.unwrap();
+            }
+            sqlx::query("PRAGMA user_version = 4")
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO sessions (id, project_id, title, model_provider, model_name, agent_id, status, created_at, updated_at) \
+                 VALUES ('ses_v4', NULL, 'v4 chat', 'deepseek', 'deepseek-chat', NULL, 'idle', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            pool.close().await;
+        }
+        let store = SqliteStore::connect(&db_url(&path)).await.unwrap();
+        assert_eq!(store.schema_version().await.unwrap(), 5);
+        let session_id = SessionId::from_string("ses_v4");
+        let session = store.get_session(&session_id).await.unwrap().unwrap();
+        assert_eq!(session.title, "v4 chat");
+        assert_eq!(session.model.context_level, crate::ide::ContextLevel::Default);
+        // The new column is writable after the migration.
+        let mut session = session;
+        session.model.context_level = crate::ide::ContextLevel::Medium;
+        store.save_session(&session).await.unwrap();
+        let reloaded = store.get_session(&session_id).await.unwrap().unwrap();
+        assert_eq!(reloaded.model.context_level, crate::ide::ContextLevel::Medium);
+        // A partially migrated file (column already present) still opens.
+        sqlx::query("PRAGMA user_version = 4")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        drop(store);
+        let again = SqliteStore::connect(&db_url(&path)).await.unwrap();
+        assert_eq!(again.schema_version().await.unwrap(), 5);
+        let reloaded = again.get_session(&session_id).await.unwrap().unwrap();
+        assert_eq!(reloaded.model.context_level, crate::ide::ContextLevel::Medium);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -2041,7 +2137,7 @@ mod tests {
             pool.close().await;
         }
         let store = SqliteStore::connect(&db_url(&path)).await.unwrap();
-        assert_eq!(store.schema_version().await.unwrap(), 4);
+        assert_eq!(store.schema_version().await.unwrap(), 5);
         assert_eq!(
             store.get_setting("legacy").await.unwrap().as_deref(),
             Some("kept")
@@ -2142,10 +2238,10 @@ mod tests {
         store.append_ide_event(&mut event).await.unwrap();
         assert_eq!(event.seq, 1);
         assert_eq!(event.session_seq, 1);
-        // Reconnecting at v4 is a no-op.
+        // Reconnecting at the latest schema is a no-op.
         drop(store);
         let again = SqliteStore::connect(&db_url(&path)).await.unwrap();
-        assert_eq!(again.schema_version().await.unwrap(), 4);
+        assert_eq!(again.schema_version().await.unwrap(), 5);
         assert_eq!(
             again
                 .list_ide_session_events(&session_id, 0, 10)
@@ -2658,7 +2754,11 @@ mod tests {
         // Updating the same session id must UPDATE in place rather than delete
         // and reinsert the row (`ON DELETE CASCADE` would wipe children).
         session.title = "Renamed".into();
-        session.model = crate::ide::ModelRef::new("openai", "gpt-4o");
+        session.model = crate::ide::ModelRef::with_level(
+            "openai",
+            "gpt-4o",
+            crate::ide::ContextLevel::High,
+        );
         session.agent_id = Some("agent-1".into());
         session.status = SessionStatus::Running;
         session.updated_at = Utc::now() + chrono::Duration::seconds(1);
@@ -2668,7 +2768,18 @@ mod tests {
         assert_eq!(loaded.title, "Renamed");
         assert_eq!(loaded.model.provider, "openai");
         assert_eq!(loaded.model.model, "gpt-4o");
+        assert_eq!(loaded.model.context_level, crate::ide::ContextLevel::High);
         assert_eq!(loaded.agent_id.as_deref(), Some("agent-1"));
+        // The list query returns the persisted context level too.
+        let listed = store.list_sessions(None, 10, 0).await.unwrap();
+        let listed_loaded = listed
+            .iter()
+            .find(|s| s.id == session.id)
+            .expect("session listed");
+        assert_eq!(
+            listed_loaded.model.context_level,
+            crate::ide::ContextLevel::High
+        );
         assert_eq!(loaded.status, SessionStatus::Running);
         assert_eq!(loaded.created_at, created_at);
         assert_eq!(loaded.updated_at, session.updated_at);
@@ -3251,7 +3362,7 @@ mod tests {
             pool.close().await;
         }
         let store = SqliteStore::connect(&db_url(&path)).await.unwrap();
-        assert_eq!(store.schema_version().await.unwrap(), 4);
+        assert_eq!(store.schema_version().await.unwrap(), 5);
         let session_id = SessionId::from_string("ses_v2");
         let session = store.get_session(&session_id).await.unwrap().unwrap();
         assert_eq!(session.title, "v2 chat");
@@ -3306,10 +3417,10 @@ mod tests {
             1
         );
 
-        // Reconnecting at v4 is a no-op.
+        // Reconnecting at the latest schema is a no-op.
         drop(store);
         let again = SqliteStore::connect(&db_url(&path)).await.unwrap();
-        assert_eq!(again.schema_version().await.unwrap(), 4);
+        assert_eq!(again.schema_version().await.unwrap(), 5);
         assert!(again
             .get_permission_request(&request.id)
             .await
@@ -3358,7 +3469,7 @@ mod tests {
             pool.close().await;
         }
         let store = SqliteStore::connect(&db_url(&path)).await.unwrap();
-        assert_eq!(store.schema_version().await.unwrap(), 4);
+        assert_eq!(store.schema_version().await.unwrap(), 5);
 
         let agent_id = AgentId::new();
         let other_agent = AgentId::new();
@@ -3478,7 +3589,7 @@ mod tests {
         // Round-trip through a fresh connection.
         drop(store);
         let again = SqliteStore::connect(&db_url(&path)).await.unwrap();
-        assert_eq!(again.schema_version().await.unwrap(), 4);
+        assert_eq!(again.schema_version().await.unwrap(), 5);
         assert_eq!(again.list_agent_states(&agent_id).await.unwrap().len(), 1);
         assert_eq!(
             again

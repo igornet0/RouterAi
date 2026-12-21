@@ -205,23 +205,21 @@ impl RuntimeBuilder {
             .unwrap_or_else(|| Arc::new(MemoryStore::new()) as Arc<dyn Store>);
         let bus = EventBus::new(self.config.event_capacity);
         let (ide_events, _) = broadcast::channel(1024);
-        // Phase 6: optional MCP adapter. The registry is created before the
-        // run manager because the IDE run loop resolves `mcp.*` tools from it.
+        // Phase 6: MCP adapter. The registry always exists (even with zero
+        // servers) so servers can be added/removed at runtime through the
+        // API; configured servers are connected here under the runtime
+        // security policy.
         let security_policy = self.security_policy;
         let configured_mcp_servers = self.mcp_servers.clone();
-        let mcp = if self.mcp_servers.is_empty()
-            || (self.mcp_unconnected && self.mcp_test_endpoints.is_empty())
-        {
-            None
-        } else {
-            let mcp_registry = routerai_mcp::McpRegistry::new(security_policy.clone())
-                .with_servers(self.mcp_servers);
-            for (id, endpoint) in &self.mcp_test_endpoints {
-                mcp_registry.set_test_endpoint(id, endpoint.clone()).await;
-            }
+        let mcp_registry = routerai_mcp::McpRegistry::new(security_policy.clone())
+            .with_servers(self.mcp_servers);
+        for (id, endpoint) in &self.mcp_test_endpoints {
+            mcp_registry.set_test_endpoint(id, endpoint.clone()).await;
+        }
+        if !(self.mcp_unconnected && self.mcp_test_endpoints.is_empty()) {
             mcp_registry.connect_all().await;
-            Some(Arc::new(mcp_registry))
-        };
+        }
+        let mcp = Some(Arc::new(mcp_registry));
         let handlers = HandlerEngine::new();
         let agents = AgentStore::new();
         let scheduler = Scheduler::new();
@@ -898,19 +896,50 @@ impl RouterRuntime {
         Ok(enabled)
     }
 
-    /// Optional MCP adapter registry, present when at least one MCP server
-    /// was configured on the builder.
+    /// MCP adapter registry. Always present: servers can be added, removed
+    /// and reconnected at runtime; without configured servers it simply
+    /// contributes no tools.
     pub fn mcp(&self) -> Option<&Arc<routerai_mcp::McpRegistry>> {
         self.mcp.as_ref()
     }
 
-    /// Connection status of every configured MCP server (empty when MCP is
-    /// not configured).
+    /// Connection status of every configured MCP server.
     pub async fn mcp_statuses(&self) -> Vec<routerai_mcp::McpServerStatus> {
         match &self.mcp {
             Some(mcp) => mcp.statuses().await,
             None => routerai_mcp::McpRegistry::unconnected_statuses(&self.mcp_configured),
         }
+    }
+
+    /// Re-scan the skill directory `root` and register every discovered
+    /// skill that is not registered yet (used after installing a skill from
+    /// the catalog). Returns the number of newly registered skills.
+    pub async fn reload_skills(&self, root: &std::path::Path) -> Result<usize> {
+        if !root.is_dir() {
+            return Ok(0);
+        }
+        let discovered =
+            routerai_skill::discover(&routerai_skill::DiscoveryConfig::new([root.to_path_buf()]))
+                .await?;
+        let mut added = 0;
+        for skill in discovered {
+            if self.skills.get(&skill.manifest.id).await.is_some() {
+                continue;
+            }
+            self.skills.register(skill.manifest, Some(skill.dir)).await?;
+            added += 1;
+        }
+        if added > 0 {
+            self.hydrate_skill_flags().await?;
+        }
+        Ok(added)
+    }
+
+    /// Remove a skill from the registry (and forget its persisted enabled
+    /// flag). Refuses while another skill depends on it.
+    pub async fn remove_skill(&self, id: &str) -> Result<()> {
+        self.skills.remove(id).await?;
+        Ok(())
     }
 
     /// Tool ids contributed by currently started plugins (not part of the

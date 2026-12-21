@@ -2,8 +2,11 @@
 
 mod api;
 mod credentials;
+mod extensions_catalog;
 mod ide;
 mod pricing;
+mod providers_config;
+mod providers_import;
 mod static_files;
 
 use std::net::SocketAddr;
@@ -51,9 +54,20 @@ struct Args {
     #[arg(long, env = "ROUTERAI_PRICING_FILE")]
     pricing_file: Option<PathBuf>,
 
-    /// Directory scanned for skill packages (`ROUTERAI_SKILLS_DIR`).
+    /// OpenCode-style provider/model configuration JSON (default
+    /// `<data dir>/providers.json` when present; `ROUTERAI_PROVIDERS_CONFIG`).
+    #[arg(long, env = "ROUTERAI_PROVIDERS_CONFIG")]
+    providers_config: Option<PathBuf>,
+
+    /// Directory scanned for skill packages (default `<data dir>/skills`,
+    /// `ROUTERAI_SKILLS_DIR`).
     #[arg(long, env = "ROUTERAI_SKILLS_DIR")]
     skills_dir: Option<PathBuf>,
+
+    /// Runtime-editable MCP servers JSON (default `<data dir>/mcp.json`,
+    /// `ROUTERAI_MCP_CONFIG`). Contains bearer tokens, written with mode 0600.
+    #[arg(long, env = "ROUTERAI_MCP_CONFIG")]
+    mcp_config: Option<PathBuf>,
 
     /// Optional allow-list root: IDE projects must live inside it
     /// (`ROUTERAI_WORKSPACE_ROOT`).
@@ -84,6 +98,49 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let prices = pricing::load_price_sheet(&pricing_path).await?;
     let secrets_key = credentials::secret_store_key(&data).await?;
     let ai = build_ai_client(&data, &prices, &secrets_key).await?;
+    // Operator-managed providers/models (OpenCode-style JSON): registers
+    // OpenAI-compatible adapters, model metadata and zero-cost pricing for
+    // configured models that the price sheet does not price.
+    let mut providers_default_model: Option<(String, String, routerai::ide::ContextLevel)> = None;
+    let providers_path = providers_config::config_path(&data, args.providers_config.as_deref());
+    let mut providers_required = args.providers_config.is_some();
+    if providers_required {
+        // Explicit flag: must exist.
+    } else if let Ok(raw) = std::env::var(providers_config::PROVIDERS_CONFIG_ENV) {
+        providers_required = !raw.trim().is_empty();
+    }
+    let loaded_providers_config =
+        match providers_config::ProvidersConfig::load(&providers_path, providers_required).await {
+            Ok(Some(cfg)) => {
+                providers_default_model = cfg.default_model_parts();
+                let report = cfg.apply(&ai).await;
+                tracing::info!(
+                    path = %providers_path.display(),
+                    providers = ?report.providers,
+                    models = report.models.len(),
+                    skipped = ?report.skipped,
+                    "providers config loaded"
+                );
+                cfg
+            }
+            Ok(None) => {
+                tracing::info!(
+                    path = %providers_path.display(),
+                    "providers config not found; starting with no configured providers"
+                );
+                providers_config::ProvidersConfig::default()
+            }
+            Err(err) => {
+                return Err(
+                    format!("invalid providers config {}: {err}", providers_path.display())
+                        .into(),
+                );
+            }
+        };
+    let provider_config = Arc::new(crate::ide::providers::ProviderConfigState::new(
+        providers_path,
+        loaded_providers_config,
+    ));
     tracing::info!(
         data_dir = %data.display(),
         providers = ai.provider_summaries().len(),
@@ -100,19 +157,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ide_config = ide_config.with_workspace_root(root);
     }
     if let Ok(raw) = std::env::var("ROUTERAI_DEFAULT_MODEL") {
-        if let Some((provider, model)) = raw.trim().split_once('/') {
-            if !provider.is_empty() && !model.is_empty() {
-                ide_config = ide_config.with_default_model(provider, model);
-            }
+        let parsed = providers_config::ProvidersConfig {
+            model: Some(raw.trim().to_string()),
+            ..Default::default()
+        };
+        if let Some((provider, model, level)) = parsed.default_model_parts() {
+            ide_config = ide_config.with_default_model_and_level(provider, model, level);
         }
+    } else if let Some((provider, model, level)) = &providers_default_model {
+        ide_config = ide_config.with_default_model_and_level(
+            provider.clone(),
+            model.clone(),
+            *level,
+        );
     }
     if let Ok(raw) = std::env::var("ROUTERAI_ALLOWED_ORIGINS") {
         ide_config.allowed_origins = routerai::ide::IdeConfig::parse_origins(&raw);
-    }
-    if std::env::var("ROUTERAI_AUTH_DISABLED")
-        .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-    {
-        ide_config.auth_enabled = false;
     }
     if let Ok(raw) = std::env::var("ROUTERAI_MAX_CONCURRENT_RUNS") {
         match routerai::ide::IdeConfig::parse_positive_u64(&raw) {
@@ -240,6 +300,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+    // Skills are always discovered from a directory (`<data>/skills` by
+    // default) so catalog-installed skills are picked up at startup and
+    // can be installed/removed at runtime.
+    let skills_dir = args
+        .skills_dir
+        .clone()
+        .unwrap_or_else(|| data.join("skills"));
     let runtime = {
         let mut builder = RouterRuntime::builder()
             .ai(Arc::clone(&ai))
@@ -247,10 +314,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .max_concurrent_runs(ide_config.max_concurrent_runs)
             .workspace_root(ide_config.workspace_root.clone())
             .approval_timeout_secs(ide_config.approval_timeout_secs);
-        if let Some(dir) = &args.skills_dir {
-            tracing::info!(skills_dir = %dir.display(), "discovering skills");
-            builder = builder.discover_skills(dir);
+        if let Err(err) = tokio::fs::create_dir_all(&skills_dir).await {
+            tracing::warn!(
+                skills_dir = %skills_dir.display(),
+                error = %err,
+                "cannot create skills directory"
+            );
         }
+        tracing::info!(skills_dir = %skills_dir.display(), "discovering skills");
+        builder = builder.discover_skills(skills_dir.clone());
         if !ide_config.mcp_servers.is_empty() {
             tracing::info!(
                 servers = ide_config.mcp_servers.len(),
@@ -260,6 +332,36 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Arc::new(builder.build().await?)
     };
+    // Stored (runtime-editable) MCP servers from `<data>/mcp.json`: connect
+    // them at startup alongside the operator `ROUTERAI_MCP_SERVERS`.
+    let mcp_config_path = args
+        .mcp_config
+        .clone()
+        .unwrap_or_else(|| data.join("mcp.json"));
+    let stored_mcp_servers = match crate::ide::extensions::load_mcp_config(&mcp_config_path).await {
+        Ok(servers) => servers,
+        Err(err) => {
+            tracing::warn!(
+                path = %mcp_config_path.display(),
+                error = %err,
+                "ignoring invalid MCP config; stored MCP servers disabled"
+            );
+            Vec::new()
+        }
+    };
+    if !stored_mcp_servers.is_empty() {
+        tracing::info!(
+            servers = stored_mcp_servers.len(),
+            path = %mcp_config_path.display(),
+            "connecting stored MCP servers"
+        );
+        crate::ide::extensions::connect_stored_servers(&runtime, &stored_mcp_servers).await;
+    }
+    let mcp_config = Arc::new(crate::ide::extensions::McpConfigState::new(
+        mcp_config_path,
+        ide_config.mcp_servers.clone(),
+        stored_mcp_servers,
+    ));
     tracing::info!(
         skills = runtime.skills().list().await.len(),
         max_concurrent_runs = runtime.runs().max_concurrent_runs(),
@@ -272,21 +374,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?);
     runtime.sinks().add_sink(sink).await;
 
-    let token = if ide_config.auth_enabled {
-        let token = crate::ide::load_or_create_token(&ide_config.auth_token_path)
-            .await
-            .map_err(|e| format!("cannot initialise local auth token: {e}"))?;
-        Some(token)
-    } else {
-        tracing::warn!("local bearer authentication is DISABLED (ROUTERAI_AUTH_DISABLED)");
-        None
-    };
+    // Local client: token login is removed; no bearer token is created or
+    // required. `AuthState::new(None)` makes `auth_middleware` a pass-through
+    // and `/api/v1/auth/login` reports `auth_enabled: false`.
+    ide_config.auth_enabled = false;
+    tracing::info!("local client mode: bearer-token authentication disabled");
     ide_config.schema_version = store.schema_version().await.unwrap_or(0);
 
     let data_for_state = data.clone();
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
-    let auth_state = crate::ide::AuthState::new(token);
+    let auth_state = crate::ide::AuthState::new(None);
     let ide_config = Arc::new(ide_config);
 
     // IDE routes are registered before `api::router(state)` consumes `state`.
@@ -305,6 +403,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             ide_config.run_rate_limit_window(),
         )),
         peer_addr: None,
+        providers: Arc::clone(&provider_config),
+        catalog: Arc::new(crate::extensions_catalog::ExtensionsCatalog::new()),
+        mcp_config,
+        skills_dir,
     };
     let ide_router = crate::ide::routes::router(ide_state);
     let cleanup_handle = crate::ide::cleanup::spawn_cleanup(

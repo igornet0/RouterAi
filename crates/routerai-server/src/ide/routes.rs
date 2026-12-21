@@ -47,6 +47,14 @@ pub struct IdeState {
     /// Peer address of the current connection (for rate-limit keys when no
     /// bearer token is presented).
     pub peer_addr: Option<std::net::SocketAddr>,
+    /// Runtime-editable provider/model configuration (`providers.json`).
+    pub providers: Arc<crate::ide::providers::ProviderConfigState>,
+    /// Extensions catalog (MCP registry, skills.sh, npm, built-in references).
+    pub catalog: Arc<crate::extensions_catalog::ExtensionsCatalog>,
+    /// Runtime-editable MCP servers (`mcp.json`) mirrored into the runtime.
+    pub mcp_config: Arc<crate::ide::extensions::McpConfigState>,
+    /// Directory where catalog-installed skills are written (`<data>/skills`).
+    pub skills_dir: std::path::PathBuf,
 }
 
 /// Default limit for list endpoints.
@@ -73,6 +81,7 @@ pub fn router(state: IdeState) -> Router {
         .route("/api/v1/auth/logout", post(auth_logout))
         .route("/api/v1/auth/rotate", post(auth_rotate))
         .route("/api/v1/projects", get(list_projects).post(create_project))
+        .route("/api/v1/fs/dirs", get(crate::ide::fs_browser::list_dirs))
         .route(
             "/api/v1/projects/{id}",
             get(get_project)
@@ -91,6 +100,10 @@ pub fn router(state: IdeState) -> Router {
             get(list_messages).post(append_message),
         )
         .route(
+            "/api/v1/sessions/{id}/usage",
+            get(crate::ide::usage::session_usage),
+        )
+        .route(
             "/api/v1/sessions/{id}/events",
             get(crate::ide::sse::session_events),
         )
@@ -107,7 +120,44 @@ pub fn router(state: IdeState) -> Router {
         .route("/api/v1/plugins/{id}/disable", post(disable_plugin))
         .route("/api/v1/skills/{id}/enable", post(enable_skill))
         .route("/api/v1/skills/{id}/disable", post(disable_skill))
+        .route(
+            "/api/v1/skills/install",
+            post(crate::ide::extensions::install_skill),
+        )
+        .route(
+            "/api/v1/skills/{id}",
+            delete(crate::ide::extensions::delete_skill),
+        )
+        .route(
+            "/api/v1/extensions/catalog",
+            get(crate::ide::extensions::get_catalog),
+        )
+        .route(
+            "/api/v1/extensions/catalog/{kind}/{*id}",
+            get(crate::ide::extensions::get_catalog_entry),
+        )
+        .route(
+            "/api/v1/mcp/servers",
+            get(crate::ide::extensions::get_mcp_servers)
+                .put(crate::ide::extensions::put_mcp_servers),
+        )
+        .route(
+            "/api/v1/mcp/servers/{id}/test",
+            post(crate::ide::extensions::test_mcp_server),
+        )
         .route("/api/v1/models", get(crate::ide::models::list_models))
+        .route(
+            "/api/v1/providers/config",
+            get(crate::ide::providers::get_config).put(crate::ide::providers::put_config),
+        )
+        .route(
+            "/api/v1/providers/import/sources",
+            get(crate::ide::providers::get_import_sources),
+        )
+        .route(
+            "/api/v1/providers/import",
+            post(crate::ide::providers::import_provider_source),
+        )
         .route(
             "/api/v1/models/refresh",
             post(crate::ide::models::refresh_models),
@@ -210,9 +260,13 @@ async fn settings(State(state): State<IdeState>) -> Json<Value> {
         "run_rate_limit_max": effective_run_rate_limit(cfg),
         "run_rate_limit_window_secs": cfg.run_rate_limit_window().as_secs(),
         // Phase 6: external MCP servers (tokens redacted), their connection
-        // status and the LSP servers wired to `diagnostics.lsp`.
-        "mcp_servers": cfg
-            .mcp_servers
+        // status and the LSP servers wired to `diagnostics.lsp`. MCP servers
+        // include both the operator env servers and the runtime-editable ones
+        // stored in `mcp.json`.
+        "mcp_servers": state
+            .mcp_config
+            .all()
+            .await
             .iter()
             .map(|server| server.public_json())
             .collect::<Vec<_>>(),

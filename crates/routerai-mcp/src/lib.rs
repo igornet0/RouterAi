@@ -43,10 +43,11 @@ mod registry;
 mod rpc;
 
 pub use client::{McpClient, McpServerInfo, McpToolCallResult, McpToolInfo};
-pub use config::{McpClientConfig, McpServerConfig, MAX_TOOL_DESCRIPTION_LEN};
+pub use config::{McpClientConfig, McpServerConfig, DEFAULT_TIMEOUT_SECS, MAX_TOOL_DESCRIPTION_LEN};
 pub use error::McpError;
 pub use registry::{
     mcp_tool_permissions, split_tool_id, McpRegistry, McpServerStatus, McpToolCatalog, McpToolSpec,
+    RuntimeConnectOutcome,
 };
 pub use rpc::{MCP_PROTOCOL_VERSION, MCP_SESSION_HEADER, MCP_VERSION_HEADER};
 

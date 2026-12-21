@@ -194,6 +194,14 @@ impl ModelPricing {
         }
     }
 
+    /// Zero-cost price (USD 0 for every token class). Used for locally hosted
+    /// models configured without a price sheet: the cost is known to be zero,
+    /// so budgeted requests are bounded and never refused as unpriced.
+    pub fn free(provider: ProviderId, model: impl Into<ModelId>) -> Self {
+        let zero = Decimal::ZERO;
+        Self::per_million(provider, model, zero, zero)
+    }
+
     /// Rate (USD per 1M tokens) for `class` at the **base** rates, or `None` when
     /// the class cannot be priced. Policy (the same in every tier):
     ///
@@ -367,6 +375,14 @@ impl StaticPricing {
         }
     }
 
+    /// Remove a runtime-added price for one provider/model.
+    pub fn remove(&self, provider: &ProviderId, model: &ModelId) {
+        let key = (provider.to_string(), model.to_string());
+        if let Ok(mut g) = self.entries.write() {
+            g.remove(&key);
+        }
+    }
+
     /// Sync get.
     pub fn get(&self, provider: &ProviderId, model: &ModelId) -> Option<ModelPricing> {
         let key = (provider.to_string(), model.to_string());
@@ -497,6 +513,13 @@ impl PricingRegistry {
     /// A price sheet this registry has held, by [`ModelPricing::version`].
     pub fn get_version(&self, version: &str) -> Option<ModelPricing> {
         self.history.read().ok()?.get(version).cloned()
+    }
+
+    /// Remove a runtime-added price (for example an auto zero-cost price of a
+    /// configured model that has just been removed from `providers.json`).
+    /// Prices that came from the local price sheet should not be removed here.
+    pub fn remove_price(&self, provider: &ProviderId, model: &ModelId) {
+        self.static_table.remove(provider, model);
     }
 
     /// Sync lookup.

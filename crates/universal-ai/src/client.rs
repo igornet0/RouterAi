@@ -887,6 +887,20 @@ impl AiClient {
         g.retain(|p| &p.id() != id);
     }
 
+    /// Remove managed keys that belong to `provider` (call when a configured
+    /// provider carries its own static `apiKey` or is keyless, so a leftover
+    /// managed key from an earlier setup never overrides the config).
+    pub async fn remove_managed_keys(&self, provider: &ProviderId) {
+        let removed = self.keys.remove_provider_keys(provider).await;
+        if !removed.is_empty() {
+            tracing::info!(
+                provider = %provider,
+                keys = removed.len(),
+                "removed managed keys overridden by configured provider"
+            );
+        }
+    }
+
     /// Ensure a provider adapter exists for a managed API key (+ optional base URL).
     ///
     /// The registered adapter is keyless: each request binds the key selected for it

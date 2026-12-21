@@ -94,6 +94,17 @@ pub(super) struct Harness {
     pub(super) mcp_connect: bool,
     pub(super) mcp_test_endpoint: Option<String>,
     pub(super) lsp_servers: rtools::diagnostics::lsp::LspServerMap,
+    /// Operator-managed providers/models JSON applied after the AI client is
+    /// built (mirrors `main.rs` loading `providers.json`).
+    pub(super) providers_config: Option<crate::providers_config::ProvidersConfig>,
+    /// Home directory scanned for OpenCode / Cursor / Codex configs.
+    pub(super) import_home: Option<PathBuf>,
+    /// Skills directory discovered at startup (default `<data>/skills`).
+    pub(super) skills_dir: Option<PathBuf>,
+    /// Catalog HTTP base overrides `(host, base URL)` for wiremock tests.
+    pub(super) catalog_overrides: Vec<(String, String)>,
+    /// Runtime-editable MCP servers seeded into `mcp.json` at startup.
+    pub(super) stored_mcp_servers: Vec<routerai_mcp::McpServerConfig>,
 }
 
 impl Harness {
@@ -111,7 +122,7 @@ impl Harness {
             dir,
             workspace,
             project_dir,
-            token: Some(TOKEN.to_string()),
+            token: None,
             workspace_root: None,
             allowed_origins: Vec::new(),
             default_model: None,
@@ -121,7 +132,7 @@ impl Harness {
             models: Vec::new(),
             custom_providers: Vec::new(),
             max_concurrent_runs: None,
-            auth_enabled: true,
+            auth_enabled: false,
             approval_timeout_secs: None,
             max_body_bytes: None,
             run_rate_limit_max: None,
@@ -131,6 +142,11 @@ impl Harness {
             mcp_connect: true,
             mcp_test_endpoint: None,
             lsp_servers: Default::default(),
+            providers_config: None,
+            import_home: None,
+            skills_dir: None,
+            catalog_overrides: Vec::new(),
+            stored_mcp_servers: Vec::new(),
         }
     }
 
@@ -175,6 +191,9 @@ impl Harness {
             for provider in &self.custom_providers {
                 ai.register_provider(Arc::clone(provider));
             }
+            if let Some(cfg) = &self.providers_config {
+                cfg.apply(&ai).await;
+            }
             Some(Arc::new(ai))
         } else {
             None
@@ -215,7 +234,50 @@ impl Harness {
                 builder = builder.mcp_servers_without_connecting_for_test(self.mcp_servers.clone());
             }
         }
+        let skills_dir = self
+            .skills_dir
+            .clone()
+            .unwrap_or_else(|| data.join("skills"));
+        std::fs::create_dir_all(&skills_dir).unwrap();
+        builder = builder.discover_skills(skills_dir.clone());
         let runtime = Arc::new(builder.build().await.unwrap());
+        let mcp_config_path = data.join("mcp.json");
+        let stored_mcp_servers = if self.stored_mcp_servers.is_empty() {
+            Vec::new()
+        } else {
+            let persisted: Vec<Value> = self
+                .stored_mcp_servers
+                .iter()
+                .map(routerai_mcp::McpServerConfig::to_persisted_json)
+                .collect();
+            std::fs::write(
+                &mcp_config_path,
+                serde_json::to_string_pretty(&json!({ "servers": persisted })).unwrap(),
+            )
+            .unwrap();
+            self.stored_mcp_servers.clone()
+        };
+        if let Some(endpoint) = &self.mcp_test_endpoint {
+            if let Some(mcp) = runtime.mcp() {
+                for server in &stored_mcp_servers {
+                    let url = format!("{}/mcp", endpoint.trim_end_matches('/'));
+                    mcp.set_test_endpoint(&server.id, url).await;
+                }
+            }
+        }
+        crate::ide::extensions::connect_stored_servers(&runtime, &stored_mcp_servers).await;
+        let mcp_config = Arc::new(crate::ide::extensions::McpConfigState::new(
+            mcp_config_path,
+            self.mcp_servers.clone(),
+            stored_mcp_servers,
+        ));
+        let mut catalog_http = crate::extensions_catalog::CatalogHttp::new();
+        for (host, base) in &self.catalog_overrides {
+            catalog_http = catalog_http.with_base_override(host, base.clone());
+        }
+        let catalog = Arc::new(crate::extensions_catalog::ExtensionsCatalog::with_http(
+            catalog_http,
+        ));
         let sink = Arc::new(
             HttpWebhookSink::new(runtime.sinks().clone(), WebhookSinkConfig::default()).unwrap(),
         );
@@ -259,7 +321,11 @@ impl Harness {
         }
 
         let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
-        let auth_state = AuthState::new(self.token.clone());
+        let auth_state = AuthState::new(if self.auth_enabled {
+            self.token.clone()
+        } else {
+            None
+        });
         let ide_state = IdeState {
             runtime: Arc::clone(&runtime),
             config: Arc::new(ide_config.clone()),
@@ -272,6 +338,16 @@ impl Harness {
                 ide_config.run_rate_limit_window(),
             )),
             peer_addr: None,
+            providers: Arc::new(
+                crate::ide::providers::ProviderConfigState::new(
+                    data.join("providers.json"),
+                    self.providers_config.clone().unwrap_or_default(),
+                )
+                .with_import_home(self.import_home.clone()),
+            ),
+            catalog,
+            mcp_config,
+            skills_dir,
         };
         let ide_router = crate::ide::routes::router(ide_state);
         let state = AppState {
@@ -318,12 +394,14 @@ pub(super) async fn build_test_app_over_runtime(
     let prices = Arc::new(test_prices());
     let mut ide_config = IdeConfig::new(data);
     ide_config.schema_version = runtime.store().schema_version().await.unwrap();
-    ide_config.auth_token_path = data.join("auth.token");
-    if !ide_config.auth_token_path.exists() {
-        std::fs::write(&ide_config.auth_token_path, format!("{TOKEN}\n")).unwrap();
-    }
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
-    let auth_state = AuthState::new(Some(TOKEN.to_string()));
+    let auth_state = AuthState::new(None);
+    let skills_dir = data.join("skills");
+    let _ = std::fs::create_dir_all(&skills_dir);
+    let stored_mcp_servers =
+        crate::ide::extensions::load_mcp_config(&data.join("mcp.json"))
+            .await
+            .unwrap_or_default();
     let ide_state = IdeState {
         runtime: Arc::clone(&runtime),
         config: Arc::new(ide_config.clone()),
@@ -336,6 +414,20 @@ pub(super) async fn build_test_app_over_runtime(
             ide_config.run_rate_limit_window(),
         )),
         peer_addr: None,
+        providers: Arc::new(crate::ide::providers::ProviderConfigState::new(
+            data.join("providers.json"),
+            std::fs::read_to_string(data.join("providers.json"))
+                .ok()
+                .and_then(|text| crate::providers_config::ProvidersConfig::parse(&text).ok())
+                .unwrap_or_default(),
+        )),
+        catalog: Arc::new(crate::extensions_catalog::ExtensionsCatalog::new()),
+        mcp_config: Arc::new(crate::ide::extensions::McpConfigState::new(
+            data.join("mcp.json"),
+            Vec::new(),
+            stored_mcp_servers,
+        )),
+        skills_dir,
     };
     let ide_router = crate::ide::routes::router(ide_state);
     let state = AppState {
@@ -522,7 +614,10 @@ pub(super) fn assert_envelope(body: &Value, code: &str) {
 
 #[tokio::test]
 async fn auth_rejects_missing_or_wrong_token_and_accepts_bearer_and_cookie() {
-    let app = Harness::new().build().await;
+    let mut h = Harness::new();
+    h.auth_enabled = true;
+    h.token = Some(TOKEN.to_string());
+    let app = h.build().await;
 
     // Public health endpoint needs no token.
     let (status, _, body) = app.request(Method::GET, "/health", None, &[]).await;
@@ -603,15 +698,27 @@ async fn auth_rejects_missing_or_wrong_token_and_accepts_bearer_and_cookie() {
 
 #[tokio::test]
 async fn auth_disabled_allows_requests_without_token() {
-    let mut h = Harness::new();
-    h.auth_enabled = false;
-    h.token = None;
-    let app = h.build().await;
+    // Default local-client mode: no token is configured and requests work.
+    let app = Harness::new().build().await;
     let (status, _, body) = app
         .request(Method::GET, "/api/v1/projects", None, &[])
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["projects"], json!([]));
+    let (status, _, body) = app
+        .request(
+            Method::POST,
+            "/api/v1/auth/login",
+            Some(json!({ "token": "anything" })),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["auth_enabled"], false);
+    let (status, body) = app.auth(Method::GET, "/api/v1/settings", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["auth_enabled"], false);
+    assert_eq!(body["run_rate_limit_max"], 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -661,15 +768,15 @@ async fn health_and_settings_are_consistent() {
     let (status, body) = app.auth(Method::GET, "/api/v1/health", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["ok"], true);
-    assert_eq!(body["schema_version"], 4);
+    assert_eq!(body["schema_version"], 5);
     assert_eq!(body["checks"]["database"]["ok"], true);
     assert_eq!(body["checks"]["ai_client"]["ok"], true);
     assert_eq!(body["checks"]["kill_switch"], false);
 
     let (status, body) = app.auth(Method::GET, "/api/v1/settings", None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["auth_enabled"], true);
-    assert_eq!(body["schema_version"], 4);
+    assert_eq!(body["auth_enabled"], false);
+    assert_eq!(body["schema_version"], 5);
     assert_eq!(body["max_page_size"], 200);
     assert_eq!(body["max_concurrent_runs"], 4);
     assert_eq!(body["event_retention_days"], 30);
@@ -874,6 +981,160 @@ async fn project_without_workspace_root_accepts_any_valid_directory() {
     assert_eq!(status, StatusCode::CREATED, "{body}");
 }
 
+#[tokio::test]
+async fn fs_dirs_lists_workspace_folders_and_rejects_escapes() {
+    let mut h = Harness::new();
+    h.workspace_root = Some(h.workspace.clone());
+    let app = h.build().await;
+
+    // Fixture: demo-project (to be registered), alpha/alpha-beta (nested),
+    // hidden + secret dirs, a file, a symlink outside the workspace.
+    let alpha = app.workspace.join("alpha");
+    let alpha_beta = alpha.join("alpha-beta");
+    std::fs::create_dir_all(&alpha_beta).unwrap();
+    std::fs::create_dir_all(app.workspace.join(".hidden")).unwrap();
+    std::fs::create_dir_all(app.workspace.join(".ssh")).unwrap();
+    std::fs::write(app.workspace.join("notes.txt"), "x").unwrap();
+    let outside = app.dir.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, app.workspace.join("escape-link")).unwrap();
+
+    // Register demo-project so the listing marks it as a project.
+    let (status, body) = app
+        .auth(
+            Method::POST,
+            "/api/v1/projects",
+            Some(json!({ "root_path": app.project_dir.display().to_string() })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    // Workspace root listing.
+    let (status, body) = app.auth(Method::GET, "/api/v1/fs/dirs", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["path"], "");
+    assert_eq!(body["parent"], Value::Null);
+    assert_eq!(body["can_select"], false);
+    assert_eq!(body["workspace"]["path"], "");
+    assert!(body["workspace"]["name"]
+        .as_str()
+        .is_some_and(|n| !n.is_empty()));
+    let names: Vec<&str> = body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["alpha", "demo-project"]);
+    let alpha_entry = &body["entries"][0];
+    assert_eq!(alpha_entry["path"], "alpha");
+    assert_eq!(alpha_entry["selectable"], true);
+    assert_eq!(alpha_entry["is_project"], false);
+    assert_eq!(alpha_entry["nested"], false);
+    let project_entry = &body["entries"][1];
+    assert_eq!(project_entry["path"], "demo-project");
+    assert_eq!(project_entry["is_project"], true);
+    assert_eq!(project_entry["selectable"], false);
+
+    // Subdirectory listing: parent link, nested subfolder flagged.
+    let (status, body) = app
+        .auth(Method::GET, "/api/v1/fs/dirs?path=alpha", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["path"], "alpha");
+    assert_eq!(body["name"], "alpha");
+    assert_eq!(body["parent"], "");
+    assert_eq!(body["can_select"], true);
+    let entries = body["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["name"], "alpha-beta");
+    assert_eq!(entries[0]["path"], "alpha/alpha-beta");
+
+    // A registered project folder: not selectable, reports the project.
+    let (status, body) = app
+        .auth(Method::GET, "/api/v1/fs/dirs?path=demo-project", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["can_select"], false);
+    assert_eq!(body["parent"], "");
+    assert_eq!(body["project"]["name"], "demo-project");
+    assert_eq!(body["entries"], json!([]));
+
+    // A folder nested inside a project: listed, not selectable.
+    let (status, body) = app
+        .auth(Method::GET, "/api/v1/fs/dirs?path=alpha", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["workspace"]["root_path"], app.workspace.display().to_string());
+    assert_eq!(body["entries"][0]["selectable"], true);
+    // Register alpha, then its subfolder becomes nested/not selectable.
+    let (status, body) = app
+        .auth(
+            Method::POST,
+            "/api/v1/projects",
+            Some(json!({ "root_path": alpha.display().to_string() })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = app
+        .auth(Method::GET, "/api/v1/fs/dirs?path=alpha/alpha-beta", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["parent"], "alpha");
+    assert_eq!(body["can_select"], false);
+    let (status, body) = app
+        .auth(Method::GET, "/api/v1/fs/dirs?path=alpha", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["can_select"], false);
+    assert_eq!(body["entries"][0]["nested"], true);
+    assert_eq!(body["entries"][0]["selectable"], false);
+    let (status, body) = app
+        .auth(Method::DELETE, &format!("/api/v1/projects/{}", body["project"]["id"].as_str().unwrap()), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Traversal outside the workspace → 403.
+    for raw in ["..", "../outside", "alpha/../../outside", "/etc"] {
+        let (status, body) = app
+            .auth(Method::GET, &format!("/api/v1/fs/dirs?path={raw}"), None)
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{raw}: {body}");
+        assert_envelope(&body, "ACCESS_DENIED");
+    }
+    // A symlink pointing outside is rejected as a target and never listed.
+    #[cfg(unix)]
+    {
+        let (status, body) = app
+            .auth(Method::GET, "/api/v1/fs/dirs?path=escape-link", None)
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_envelope(&body, "ACCESS_DENIED");
+    }
+
+    // Missing directory → 404, a file → 400.
+    let (status, body) = app
+        .auth(Method::GET, "/api/v1/fs/dirs?path=missing", None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_envelope(&body, "NOT_FOUND");
+    let (status, body) = app
+        .auth(Method::GET, "/api/v1/fs/dirs?path=notes.txt", None)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_envelope(&body, "CONFIGURATION_INVALID");
+}
+
+#[tokio::test]
+async fn fs_dirs_requires_a_configured_workspace_root() {
+    let h = Harness::new();
+    let app = h.build().await;
+    let (status, body) = app.auth(Method::GET, "/api/v1/fs/dirs", None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_envelope(&body, "CONFIGURATION_INVALID");
+}
+
 // ---------------------------------------------------------------------------
 // Sessions & messages
 // ---------------------------------------------------------------------------
@@ -936,6 +1197,7 @@ async fn session_and_message_lifecycle() {
     assert_eq!(session["title"], "Новый чат");
     assert_eq!(session["model"]["provider"], "deepseek");
     assert_eq!(session["model"]["model"], "deepseek-chat");
+    assert_eq!(session["model"]["context_level"], "default");
     assert_eq!(session["status"], "idle");
     assert!(session["createdAt"].as_i64().is_some());
     assert!(session["updatedAt"].as_i64().is_some());
@@ -1835,6 +2097,462 @@ async fn model_refresh_reports_unavailable_without_providers_and_skips_anthropic
     assert_eq!(models[0]["available"], false);
 }
 
+#[tokio::test]
+async fn providers_config_registers_local_and_keyed_providers_without_token() {
+    let mut h = Harness::new();
+    h.provider = None;
+    h.default_model = None;
+    let cfg = crate::providers_config::ProvidersConfig::parse(
+        r#"{
+            "model": "llamacpp-qwen3/qwen3-8b",
+            "providers": {
+                "llamacpp-qwen3": {
+                    "name": "llama.cpp",
+                    "package": "@opencode/ai/providers/openai-compatible",
+                    "settings": { "baseURL": "http://127.0.0.1:1234/v1" },
+                    "models": {
+                        "qwen3-8b": {
+                            "modelID": "qwen3-8b",
+                            "name": "Qwen3 8B",
+                            "capabilities": { "chat": true, "streaming": true, "tool_calling": true },
+                            "limit": { "context": 32768, "output": 8192 }
+                        }
+                    }
+                },
+                "remote": {
+                    "name": "Remote",
+                    "settings": { "baseURL": "https://api.example.com/v1", "apiKey": "sk-not-logged" },
+                    "models": { "m1": { "modelID": "m1", "name": "Model One" } }
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+    h.providers_config = Some(cfg);
+    let app = h.build().await;
+
+    // No token required: local client mode.
+    let (status, body) = app.auth(Method::GET, "/api/v1/settings", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["auth_enabled"], false);
+    // The configured API key is never exposed by the API.
+    assert!(!body.to_string().contains("sk-not-logged"), "{body}");
+
+    let (status, body) = app.auth(Method::GET, "/api/v1/models", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.to_string().contains("sk-not-logged"), "{body}");
+    let models = body["models"].as_array().unwrap();
+    let qwen = models
+        .iter()
+        .find(|m| m["provider"] == "llamacpp-qwen3" && m["id"] == "qwen3-8b")
+        .unwrap_or_else(|| panic!("configured model listed: {body}"));
+    assert_eq!(qwen["name"], "Qwen3 8B");
+    assert_eq!(qwen["context_window"], 32768);
+    assert_eq!(qwen["max_output_tokens"], 8192);
+    assert_eq!(qwen["capabilities"]["tool_calling"], true);
+    assert_eq!(qwen["priced"], true);
+    assert_eq!(qwen["available"], true);
+    let remote = models
+        .iter()
+        .find(|m| m["provider"] == "remote" && m["id"] == "m1")
+        .unwrap();
+    assert_eq!(remote["available"], true);
+    assert_eq!(remote["priced"], true);
+    assert_eq!(
+        remote["max_output_tokens"],
+        crate::providers_config::DEFAULT_CONFIGURED_OUTPUT_TOKENS
+    );
+    let providers = body["providers"].as_array().unwrap();
+    let local = providers
+        .iter()
+        .find(|p| p["id"] == "llamacpp-qwen3")
+        .unwrap();
+    assert_eq!(local["configured"], true);
+    assert_eq!(local["requires_base_url"], false);
+    let remote = providers.iter().find(|p| p["id"] == "remote").unwrap();
+    assert_eq!(remote["configured"], true);
+}
+
+#[tokio::test]
+async fn providers_config_api_redacts_secrets_persists_and_reconciles() {
+    let mut h = Harness::new();
+    h.provider = None;
+    h.default_model = None;
+    let app = h.build().await;
+
+    let (status, body) = app
+        .auth(Method::GET, "/api/v1/providers/config", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["config"]["providers"].as_object().unwrap().is_empty());
+    let catalog = body["catalog"].as_array().unwrap();
+    assert!(catalog.iter().any(|c| c["id"] == "deepseek"), "{body}");
+    assert!(catalog.iter().any(|c| c["id"] == "openai"));
+    assert!(catalog.iter().any(|c| c["id"] == "openai-compatible"));
+    let path = std::path::PathBuf::from(body["path"].as_str().unwrap());
+    assert_eq!(path.file_name().unwrap(), "providers.json");
+
+    // Register a local model, a keyed custom provider and a native catalog provider.
+    let payload = json!({
+        "model": "local-llama/qwen3",
+        "providers": {
+            "local-llama": {
+                "name": "Local llama.cpp",
+                "settings": { "baseURL": "http://127.0.0.1:1234/v1" },
+                "models": {
+                    "qwen3": {
+                        "modelID": "qwen3",
+                        "name": "Qwen3",
+                        "capabilities": { "tool_calling": true, "streaming": true },
+                        "limit": { "context": 32768, "output": 8192 }
+                    }
+                }
+            },
+            "remote": {
+                "name": "Remote",
+                "settings": { "baseURL": "https://api.example.com/v1", "apiKey": "sk-remote-secret" },
+                "models": { "m1": { "modelID": "m1", "name": "Model One" } }
+            },
+            "deepseek": {
+                "name": "DeepSeek",
+                "settings": { "baseURL": "https://api.deepseek.com/v1", "apiKey": "sk-deepseek-secret" },
+                "models": { "deepseek-chat": { "modelID": "deepseek-chat", "name": "DeepSeek Chat" } }
+            }
+        }
+    });
+    let (status, body) = app
+        .auth(Method::PUT, "/api/v1/providers/config", Some(payload))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.to_string().contains("sk-remote-secret"), "{body}");
+    assert!(!body.to_string().contains("sk-deepseek-secret"), "{body}");
+    let providers = body["config"]["providers"].as_object().unwrap();
+    assert_eq!(providers["remote"]["settings"]["hasApiKey"], true);
+    assert!(
+        providers["remote"]["settings"].get("apiKey").is_none(),
+        "{body}"
+    );
+    assert_eq!(providers["local-llama"]["settings"]["hasApiKey"], false);
+    assert!(
+        providers["local-llama"]["settings"].get("apiKey").is_none(),
+        "{body}"
+    );
+    assert_eq!(body["config"]["model"], "local-llama/qwen3");
+    // Secrets are persisted for the server, never exposed by GET.
+    let on_disk = std::fs::read_to_string(&path).unwrap();
+    assert!(on_disk.contains("sk-remote-secret"), "{on_disk}");
+    assert!(on_disk.contains("sk-deepseek-secret"), "{on_disk}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "providers.json must be owner-only");
+    }
+    let (status, body) = app
+        .auth(Method::GET, "/api/v1/providers/config", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!body.to_string().contains("sk-remote-secret"), "{body}");
+    assert_eq!(
+        body["config"]["providers"]["remote"]["settings"]["hasApiKey"],
+        true
+    );
+
+    // Configured models are listed and available without contacting endpoints.
+    let (status, body) = app.auth(Method::GET, "/api/v1/models", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let models = body["models"].as_array().unwrap();
+    let qwen = models
+        .iter()
+        .find(|m| m["provider"] == "local-llama" && m["id"] == "qwen3")
+        .unwrap_or_else(|| panic!("local model listed: {body}"));
+    assert_eq!(qwen["available"], true);
+    assert_eq!(qwen["priced"], true);
+    assert_eq!(qwen["context_window"], 32768);
+    assert_eq!(qwen["max_output_tokens"], 8192);
+    assert_eq!(qwen["capabilities"]["tool_calling"], true);
+    assert!(models.iter().any(
+        |m| m["provider"] == "remote" && m["id"] == "m1" && m["available"] == true
+    ));
+    assert!(models.iter().any(|m| m["provider"] == "deepseek"
+        && m["id"] == "deepseek-chat"
+        && m["available"] == true));
+    let providers = body["providers"].as_array().unwrap();
+    assert!(providers
+        .iter()
+        .any(|p| p["id"] == "local-llama" && p["configured"] == true));
+    assert!(providers
+        .iter()
+        .any(|p| p["id"] == "remote" && p["configured"] == true));
+
+    // Second update: omit `apiKey` for `remote` (kept), drop `deepseek` and the
+    // local model (reconciled out of the registry).
+    let payload = json!({
+        "model": "remote/m2",
+        "providers": {
+            "remote": {
+                "name": "Remote Renamed",
+                "settings": { "baseURL": "https://api.example.com/v1" },
+                "models": { "m2": { "modelID": "m2", "name": "Model Two" } }
+            }
+        }
+    });
+    let (status, body) = app
+        .auth(Method::PUT, "/api/v1/providers/config", Some(payload))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["config"]["providers"]["remote"]["settings"]["hasApiKey"],
+        true
+    );
+    let on_disk = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        on_disk.contains("sk-remote-secret"),
+        "stored key kept when omitted: {on_disk}"
+    );
+    assert!(
+        !on_disk.contains("sk-deepseek-secret"),
+        "removed provider dropped from disk: {on_disk}"
+    );
+
+    let (status, body) = app.auth(Method::GET, "/api/v1/models", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let models = body["models"].as_array().unwrap();
+    assert!(
+        !models.iter().any(|m| m["provider"] == "local-llama"
+            || (m["provider"] == "remote" && m["id"] == "m1")),
+        "removed models gone: {body}"
+    );
+    assert!(models.iter().any(|m| m["provider"] == "remote"
+        && m["id"] == "m2"
+        && m["available"] == true));
+    // The dropped native provider and local model are unavailable now.
+    assert!(
+        models
+            .iter()
+            .all(|m| m["available"] == false || (m["provider"] == "remote" && m["id"] == "m2")),
+        "{body}"
+    );
+    let providers = body["providers"].as_array().unwrap();
+    assert!(
+        providers.iter().all(|p| match p["id"].as_str().unwrap_or("") {
+            "remote" => p["configured"] == true,
+            "local-llama" => false,
+            _ => true,
+        }),
+        "{body}"
+    );
+    assert!(providers
+        .iter()
+        .any(|p| p["id"] == "deepseek" && p["configured"] == false));
+
+    // Third update: explicit empty `apiKey` removes the stored secret.
+    let payload = json!({
+        "providers": {
+            "remote": {
+                "name": "Remote",
+                "settings": { "baseURL": "https://api.example.com/v1", "apiKey": "" },
+                "models": { "m2": { "modelID": "m2" } }
+            }
+        }
+    });
+    let (status, body) = app
+        .auth(Method::PUT, "/api/v1/providers/config", Some(payload))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["config"]["providers"]["remote"]["settings"]["hasApiKey"],
+        false
+    );
+    assert_eq!(body["config"]["model"], "remote/m2");
+    let on_disk = std::fs::read_to_string(&path).unwrap();
+    assert!(!on_disk.contains("sk-remote-secret"), "{on_disk}");
+
+    // Invalid updates are rejected with the unified envelope and leave the
+    // stored config untouched.
+    for invalid in [
+        json!({ "providers": [] }),
+        json!({ "providers": { "bad id!": { "settings": { "baseURL": "http://127.0.0.1:1/v1" } } } }),
+        json!({ "providers": { "remote": { "settings": { "baseURL": "ftp://example.com" }, "models": {} } } }),
+        json!({ "model": "remote/missing", "providers": { "remote": { "settings": { "baseURL": "https://api.example.com/v1" }, "models": { "m2": {} } } } }),
+    ] {
+        let (status, body) = app
+            .auth(Method::PUT, "/api/v1/providers/config", Some(invalid))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_envelope(&body, "CONFIGURATION_INVALID");
+    }
+    let (status, body) = app
+        .auth(Method::GET, "/api/v1/providers/config", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["config"]["providers"].as_object().unwrap().len(), 1);
+    assert_eq!(
+        body["config"]["providers"]["remote"]["settings"]["hasApiKey"],
+        false
+    );
+}
+
+#[tokio::test]
+async fn providers_import_sources_preview_redacts_secrets_and_import_persists() {
+    let mut h = Harness::new();
+    h.provider = None;
+    h.default_model = None;
+    let home = h.dir.join("home");
+    std::fs::create_dir_all(home.join(".config/opencode")).unwrap();
+    std::fs::write(
+        home.join(".config/opencode/opencode.json"),
+        r#"{
+            // JSONC comment
+            "model": "opencode-local/qwen",
+            "providers": {
+                "opencode-local": {
+                    "name": "OpenCode Local",
+                    "settings": { "baseURL": "http://127.0.0.1:1235/v1", "apiKey": "sk-opencode-secret" },
+                    "models": { "qwen": { "modelID": "qwen", "name": "Qwen Local" } }
+                },
+                "existing": {
+                    "settings": { "baseURL": "http://127.0.0.1:9999/v1", "apiKey": "sk-source-other" },
+                    "models": { "m2": { "modelID": "m2" } }
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+    h.import_home = Some(home);
+    h.providers_config = Some(
+        crate::providers_config::ProvidersConfig::parse(
+            r#"{
+                "model": null,
+                "providers": {
+                    "existing": {
+                        "settings": { "baseURL": "http://127.0.0.1:1234/v1" },
+                        "models": { "m1": { "modelID": "m1" } }
+                    }
+                }
+            }"#,
+        )
+        .unwrap(),
+    );
+    let app = h.build().await;
+
+    // Preview: discovered sources are reported, secrets never leave the server.
+    let (status, body) = app
+        .auth(Method::GET, "/api/v1/providers/import/sources", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let raw = body.to_string();
+    assert!(!raw.contains("sk-opencode-secret"), "{raw}");
+    assert!(!raw.contains("sk-source-other"), "{raw}");
+    let sources = body["sources"].as_array().unwrap();
+    let opencode = sources.iter().find(|s| s["id"] == "opencode").unwrap();
+    assert_eq!(opencode["found"], true);
+    assert_eq!(opencode["newProviders"], 1);
+    assert_eq!(opencode["providers"].as_array().unwrap().len(), 2);
+    let preview = opencode["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "opencode-local")
+        .unwrap();
+    assert_eq!(preview["hasApiKey"], true);
+    assert!(preview.get("apiKey").is_none(), "{preview}");
+    assert_eq!(preview["modelIds"], json!(["qwen"]));
+    let codex = sources.iter().find(|s| s["id"] == "codex").unwrap();
+    assert_eq!(codex["found"], false);
+    assert!(codex["providers"].as_array().unwrap().is_empty());
+
+    // Unknown source is rejected.
+    let (status, body) = app
+        .auth(
+            Method::POST,
+            "/api/v1/providers/import",
+            Some(json!({ "source": "unknown" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_envelope(&body, "CONFIGURATION_INVALID");
+
+    // Import merges only new providers, adopts the source default model when
+    // the current config has none, and persists secrets to disk (0600).
+    let (status, body) = app
+        .auth(
+            Method::POST,
+            "/api/v1/providers/import",
+            Some(json!({ "source": "opencode" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let raw = body.to_string();
+    assert!(!raw.contains("sk-opencode-secret"), "{raw}");
+    assert!(!raw.contains("sk-source-other"), "{raw}");
+    assert_eq!(body["imported"], json!(["opencode-local"]));
+    assert_eq!(body["skipped"], json!(["existing"]));
+    assert_eq!(body["config"]["model"], "opencode-local/qwen");
+    let providers = body["config"]["providers"].as_object().unwrap();
+    assert_eq!(providers["opencode-local"]["settings"]["hasApiKey"], true);
+    assert!(
+        providers["opencode-local"]["settings"].get("apiKey").is_none(),
+        "{body}"
+    );
+    // Existing provider keeps its own baseURL and no stored key (source key ignored).
+    assert_eq!(
+        providers["existing"]["settings"]["baseURL"],
+        "http://127.0.0.1:1234/v1"
+    );
+    assert_eq!(providers["existing"]["settings"]["hasApiKey"], false);
+    let path = std::path::PathBuf::from(body["path"].as_str().unwrap());
+    let on_disk = std::fs::read_to_string(&path).unwrap();
+    assert!(on_disk.contains("sk-opencode-secret"), "{on_disk}");
+    assert!(!on_disk.contains("sk-source-other"), "{on_disk}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "providers.json must be owner-only");
+    }
+    // Imported provider and model are live.
+    let (status, body) = app.auth(Method::GET, "/api/v1/models", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["models"].as_array().unwrap().iter().any(|m| m["provider"]
+        == "opencode-local"
+        && m["id"] == "qwen"
+        && m["available"] == true));
+    assert!(!body.to_string().contains("sk-opencode-secret"), "{body}");
+
+    // Importing the same source again adds nothing and reports everything skipped.
+    let (status, body) = app
+        .auth(
+            Method::POST,
+            "/api/v1/providers/import",
+            Some(json!({ "source": "opencode" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["imported"], json!([]));
+    assert_eq!(body["skipped"], json!(["existing", "opencode-local"]));
+    let (status, body) = app
+        .auth(Method::GET, "/api/v1/providers/import/sources", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let opencode = body["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "opencode")
+        .unwrap();
+    assert_eq!(opencode["newProviders"], 0);
+
+    // Malformed request bodies are rejected.
+    for invalid in [json!({}), json!({ "source": 1 }), json!({ "source": "opencode", "providers": "x" })] {
+        let (status, body) = app
+            .auth(Method::POST, "/api/v1/providers/import", Some(invalid))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_envelope(&body, "CONFIGURATION_INVALID");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Phase 2: SSE run streams
 // ---------------------------------------------------------------------------
@@ -2664,7 +3382,10 @@ async fn session_patch_is_the_only_session_event_source_and_delete_cascades_even
 
 #[tokio::test]
 async fn phase2_routes_require_auth_and_validate_scopes() {
-    let app = Harness::new().build().await;
+    let mut h = Harness::new();
+    h.auth_enabled = true;
+    h.token = Some(TOKEN.to_string());
+    let app = h.build().await;
     for uri in [
         "/api/v1/models",
         "/api/v1/runs/run_x/events",

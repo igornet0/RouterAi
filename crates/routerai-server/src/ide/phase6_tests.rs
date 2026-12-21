@@ -272,6 +272,9 @@ async fn plugin_enable_disable_routes_persist_and_update_tools() {
     // exposes `it.echo` and persists the default `true` flag at startup.
     let mut harness = Harness::new();
     harness.with_ai = false;
+    // Enable auth so this test can also check the admin route stays behind it.
+    harness.auth_enabled = true;
+    harness.token = Some(TOKEN.to_string());
     let dir = harness.dir.clone();
     let workspace = harness.workspace.clone();
     let app1 = harness.build().await;
@@ -578,7 +581,7 @@ async fn settings_expose_mcp_lsp_views_without_tokens() {
         !checks.contains_key("mcp"),
         "health checks unchanged: {health}"
     );
-    assert_eq!(health["schema_version"], 4);
+    assert_eq!(health["schema_version"], 5);
 }
 
 // ---------------------------------------------------------------------------

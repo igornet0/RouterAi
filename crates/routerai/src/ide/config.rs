@@ -5,21 +5,101 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-/// A provider/model pair selected for a session.
+/// Context-window preset selected for a model.
+///
+/// `Low`/`Medium`/`High` override the model's declared context window when
+/// resolving the run budget (`ContextBudget::resolve`); `Default` keeps the
+/// model metadata (falling back to
+/// [`crate::ide::context::DEFAULT_CONTEXT_WINDOW`]). In the UI `default`
+/// is labelled «150К».
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextLevel {
+    /// Default window (model metadata; UI label «150К»).
+    #[default]
+    Default,
+    /// Low window: 100K tokens.
+    Low,
+    /// Medium window: 200K tokens.
+    Medium,
+    /// High window: 500K tokens.
+    High,
+}
+
+impl ContextLevel {
+    /// Wire string.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+
+    /// Parse a wire string (case-insensitive, trimmed).
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "default" => Some(Self::Default),
+            "low" => Some(Self::Low),
+            "medium" => Some(Self::Medium),
+            "high" => Some(Self::High),
+            _ => None,
+        }
+    }
+
+    /// Context window in tokens for this level.
+    pub fn tokens(&self) -> u64 {
+        match self {
+            Self::Default => CONTEXT_LEVEL_DEFAULT_TOKENS,
+            Self::Low => CONTEXT_LEVEL_LOW_TOKENS,
+            Self::Medium => CONTEXT_LEVEL_MEDIUM_TOKENS,
+            Self::High => CONTEXT_LEVEL_HIGH_TOKENS,
+        }
+    }
+}
+
+/// Context window for the `default` level: 150K tokens.
+pub const CONTEXT_LEVEL_DEFAULT_TOKENS: u64 = 150_000;
+/// Context window for the `low` level: 100K tokens.
+pub const CONTEXT_LEVEL_LOW_TOKENS: u64 = 100_000;
+/// Context window for the `medium` level: 200K tokens.
+pub const CONTEXT_LEVEL_MEDIUM_TOKENS: u64 = 200_000;
+/// Context window for the `high` level: 500K tokens.
+pub const CONTEXT_LEVEL_HIGH_TOKENS: u64 = 500_000;
+
+/// A provider/model pair selected for a session, plus the context level.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ModelRef {
     /// Provider id (`deepseek`, `openai`, …).
     pub provider: String,
     /// Model id within the provider.
     pub model: String,
+    /// Context-window preset (defaults to [`ContextLevel::Default`]).
+    #[serde(default)]
+    pub context_level: ContextLevel,
 }
 
 impl ModelRef {
-    /// Create.
+    /// Create with the default context level.
     pub fn new(provider: impl Into<String>, model: impl Into<String>) -> Self {
         Self {
             provider: provider.into(),
             model: model.into(),
+            context_level: ContextLevel::Default,
+        }
+    }
+
+    /// Create with an explicit context level.
+    pub fn with_level(
+        provider: impl Into<String>,
+        model: impl Into<String>,
+        level: ContextLevel,
+    ) -> Self {
+        Self {
+            provider: provider.into(),
+            model: model.into(),
+            context_level: level,
         }
     }
 
@@ -205,7 +285,8 @@ impl IdeConfig {
             max_concurrent_runs: 4,
             max_page_size: 200,
             default_model: None,
-            auth_enabled: true,
+            // Local client by default: no token login required on `/api/v1/*`.
+            auth_enabled: false,
             auth_token_path,
             allowed_origins: Vec::new(),
             schema_version: 0,
@@ -302,13 +383,24 @@ impl IdeConfig {
         self
     }
 
-    /// Override the default model.
+    /// Override the default model (default context level).
     pub fn with_default_model(
         mut self,
         provider: impl Into<String>,
         model: impl Into<String>,
     ) -> Self {
         self.default_model = Some(ModelRef::new(provider, model));
+        self
+    }
+
+    /// Override the default model together with its context level.
+    pub fn with_default_model_and_level(
+        mut self,
+        provider: impl Into<String>,
+        model: impl Into<String>,
+        level: ContextLevel,
+    ) -> Self {
+        self.default_model = Some(ModelRef::with_level(provider, model, level));
         self
     }
 
@@ -344,6 +436,32 @@ mod tests {
         assert_eq!(m.display(), "deepseek/deepseek-chat");
         assert!(m.is_valid());
         assert!(!ModelRef::new("", "x").is_valid());
+        assert_eq!(m.context_level, ContextLevel::Default);
+    }
+
+    #[test]
+    fn model_ref_serde_defaults_level_and_roundtrips() {
+        let legacy: ModelRef =
+            serde_json::from_str(r#"{"provider":"deepseek","model":"deepseek-chat"}"#).unwrap();
+        assert_eq!(legacy.context_level, ContextLevel::Default);
+        let high = ModelRef::with_level("deepseek", "deepseek-chat", ContextLevel::High);
+        let wire = serde_json::to_string(&high).unwrap();
+        assert!(wire.contains(r#""context_level":"high""#), "{wire}");
+        let back: ModelRef = serde_json::from_str(&wire).unwrap();
+        assert_eq!(back, high);
+    }
+
+    #[test]
+    fn context_levels_map_to_expected_windows() {
+        assert_eq!(ContextLevel::Default.tokens(), 150_000);
+        assert_eq!(ContextLevel::Low.tokens(), 100_000);
+        assert_eq!(ContextLevel::Medium.tokens(), 200_000);
+        assert_eq!(ContextLevel::High.tokens(), 500_000);
+        assert_eq!(ContextLevel::parse(" High "), Some(ContextLevel::High));
+        assert_eq!(ContextLevel::parse("medium"), Some(ContextLevel::Medium));
+        assert_eq!(ContextLevel::parse("low"), Some(ContextLevel::Low));
+        assert_eq!(ContextLevel::parse("default"), Some(ContextLevel::Default));
+        assert_eq!(ContextLevel::parse("turbo"), None);
     }
 
     #[test]

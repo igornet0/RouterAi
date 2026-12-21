@@ -1,6 +1,6 @@
 //! Registry: connect configured MCP servers and produce RouterAi tool specs.
 
-use std::sync::Arc;
+use std::sync::{Arc, RwLock as StdRwLock};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -59,6 +59,10 @@ pub struct McpToolCatalog {
     pub status: McpServerStatus,
 }
 
+/// Opaque result of [`McpRegistry::connect_runtime`] handed to
+/// [`McpRegistry::apply_runtime_connections`].
+pub struct RuntimeConnectOutcome(Vec<(Option<Arc<ConnectedServer>>, McpServerStatus)>);
+
 /// A connected server: the client (private) plus its public catalog.
 pub(crate) struct ConnectedServer {
     pub(crate) client: McpClient,
@@ -75,7 +79,10 @@ pub(crate) struct ConnectedServer {
 #[derive(Clone)]
 pub struct McpRegistry {
     policy: Arc<SecurityPolicy>,
-    servers: Vec<Arc<McpServerConfig>>,
+    /// Configured servers. A `std` lock is used so the runtime can inspect
+    /// configured servers synchronously (`servers()`, `server_count()`), while
+    /// connection state lives in the async locks below.
+    servers: Arc<StdRwLock<Vec<Arc<McpServerConfig>>>>,
     connected: Arc<tokio::sync::RwLock<Vec<Arc<ConnectedServer>>>>,
     /// Last connection outcome per server id (successes and failures) so
     /// [`McpRegistry::statuses`] can report why a server is not connected.
@@ -91,7 +98,7 @@ impl McpRegistry {
     pub fn new(policy: SecurityPolicy) -> Self {
         Self {
             policy: Arc::new(policy),
-            servers: Vec::new(),
+            servers: Arc::new(StdRwLock::new(Vec::new())),
             connected: Arc::new(tokio::sync::RwLock::new(Vec::new())),
             outcomes: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
             test_endpoints: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
@@ -109,28 +116,161 @@ impl McpRegistry {
             .insert(server.to_string(), endpoint.into());
     }
 
-    /// Add a configured server.
-    pub fn with_server(mut self, config: McpServerConfig) -> Self {
-        self.servers.push(Arc::new(config));
+    /// Add a configured server (builder style). Replaces an existing server
+    /// with the same id.
+    pub fn with_server(self, config: McpServerConfig) -> Self {
+        self.upsert_server(config);
         self
     }
 
-    /// Add several configured servers.
-    pub fn with_servers(mut self, configs: impl IntoIterator<Item = McpServerConfig>) -> Self {
+    /// Add several configured servers (builder style).
+    pub fn with_servers(self, configs: impl IntoIterator<Item = McpServerConfig>) -> Self {
         for config in configs {
-            self.servers.push(Arc::new(config));
+            self.upsert_server(config);
         }
         self
     }
 
+    /// Insert or replace a configured server without connecting it. The
+    /// server contributes no tools until [`McpRegistry::connect_server_runtime`]
+    /// or [`McpRegistry::connect_all`] succeeds.
+    pub fn upsert_server(&self, config: McpServerConfig) {
+        let mut servers = self.servers.write().unwrap_or_else(|e| e.into_inner());
+        match servers.iter_mut().find(|s| s.id == config.id) {
+            Some(slot) => *slot = Arc::new(config),
+            None => servers.push(Arc::new(config)),
+        }
+    }
+
+    /// Remove a configured server and drop its connection / tool specs.
+    /// Returns `true` when the server was configured.
+    pub async fn remove_server(&self, id: &str) -> bool {
+        let removed = {
+            let mut servers = self.servers.write().unwrap_or_else(|e| e.into_inner());
+            let before = servers.len();
+            servers.retain(|s| s.id != id);
+            servers.len() != before
+        };
+        self.connected
+            .write()
+            .await
+            .retain(|s| s.client.config().id != id);
+        self.outcomes.write().await.remove(id);
+        removed
+    }
+
+    /// Replace the full set of configured servers without connecting them.
+    /// Connections of servers that are no longer configured (or whose URL /
+    /// token changed) are dropped immediately; kept servers keep their
+    /// existing connection. Callers connect new/changed servers afterwards.
+    pub async fn replace_servers(&self, configs: Vec<McpServerConfig>) {
+        {
+            let mut servers = self.servers.write().unwrap_or_else(|e| e.into_inner());
+            *servers = configs.into_iter().map(Arc::new).collect();
+        }
+        let current = self.servers();
+        {
+            let mut connected = self.connected.write().await;
+            connected.retain(|server| {
+                let cfg = server.client.config();
+                current.iter().any(|c| {
+                    c.id == cfg.id && c.url == cfg.url && c.token == cfg.token && c.enabled
+                })
+            });
+            let mut outcomes = self.outcomes.write().await;
+            outcomes.retain(|id, _| current.iter().any(|c| &c.id == id));
+        }
+    }
+
+    /// Connect one configured server at runtime and install its tools into
+    /// the registry. On failure the previous connection (if any) is dropped
+    /// and the outcome is recorded for [`McpRegistry::statuses`].
+    pub async fn connect_server_runtime(&self, config: &McpServerConfig) -> McpServerStatus {
+        let outcome = self.connect_one(config).await;
+        {
+            let mut connected = self.connected.write().await;
+            connected.retain(|s| s.client.config().id != config.id);
+            if let Some(server) = &outcome.0 {
+                connected.push(Arc::clone(server));
+            }
+            self.outcomes
+                .write()
+                .await
+                .insert(config.id.clone(), outcome.1.clone());
+        }
+        outcome.1
+    }
+
+    /// Ensure `config` is part of the configured list (used at startup for
+    /// servers persisted in `mcp.json`, which are connected before the
+    /// builder's own `connect_all` runs). A server already configured by the
+    /// builder keeps its entry.
+    pub fn register_configured(&self, config: &McpServerConfig) {
+        let mut servers = self.servers.write().unwrap_or_else(|e| e.into_inner());
+        if !servers.iter().any(|s| s.id == config.id) {
+            servers.push(Arc::new(config.clone()));
+        }
+    }
+
+    /// Connect one server, recording either the connected server or the
+    /// failure status.
+    async fn connect_one(&self, config: &McpServerConfig) -> (Option<Arc<ConnectedServer>>, McpServerStatus) {
+        if !config.enabled {
+            return (
+                None,
+                McpServerStatus {
+                    server: config.id.clone(),
+                    connected: false,
+                    server_info: None,
+                    tools: Vec::new(),
+                    error: Some("disabled".to_string()),
+                },
+            );
+        }
+        let endpoint = self.test_endpoints.read().await.get(&config.id).cloned();
+        match self.connect_server_inner(config, endpoint).await {
+            Ok(server) => {
+                tracing::info!(
+                    server = %config.id,
+                    tools = server.tools.len(),
+                    "connected to MCP server"
+                );
+                let status = server.status.clone();
+                (Some(Arc::new(server)), status)
+            }
+            Err(err) => {
+                tracing::warn!(
+                    server = %config.id,
+                    error = %err,
+                    "failed to connect to MCP server"
+                );
+                (
+                    None,
+                    McpServerStatus {
+                        server: config.id.clone(),
+                        connected: false,
+                        server_info: None,
+                        tools: Vec::new(),
+                        error: Some(err.to_string()),
+                    },
+                )
+            }
+        }
+    }
+
     /// Configured servers.
     pub fn servers(&self) -> Vec<McpServerConfig> {
-        self.servers.iter().map(|s| s.as_ref().clone()).collect()
+        self.servers
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|s| s.as_ref().clone())
+            .collect()
     }
 
     /// Number of configured servers.
     pub fn server_count(&self) -> usize {
-        self.servers.len()
+        self.servers.read().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     /// Security policy applied to every request URL.
@@ -235,53 +375,45 @@ impl McpRegistry {
     /// Connect every enabled configured server. Fails of one server never
     /// abort the others: each outcome is reported in [`McpServerStatus`].
     pub async fn connect_all(&self) -> Vec<McpServerStatus> {
+        let configs = self.servers();
+        let already_connected: std::collections::HashSet<String> = self
+            .connected
+            .read()
+            .await
+            .iter()
+            .map(|s| s.client.config().id.clone())
+            .collect();
         let mut outcomes = Vec::new();
         let mut connected = Vec::new();
-        for config in &self.servers {
-            if !config.enabled {
-                outcomes.push(McpServerStatus {
-                    server: config.id.clone(),
-                    connected: false,
-                    server_info: None,
-                    tools: Vec::new(),
-                    error: Some("disabled".to_string()),
-                });
+        for config in &configs {
+            // A server connected at runtime before `connect_all` (e.g. stored
+            // in `mcp.json` and connected ahead of the builder) keeps its
+            // connection and recorded outcome.
+            if already_connected.contains(&config.id) {
                 continue;
             }
-            let endpoint = self.test_endpoints.read().await.get(&config.id).cloned();
-            match self.connect_server_inner(config, endpoint).await {
-                Ok(server) => {
-                    tracing::info!(
-                        server = %config.id,
-                        tools = server.tools.len(),
-                        "connected to MCP server"
-                    );
-                    outcomes.push(server.status.clone());
-                    connected.push(Arc::new(server));
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        server = %config.id,
-                        error = %err,
-                        "failed to connect to MCP server"
-                    );
-                    outcomes.push(McpServerStatus {
-                        server: config.id.clone(),
-                        connected: false,
-                        server_info: None,
-                        tools: Vec::new(),
-                        error: Some(err.to_string()),
-                    });
-                }
+            let (server, status) = self.connect_one(config).await;
+            if let Some(server) = server {
+                connected.push(server);
+            }
+            outcomes.push(status);
+        }
+        {
+            let mut live = self.connected.write().await;
+            live.retain(|server| {
+                let cfg = server.client.config();
+                configs
+                    .iter()
+                    .any(|c| c.id == cfg.id && c.url == cfg.url && c.token == cfg.token && c.enabled)
+            });
+            live.extend(connected);
+            let mut recorded = self.outcomes.write().await;
+            recorded.retain(|id, _| configs.iter().any(|c| &c.id == id));
+            for outcome in &outcomes {
+                recorded.insert(outcome.server.clone(), outcome.clone());
             }
         }
-        *self.connected.write().await = connected;
-        let mut recorded = self.outcomes.write().await;
-        recorded.clear();
-        for outcome in &outcomes {
-            recorded.insert(outcome.server.clone(), outcome.clone());
-        }
-        outcomes
+        self.statuses().await
     }
 
     /// Test hook: connect `config` (handshake + tool discovery) sending HTTP to
@@ -320,6 +452,71 @@ impl McpRegistry {
             recorded.insert(outcome.server.clone(), outcome.clone());
         }
         outcomes
+    }
+
+    /// Connect a set of new/changed servers (handshake + tool discovery)
+    /// without touching the live configured list or the connections of other
+    /// servers. Used by runtime reconfiguration: the caller connects first and
+    /// then applies the result with [`McpRegistry::apply_runtime_connections`]
+    /// so a kept connection keeps serving tools until the replacement is
+    /// ready.
+    pub async fn connect_runtime(&self, configs: &[McpServerConfig]) -> RuntimeConnectOutcome {
+        let mut outcomes = Vec::with_capacity(configs.len());
+        for config in configs {
+            if !config.enabled {
+                outcomes.push((
+                    None,
+                    McpServerStatus {
+                        server: config.id.clone(),
+                        connected: false,
+                        server_info: None,
+                        tools: Vec::new(),
+                        error: Some("disabled".to_string()),
+                    },
+                ));
+                continue;
+            }
+            outcomes.push(self.connect_one(config).await);
+        }
+        RuntimeConnectOutcome(outcomes)
+    }
+
+    /// Atomically install the outcome of [`McpRegistry::connect_runtime`]:
+    /// replace the configured list with `configs`, drop connections for servers
+    /// no longer configured (or whose url/token/enabled changed) and insert
+    /// the freshly connected servers plus their recorded statuses.
+    pub async fn apply_runtime_connections(
+        &self,
+        configs: Vec<McpServerConfig>,
+        outcomes: RuntimeConnectOutcome,
+    ) {
+        let configs: Vec<McpServerConfig> = configs.into_iter().map(Arc::new).collect::<Vec<_>>()
+            .into_iter()
+            .map(|s| (*s).clone())
+            .collect();
+        {
+            let mut servers = self.servers.write().unwrap_or_else(|e| e.into_inner());
+            *servers = configs.iter().cloned().map(Arc::new).collect();
+        }
+        {
+            let mut connected = self.connected.write().await;
+            connected.retain(|server| {
+                let cfg = server.client.config();
+                configs.iter().any(|c| {
+                    c.id == cfg.id && c.url == cfg.url && c.token == cfg.token && c.enabled
+                })
+            });
+            let mut recorded = self.outcomes.write().await;
+            recorded.retain(|id, _| configs.iter().any(|c| &c.id == id));
+            for (server, status) in outcomes.0 {
+                let id = status.server.clone();
+                connected.retain(|s| s.client.config().id != id);
+                if let Some(server) = server {
+                    connected.push(server);
+                }
+                recorded.insert(id, status);
+            }
+        }
     }
 
     /// Tool specs discovered from one already-connected server (`None` when
@@ -375,7 +572,7 @@ impl McpRegistry {
         let connected = self.connected.read().await;
         let outcomes = self.outcomes.read().await;
         let mut out = Vec::new();
-        for config in &self.servers {
+        for config in self.servers.read().unwrap_or_else(|e| e.into_inner()).iter() {
             match connected.iter().find(|s| s.client.config().id == config.id) {
                 Some(server) => out.push(server.status.clone()),
                 None => {

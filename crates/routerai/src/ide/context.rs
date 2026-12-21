@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use universal_ai::{AiClient, Message as AiMessage, ModelInfo};
 
-use crate::ide::{Message, MessageRole, MessageStatus};
+use crate::ide::{ContextLevel, Message, MessageRole, MessageStatus};
 
 /// Default assistant system prompt when a session has no configured agent.
 pub const DEFAULT_SYSTEM_PROMPT: &str = "You are an AI coding assistant inside the RouterAi IDE. \
@@ -123,12 +123,52 @@ pub struct ContextBudget {
 impl ContextBudget {
     /// Resolve the budget from registered model metadata, falling back to
     /// [`DEFAULT_CONTEXT_WINDOW`] / [`DEFAULT_OUTPUT_RESERVE`].
+    ///
+    /// A non-default [`ContextLevel`] overrides the context window with the
+    /// level's token count (the output reserve is still capped by the model's
+    /// `max_output_tokens` when declared).
     pub async fn resolve(
         ai: Option<&AiClient>,
         provider: &str,
         model: &str,
         max_tokens: Option<u32>,
+        level: ContextLevel,
     ) -> Self {
+        let (mut context_window, model_output) = Self::model_limits(ai, provider, model).await;
+        if level != ContextLevel::Default {
+            context_window = level.tokens();
+        }
+        let requested = u64::from(max_tokens.unwrap_or(DEFAULT_OUTPUT_RESERVE as u32));
+        let output_reserve = match model_output {
+            Some(limit) => requested.min(limit),
+            None => requested,
+        };
+        let input_budget = context_window.saturating_sub(output_reserve).max(1);
+        Self {
+            context_window,
+            output_reserve,
+            input_budget,
+        }
+    }
+
+    /// Resolve the context window for a model + level without an output
+    /// reserve (used by the session usage endpoint: the reported context
+    /// limit is the window itself, `context_window`).
+    pub async fn context_window(
+        ai: Option<&AiClient>,
+        provider: &str,
+        model: &str,
+        level: ContextLevel,
+    ) -> u64 {
+        if level != ContextLevel::Default {
+            return level.tokens();
+        }
+        Self::model_limits(ai, provider, model).await.0
+    }
+
+    /// `(context_window, max_output_tokens)` from the model registry, falling
+    /// back to [`DEFAULT_CONTEXT_WINDOW`] / `None`.
+    async fn model_limits(ai: Option<&AiClient>, provider: &str, model: &str) -> (u64, Option<u64>) {
         let mut context_window = DEFAULT_CONTEXT_WINDOW;
         let mut model_output: Option<u64> = None;
         if let Some(ai) = ai {
@@ -149,17 +189,7 @@ impl ContextBudget {
                 model_output = max_output_tokens.filter(|v| *v > 0);
             }
         }
-        let requested = u64::from(max_tokens.unwrap_or(DEFAULT_OUTPUT_RESERVE as u32));
-        let output_reserve = match model_output {
-            Some(limit) => requested.min(limit),
-            None => requested,
-        };
-        let input_budget = context_window.saturating_sub(output_reserve).max(1);
-        Self {
-            context_window,
-            output_reserve,
-            input_budget,
-        }
+        (context_window, model_output)
     }
 }
 
@@ -318,7 +348,14 @@ mod tests {
 
     #[tokio::test]
     async fn budget_resolves_model_metadata_and_falls_back() {
-        let fallback = ContextBudget::resolve(None, "deepseek", "deepseek-chat", None).await;
+        let fallback = ContextBudget::resolve(
+            None,
+            "deepseek",
+            "deepseek-chat",
+            None,
+            ContextLevel::Default,
+        )
+        .await;
         assert_eq!(fallback.context_window, DEFAULT_CONTEXT_WINDOW);
         assert_eq!(fallback.output_reserve, DEFAULT_OUTPUT_RESERVE);
         assert_eq!(
@@ -336,16 +373,88 @@ mod tests {
             capabilities: ModelCapabilities::chat_default(),
             pricing: None,
         });
-        let resolved = ContextBudget::resolve(Some(&ai), "deepseek", "small", Some(250)).await;
+        let resolved = ContextBudget::resolve(
+            Some(&ai),
+            "deepseek",
+            "small",
+            Some(250),
+            ContextLevel::Default,
+        )
+        .await;
         assert_eq!(resolved.context_window, 1000);
         assert_eq!(resolved.output_reserve, 100);
         assert_eq!(resolved.input_budget, 900);
-        let requested = ContextBudget::resolve(Some(&ai), "deepseek", "small", Some(40)).await;
+        let requested = ContextBudget::resolve(
+            Some(&ai),
+            "deepseek",
+            "small",
+            Some(40),
+            ContextLevel::Default,
+        )
+        .await;
         assert_eq!(requested.output_reserve, 40);
         assert_eq!(requested.input_budget, 960);
-        let unknown = ContextBudget::resolve(Some(&ai), "deepseek", "other", Some(128)).await;
+        let unknown = ContextBudget::resolve(
+            Some(&ai),
+            "deepseek",
+            "other",
+            Some(128),
+            ContextLevel::Default,
+        )
+        .await;
         assert_eq!(unknown.context_window, DEFAULT_CONTEXT_WINDOW);
         assert_eq!(unknown.output_reserve, 128);
+    }
+
+    #[tokio::test]
+    async fn context_level_overrides_model_context_window() {
+        let ai = AiClient::builder().allow_empty_providers().build().unwrap();
+        ai.models().register(ModelInfo {
+            id: ModelId::new("small"),
+            provider: ProviderId::new("deepseek"),
+            name: None,
+            context_window: Some(1000),
+            max_output_tokens: Some(100),
+            capabilities: ModelCapabilities::chat_default(),
+            pricing: None,
+        });
+        // Default level keeps the model metadata (and the fallback).
+        let default = ContextBudget::resolve(
+            Some(&ai),
+            "deepseek",
+            "small",
+            None,
+            ContextLevel::Default,
+        )
+        .await;
+        assert_eq!(default.context_window, 1000);
+        // Explicit levels override the model metadata, even when it is tiny.
+        for (level, window) in [
+            (ContextLevel::Low, 100_000),
+            (ContextLevel::Medium, 200_000),
+            (ContextLevel::High, 500_000),
+        ] {
+            let budget =
+                ContextBudget::resolve(Some(&ai), "deepseek", "small", None, level).await;
+            assert_eq!(budget.context_window, window, "{level:?}");
+            assert_eq!(budget.output_reserve, 100, "{level:?}");
+            assert_eq!(budget.input_budget, window - 100, "{level:?}");
+        }
+        // Without model metadata the level still wins over the fallback.
+        let no_ai = ContextBudget::resolve(
+            None,
+            "deepseek",
+            "missing",
+            None,
+            ContextLevel::Medium,
+        )
+        .await;
+        assert_eq!(no_ai.context_window, 200_000);
+        assert_eq!(no_ai.output_reserve, DEFAULT_OUTPUT_RESERVE);
+        let default_no_ai =
+            ContextBudget::resolve(None, "deepseek", "missing", None, ContextLevel::Default)
+                .await;
+        assert_eq!(default_no_ai.context_window, DEFAULT_CONTEXT_WINDOW);
     }
 
     #[test]

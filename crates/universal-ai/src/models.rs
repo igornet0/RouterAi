@@ -56,6 +56,13 @@ impl ModelRegistry {
             .unwrap_or_default()
     }
 
+    /// Remove one provider/model entry.
+    pub fn remove(&self, provider: &ProviderId, model: &ModelId) {
+        if let Ok(mut g) = self.models.write() {
+            g.remove(&format!("{provider}:{model}"));
+        }
+    }
+
     /// Get by model id (first match) or provider:model.
     pub fn get(&self, model: &str) -> Option<ModelInfo> {
         let g = self.models.read().ok()?;
@@ -95,5 +102,10 @@ impl ModelsApi<'_> {
     /// requests without `max_tokens` be estimated (worst case) instead of rejected.
     pub fn register(&self, info: ModelInfo) {
         self.registry.upsert(info);
+    }
+
+    /// Remove a model from the registry (e.g. when a configured provider/model is deleted).
+    pub fn remove(&self, provider: &ProviderId, model: &ModelId) {
+        self.registry.remove(provider, model);
     }
 }

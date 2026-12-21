@@ -83,9 +83,10 @@ cargo test --offline -p routerai-server --bin routerai-server -- --ignored soak 
 | `ROUTERAI_SECRETS_KEY` | — | 64 hex chars: AES-256-GCM key of `<data dir>/secrets.enc` |
 | `ROUTERAI_SECRETS_KEY_FILE` | `<data dir>/secrets.key` (created, `0600`, with a warning) | key file used when `ROUTERAI_SECRETS_KEY` is unset; keep it **outside** the data directory in production |
 | `ROUTERAI_WORKSPACE_ROOT` / `--workspace-root` | — | allow-list root: IDE projects must live inside this directory (canonical, symlink-aware); unset accepts any valid directory |
-| `ROUTERAI_DEFAULT_MODEL` | — | default `provider/model` for new IDE sessions when the request omits `model` |
+| `ROUTERAI_DEFAULT_MODEL` | — | default `provider/model` for new IDE sessions when the request omits `model` (the top-level `model` of `providers.json` is used when this is unset) |
+| `ROUTERAI_PROVIDERS_CONFIG` / `--providers-config` | `<data dir>/providers.json` (when present) | operator-managed providers/models JSON (see below) |
+| `ROUTERAI_IMPORT_HOME` | `HOME` / `USERPROFILE` | home directory scanned for local OpenCode / Cursor / Codex configs offered for import in the «Провайдеры» panel (`GET /api/v1/providers/import/sources`, `POST /api/v1/providers/import`) |
 | `ROUTERAI_ALLOWED_ORIGINS` | — (no cross-origin) | comma-separated CORS allow-list for browser clients (e.g. `http://localhost:5173`) |
-| `ROUTERAI_AUTH_DISABLED` | — | `1`/`true` disables the `/api/v1/*` bearer-token check (local development only; logged as a warning) |
 | `ROUTERAI_MAX_CONCURRENT_RUNS` | `4` | maximum number of IDE runs executing concurrently; excess accepted runs wait in `pending` (positive integer; invalid/zero logs a warning and keeps the default) |
 | `ROUTERAI_EVENT_RETENTION_DAYS` | `30` | IDE event retention window in days; events older than this are pruned on every cleanup pass (clamped to 1–36500) |
 | `ROUTERAI_EPHEMERAL_EVENT_GRACE_SECS` | `3600` | grace period in seconds before ephemeral events (`message.delta`, `tool_call.updated`, `plan.updated`) of terminal runs may be pruned ahead of the retention window; critical and unknown event types always stay for the full window |
@@ -100,19 +101,76 @@ cargo test --offline -p routerai-server --bin routerai-server -- --ignored soak 
 | `ROUTERAI_RUN_RATE_LIMIT_WINDOW_SECS` | `60` | rate-limit window in seconds (positive integer) |
 | `ROUTERAI_WEBHOOK_SECRET` | — | optional shared secret for webhook ingress (`POST /api/v1/webhooks…`); compared in constant time against the ingress secret header or `Authorization: Bearer` |
 | `ROUTERAI_MCP_SERVERS` | — | optional JSON list of external MCP servers (`[{"id","url","enabled"?,"token"?,"headers"?,"timeout_secs"?}]` or `{"servers":[…]}`); connected at startup, discovered tools join the normal tool registry/permission pipeline as `mcp.<server>.<tool>`; invalid JSON is logged and ignored |
+| `ROUTERAI_MCP_CONFIG` | `<data dir>/mcp.json` | runtime-editable MCP servers written by `PUT /api/v1/mcp/servers` (mode `0600`, holds tokens and header values server-side); loaded at startup after `ROUTERAI_MCP_SERVERS`; operator servers from `ROUTERAI_MCP_SERVERS` stay immutable through the API |
 | `ROUTERAI_LSP_SERVERS` | — | optional JSON map of file extension → LSP server (`{"rs":{"name":"rust-analyzer","command":["rust-analyzer"],"language_id"?,"extensions"?,"pull"?,"timeout_seconds"?}}` or the shorthand `{"rs":["rust-analyzer"]}`) used by the optional `diagnostics.lsp` tool; invalid JSON is logged and ignored |
 
 `ROUTERAI_MAX_CONCURRENT_RUNS`, `ROUTERAI_APPROVAL_TIMEOUT_SECS`, `ROUTERAI_DRAIN_TIMEOUT_SECS`, `ROUTERAI_BACKUP_INTERVAL_SECS`, `ROUTERAI_RUN_RATE_LIMIT_WINDOW_SECS` and the three event-retention variables must be positive integers; an invalid or zero value is logged as a warning and the default is kept (`ROUTERAI_BACKUP_RETENTION` must be a positive integer; `ROUTERAI_RUN_RATE_LIMIT_MAX` accepts `0`). The effective values are exposed by `GET /api/v1/settings`.
 
-**Local authentication.** On first start the server writes a random 256-bit token (`getrandom`) to
-`<data dir>/auth.token` (`0600` on Unix; temp file + fsync + rename). Every `/api/v1/*` request needs
-`Authorization: Bearer <token>` (or the HttpOnly `routerai_session` cookie issued by
-`POST /api/v1/auth/login`); `GET /health` and the embedded Console assets stay public.
-The token file's first line is the token. `POST /api/v1/auth/rotate` (authenticated) generates a new
-token, persists it to the token file and installs it immediately — the old token is rejected at once.
-`GET /api/v1/metrics` and `GET /api/v1/health` (deep readiness: DB `quick_check`, migrations version,
-AI client, disk, kill switch) require authentication. See `docs/IDE_BACKEND_API.md` §2 and §11 for the
-operational endpoints and limits.
+**Local client mode (no token login).** The client runs as a local application: no bearer token is
+generated or required, `/api/v1/*` is served without authentication (`GET /api/v1/settings` reports
+`auth_enabled: false`), and `POST /api/v1/auth/login` is a no-op (`{ "ok": true, "auth_enabled": false }`).
+No `<data dir>/auth.token` file is created. The token middleware is kept for tests/embedders that
+explicitly build `AuthState` with a token; see `docs/IDE_BACKEND_API.md` §2 and §11 for the operational
+endpoints and limits.
+
+**Providers and models (`providers.json`).** Arbitrary providers/models can be configured in an
+OpenCode-style JSON file at `<data dir>/providers.json` (or the path from `ROUTERAI_PROVIDERS_CONFIG` /
+`--providers-config`). Each provider is registered as an OpenAI-compatible endpoint under its id;
+`settings.baseURL` is the OpenAI-compatible base URL and `settings.apiKey` is optional (omit it for
+keyless local endpoints such as llama.cpp / LM Studio):
+
+```json
+{
+  "model": "llamacpp-qwen3/qwen3-8b",
+  "providers": {
+    "llamacpp-qwen3": {
+      "name": "llama.cpp",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": { "baseURL": "http://127.0.0.1:1234/v1" },
+      "models": {
+        "qwen3-8b": {
+          "modelID": "qwen3-8b",
+          "name": "Qwen3 8B",
+          "capabilities": { "chat": true, "streaming": true, "tool_calling": true },
+          "limit": { "context": 32768, "output": 8192 }
+        }
+      }
+    },
+    "aikeys": {
+      "name": "AIKeys",
+      "settings": { "baseURL": "https://api.aikeysforyou.com/v1", "apiKey": "sk-..." },
+      "models": { "some-model": { "modelID": "some-model", "name": "Some Model" } }
+    }
+  }
+}
+```
+
+Top-level `model` (`provider/model`) becomes the default model when `ROUTERAI_DEFAULT_MODEL` is unset.
+Both accept an optional `#level` suffix (`provider/model#low|medium|high`) that sets the default
+context-window preset (`default` 150К, `low` 100К, `medium` 200К, `high` 500К); without a suffix the
+`default` level applies, which keeps the model's `limit.context` metadata. The level is stored per
+session (`model.context_level`) and can be changed in the UI from the model picker.
+Configured models are listed by `GET /api/v1/models` as `available: true`; their `limit.context` /
+`limit.output` become `context_window` / `max_output_tokens` (output defaults to `4096`), and they get
+zero-cost pricing (`ModelPricing::free`) unless a price sheet entry exists for the same provider/model.
+API keys from the config are never logged or returned by the API.
+
+**Import from local coding agents.** The «Провайдеры» panel can offer to import provider/model
+settings found on the same machine. Detection reads, under `ROUTERAI_IMPORT_HOME` (defaults to
+`HOME` / `USERPROFILE`):
+
+- OpenCode — `~/.config/opencode/opencode.json` (native `provider.<id>.options.{baseURL,apiKey,headers}` + `models`, or Клик-style `providers.<id>.settings.*`), plus API keys from `~/.config/opencode/auth.json` (`oauth` entries are skipped);
+- Cursor — `~/.cursor/cli-config.json` and the `ItemTable` rows of `state.vscdb` (`cursorAuth/openAIKey`, `openAIBaseUrl`, `anthropicKey/BaseUrl`, `googleApiKey/BaseUrl`, `openRouterApiKey/BaseUrl`, `azureApiKey/BaseUrl`; encrypted values are ignored);
+- Codex — `~/.codex/config.toml` (`model`, `model_provider`, `[profiles.*]`, `[model_providers.<id>]` with `base_url`, `name`, `http_headers`, `env_key`) and `OPENAI_API_KEY` from `~/.codex/auth.json`.
+
+`GET /api/v1/providers/import/sources` returns a secret-free preview (`id`, `name`, `baseURL`,
+`modelIds`, `hasApiKey`, `defaultModel`, `error`, `newProviders` — providers not configured in Клик
+yet). `POST /api/v1/providers/import` with `{"source": "opencode" | "cursor" | "codex", "providers": [...]?}`
+re-reads the source locally, merges only providers that are not configured yet (existing ones are
+returned in `skipped` and never overwritten), adopts the source `defaultModel` only when the current
+config has none, and persists via the same `providers.json` pipeline (`0600`). API keys are written
+to disk on the server and never appear in any response. In Docker, mount the host home read-only and
+point `ROUTERAI_IMPORT_HOME` at it (see `deploy/docker/docker-compose.yml`: `${HOME}:/imports/home:ro`).
 
 The server never loads built-in or demo prices. Every rate comes from the price
 sheet with its source and verification date (`GET /api/v1/pricing` lists them):
@@ -366,7 +424,27 @@ through `/api/v1/tools` and offered to the IDE agent; disabling a plugin stops i
 - **Persistence (schema v4):** `StateStore`/`AgentMemoryStore` write through to `routerai.db`
   (`agent_states`, `agent_memory` tables with four indexes) and hydrate on startup.
 
-See `docs/IDE_BACKEND_API.md` §12 for request/response shapes and limits.
+### Extensions catalog, skill install and runtime MCP servers (Phases 1–3)
+
+- **Catalog:** `GET /api/v1/extensions/catalog?kind=&q=&cursor=&limit=` aggregates providers
+  (`mcp` → official MCP registry, `skill` → skills.sh, `plugin`/`lsp` → built-in lists) into one
+  page with per-provider reports; `GET /api/v1/extensions/catalog/{kind}/{*id}` returns the entry
+  detail (Streamable HTTP / SSE remotes with required header names, packages, skill metadata).
+  Catalog content is untrusted: no command from it is executed automatically, downloads are
+  size-limited and redirects are checked against the SSRF policy.
+- **Skills install/remove:** `POST /api/v1/skills/install` (`{ "source": "owner/repo/skill",
+  "git_ref"?, "id"? }`) fetches `SKILL.md`, renders `skill.toml` + `instructions.md` into
+  `ROUTERAI_SKILLS_DIR/<id>` (existing ids are never overwritten → `409 CONFLICT`) and reloads the
+  live runtime; `DELETE /api/v1/skills/{id}` unregisters the skill and removes its directory
+  (`404 SKILL_NOT_FOUND` for unknown ids).
+- **Runtime MCP servers:** `GET/PUT /api/v1/mcp/servers` list/replace the stored servers in
+  `<data dir>/mcp.json` (`0600`), `POST /api/v1/mcp/servers/{id}/test` reconnects one server and
+  returns its fresh status. Secrets are write-only (`has_token` + header names only); `token` is
+  tri-state (omitted = keep, `null`/`""` = clear, string = set); `source` marks catalog-installed
+  servers (`catalog:<entry id>`) or `operator`. Operator servers from `ROUTERAI_MCP_SERVERS` are
+  listed first and cannot be changed through the API (`409 CONFLICT`).
+
+See `docs/IDE_BACKEND_API.md` §12 and §12a for request/response shapes and limits.
 
 > Test hooks: `RuntimeBuilder::mcp_test_endpoint`, `RuntimeBuilder::mcp_servers_without_connecting_for_test`,
 > `McpRegistry::{set_test_endpoint, connect_all_for_test, connect_server_for_test}`,
